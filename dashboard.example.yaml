@@ -1,0 +1,24 @@
+# Eksempel – ret navne, farver, præfikser og kalendere til jeres egne.
+views:
+  - title: Forside
+    path: forside
+    type: panel
+    cards:
+      - type: custom:familie-tavle
+        title: Familien
+        mode: auto            # auto (følger solen), light, dark
+        family_calendar: calendar.familie
+        birthday_calendar: calendar.fodselsdage
+        holiday_calendar: calendar.helligdage_i_danmark
+        weather: weather.forecast_hjem
+        message: input_text.besked_til_alle
+        people:
+          - { key: A, name: Anna,  color: "#2f6fd6", prefixes: [A, Anna] }
+          - { key: B, name: Bo,    color: "#d43c3c", prefixes: [B, Bo] }
+          - { key: C, name: Clara, color: "#8a4fd0", prefixes: [Clara], calendar: calendar.clara }
+        groups:
+          - { prefixes: [Ungerne], people: [C] }
+        presence:
+          - { titles: [Børn], people: [C] }
+        buttons:
+          - { icon: "mdi:lightbulb-outline", label: Lys, path: /lovelace/lys }

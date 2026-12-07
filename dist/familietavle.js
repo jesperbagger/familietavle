@@ -1,0 +1,565 @@
+/*
+ * Familietavle – forside (v1)
+ * Custom Lovelace-kort til Home Assistant. Ingen eksterne afhængigheder.
+ * Placering: /config/www/familietavle/familietavle.js
+ * Ressource:  /local/familietavle/familietavle.js?v=1   (JavaScript-modul)
+ * Kort-type:  custom:familie-tavle
+ */
+
+const FT_VERSION = "1.1.0";
+
+const FT_DEFAULTS = {
+  title: "Familien",
+  mode: "auto", // auto (følger sol), light, dark
+  family_calendar: "calendar.familie",
+  birthday_calendar: "calendar.fodselsdage",
+  holiday_calendar: "calendar.helligdage_i_danmark",
+  weather: "weather.forecast_hjem",
+  message: "input_text.besked_til_alle",
+  days_ahead: 30,
+  refresh_minutes: 5,
+  people: [], // sættes i dashboardets YAML (holdes ude af den offentlige /local-fil)
+  groups: [],
+  presence: [], // fx [{ titles: ["Børn"], people: ["G","S"] }] – vises som status, ikke som aftale
+  buttons: [
+    { icon: "mdi:lightbulb-outline", label: "Lys", path: "/dashboard-familie/lys" },
+    { icon: "mdi:basket-outline", label: "Indkøb", path: "/dashboard-familie/todo" },
+  ],
+};
+
+const DAY_SHORT = ["Søn", "Man", "Tir", "Ons", "Tor", "Fre", "Lør"];
+const DAY_LONG = ["søndag", "mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørdag"];
+const MONTHS = ["januar", "februar", "marts", "april", "maj", "juni", "juli", "august", "september", "oktober", "november", "december"];
+const MONTH_SHORT = ["jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
+
+const WEATHER_ICON = {
+  "clear-night": "mdi:weather-night",
+  cloudy: "mdi:weather-cloudy",
+  exceptional: "mdi:alert-circle-outline",
+  fog: "mdi:weather-fog",
+  hail: "mdi:weather-hail",
+  lightning: "mdi:weather-lightning",
+  "lightning-rainy": "mdi:weather-lightning-rainy",
+  partlycloudy: "mdi:weather-partly-cloudy",
+  pouring: "mdi:weather-pouring",
+  rainy: "mdi:weather-rainy",
+  snowy: "mdi:weather-snowy",
+  "snowy-rainy": "mdi:weather-snowy-rainy",
+  sunny: "mdi:weather-sunny",
+  windy: "mdi:weather-windy",
+  "windy-variant": "mdi:weather-windy-variant",
+};
+const WEATHER_TEXT = {
+  "clear-night": "Klart",
+  cloudy: "Overskyet",
+  exceptional: "Usædvanligt vejr",
+  fog: "Tåge",
+  hail: "Hagl",
+  lightning: "Torden",
+  "lightning-rainy": "Torden og regn",
+  partlycloudy: "Let skyet",
+  pouring: "Skybrud",
+  rainy: "Regn",
+  snowy: "Sne",
+  "snowy-rainy": "Slud",
+  sunny: "Sol",
+  windy: "Blæsende",
+  "windy-variant": "Blæsende",
+};
+
+/* ---------- hjælpefunktioner ---------- */
+
+const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const pad = (n) => String(n).padStart(2, "0");
+const hm = (d) => `${pad(d.getHours())}.${pad(d.getMinutes())}`;
+const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+
+function isoWeek(d) {
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const day = t.getUTCDay() || 7;
+  t.setUTCDate(t.getUTCDate() + 4 - day);
+  const y0 = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+  return Math.ceil(((t - y0) / 86400000 + 1) / 7);
+}
+
+function parseWhen(w) {
+  if (!w) return null;
+  if (typeof w === "string") w = w.length <= 10 ? { date: w } : { dateTime: w };
+  if (w.dateTime) return { d: new Date(w.dateTime), allDay: false };
+  const [y, m, d] = w.date.split("-").map(Number);
+  return { d: new Date(y, m - 1, d), allDay: true };
+}
+
+const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+
+/* ---------- kortet ---------- */
+
+class Familietavle extends HTMLElement {
+  setConfig(config) {
+    this._config = { ...FT_DEFAULTS, ...(config || {}) };
+    this._config.people = (config && config.people) || FT_DEFAULTS.people;
+    this._prefixMap = new Map();
+    for (const p of this._config.people) for (const x of p.prefixes || []) this._prefixMap.set(x.toLowerCase(), [p.key]);
+    for (const g of this._config.groups || []) for (const x of g.prefixes || []) this._prefixMap.set(x.toLowerCase(), g.people);
+    this._events = this._events || [];
+    this._filter = null;
+    if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    this._render();
+  }
+
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    const c = this._config;
+    const sig = [c.message, c.weather, "sun.sun"].map((e) => {
+      const s = hass.states[e];
+      return s ? s.state + "|" + s.last_updated : "";
+    }).join("#");
+    if (first) {
+      this._load();
+      this._subscribeWeather();
+    }
+    if (sig !== this._sig) {
+      this._sig = sig;
+      this._render();
+    }
+  }
+
+  connectedCallback() {
+    this._clock = setInterval(() => this._tick(), 15000);
+    const ms = (this._config?.refresh_minutes || 5) * 60000;
+    this._refresh = setInterval(() => this._load(), ms);
+    if (this._hass && !this._unsubWeather) this._subscribeWeather();
+  }
+
+  disconnectedCallback() {
+    clearInterval(this._clock);
+    clearInterval(this._refresh);
+    if (this._unsubWeather) {
+      this._unsubWeather.then((u) => u && u()).catch(() => {});
+      this._unsubWeather = null;
+    }
+  }
+
+  getCardSize() {
+    return 12;
+  }
+
+  static getStubConfig() {
+    return { title: "Familien" };
+  }
+
+  /* ---------- data ---------- */
+
+  async _fetch(entity, start, end) {
+    if (!entity || !this._hass.states[entity]) return [];
+    try {
+      const url = `calendars/${entity}?start=${encodeURIComponent(start.toISOString())}&end=${encodeURIComponent(end.toISOString())}`;
+      return (await this._hass.callApi("GET", url)) || [];
+    } catch (e) {
+      console.warn("Familietavle: kunne ikke hente", entity, e);
+      return [];
+    }
+  }
+
+  _classify(raw, source) {
+    const s = parseWhen(raw.start);
+    const e = parseWhen(raw.end) || s;
+    if (!s) return null;
+    let title = (raw.summary || "").trim();
+    let people = [];
+    let kind = "event";
+    const c = this._config;
+
+    if (source === c.birthday_calendar) kind = "birthday";
+    else if (source === c.holiday_calendar) kind = "holiday";
+    else if ((c.presence || []).some((pr) => (pr.titles || []).some((t) => t.toLowerCase() === title.toLowerCase()))) {
+      const pr = c.presence.find((x) => x.titles.some((t) => t.toLowerCase() === title.toLowerCase()));
+      kind = "presence";
+      people = [...(pr.people || [])];
+    } else {
+      const own = c.people.find((p) => p.calendar === source);
+      if (own) people = [own.key];
+      const m = title.match(/^\s*([\p{L}]+)\s*[:\-–—]?\s*(.*)$/u);
+      if (m && this._prefixMap.has(m[1].toLowerCase())) {
+        const who = this._prefixMap.get(m[1].toLowerCase());
+        people = [...new Set([...people, ...who])];
+        if (m[2]) title = cap(m[2].trim());
+      }
+    }
+    return { title, people, kind, start: s.d, end: e.d, allDay: s.allDay, source };
+  }
+
+  async _load() {
+    if (!this._hass) return;
+    const c = this._config;
+    const today = startOfDay(new Date());
+    const end = addDays(today, (c.days_ahead || 30) + 1);
+    const sources = [c.family_calendar, c.birthday_calendar, c.holiday_calendar, ...c.people.map((p) => p.calendar).filter(Boolean)];
+    const results = await Promise.all(sources.map((src) => this._fetch(src, today, end).then((list) => list.map((r) => this._classify(r, src)))));
+    this._events = results.flat().filter(Boolean).sort((a, b) => a.start - b.start || (b.allDay - a.allDay));
+    this._loadedDay = today.getTime();
+    this._render();
+  }
+
+  _subscribeWeather() {
+    const w = this._config.weather;
+    if (!w || !this._hass || !this._hass.states[w] || this._unsubWeather) return;
+    try {
+      this._unsubWeather = this._hass.connection.subscribeMessage(
+        (msg) => {
+          this._forecast = msg.forecast || [];
+          this._render();
+        },
+        { type: "weather/subscribe_forecast", forecast_type: "daily", entity_id: w }
+      );
+      this._unsubWeather.catch((e) => console.warn("Familietavle: vejrudsigt", e));
+    } catch (e) {
+      console.warn("Familietavle: vejrudsigt", e);
+    }
+  }
+
+  _tick() {
+    const now = new Date();
+    if (this._loadedDay && startOfDay(now).getTime() !== this._loadedDay) {
+      this._load();
+      return;
+    }
+    const el = this.shadowRoot && this.shadowRoot.getElementById("clock");
+    if (el) el.textContent = hm(now).replace(".", ":");
+  }
+
+  /* ---------- visning ---------- */
+
+  _dark() {
+    const m = this._config.mode;
+    if (m === "dark") return true;
+    if (m === "light") return false;
+    const sun = this._hass && this._hass.states["sun.sun"];
+    if (sun) return sun.state === "below_horizon";
+    return !!(this._hass && this._hass.themes && this._hass.themes.darkMode);
+  }
+
+  _person(key) {
+    return this._config.people.find((p) => p.key === key);
+  }
+
+  _badges(ev) {
+    return ev.people
+      .map((k) => {
+        const p = this._person(k);
+        return p ? `<span class="badge" style="--pc:${p.color}" title="${esc(p.name)}">${esc(p.key)}</span>` : "";
+      })
+      .join("");
+  }
+
+  _timeLabel(ev, day) {
+    const dayEnd = addDays(day, 1);
+    const coversDay = ev.start <= day && ev.end >= dayEnd;
+    if (ev.allDay || coversDay) return "Hele dagen";
+    const startsToday = ev.start >= day;
+    const endsToday = ev.end <= dayEnd;
+    if (startsToday && endsToday) return `${hm(ev.start)}–${hm(ev.end)}`;
+    if (startsToday) return `fra ${hm(ev.start)}`;
+    return `til ${hm(ev.end)}`;
+  }
+
+  _onDay(day) {
+    const next = addDays(day, 1);
+    return this._events.filter((e) => e.start < next && e.end > day);
+  }
+
+  _renderToday(today) {
+    const evs = this._onDay(today).filter((e) => e.kind === "event");
+    const rows = [{ key: null, name: "Fælles", color: "var(--muted)" }, ...this._config.people];
+    return rows
+      .map((p) => {
+        const mine = evs.filter((e) => (p.key ? e.people.includes(p.key) : e.people.length === 0));
+        const items = mine.length
+          ? mine.map((e) => `<span class="chip"><b>${esc(this._timeLabel(e, today))}</b> ${esc(e.title)}</span>`).join("")
+          : `<span class="none">Intet i dag</span>`;
+        return `<div class="prow" style="--pc:${p.color}">
+          <div class="pname">${esc(p.name)}</div>
+          <div class="pitems">${items}</div>
+        </div>`;
+      })
+      .join("");
+  }
+
+  _renderUpcoming(today) {
+    const from = addDays(today, 1);
+    const to = addDays(today, (this._config.days_ahead || 30) + 1);
+    let list = this._events.filter((e) => e.kind !== "presence" && e.start >= from && e.start < to);
+    if (this._filter) list = list.filter((e) => e.people.includes(this._filter));
+    if (!list.length) return `<div class="empty">Ingen aftaler de næste ${this._config.days_ahead} dage.</div>`;
+    let html = "";
+    let lastWeek = null;
+    let lastDay = null;
+    for (const e of list) {
+      const w = isoWeek(e.start);
+      if (w !== lastWeek) {
+        html += `<div class="week">uge ${w}</div>`;
+        lastWeek = w;
+        lastDay = null;
+      }
+      const d = startOfDay(e.start);
+      const showDay = !lastDay || !sameDay(lastDay, d);
+      lastDay = d;
+      const special = e.kind === "birthday" || e.kind === "holiday";
+      const multi = !sameDay(e.start, new Date(e.end.getTime() - 1));
+      let time;
+      if (e.allDay && !multi) time = special ? "" : "Hele dagen";
+      else if (e.allDay) {
+        const last = new Date(e.end.getTime() - 1);
+        time = `til ${DAY_SHORT[last.getDay()].toLowerCase()} ${last.getDate()}.`;
+      } else if (multi) time = `fra ${hm(e.start)}`;
+      else time = `${hm(e.start)}–${hm(e.end)}`;
+      html += `<div class="uitem ${special ? "special " + e.kind : ""}">
+        <div class="uday">${showDay ? `${DAY_SHORT[d.getDay()]} ${d.getDate()}.` : ""}</div>
+        <div class="utitle">${special ? '<ha-icon icon="' + (e.kind === "birthday" ? "mdi:cake-variant" : "mdi:flag-variant") + '"></ha-icon>' : ""}${esc(e.title)}</div>
+        <div class="utime">${esc(time)}</div>
+        <div class="ubadges">${this._badges(e)}</div>
+      </div>`;
+    }
+    return html;
+  }
+
+  _renderWeather() {
+    const s = this._hass && this._hass.states[this._config.weather];
+    if (!s) return `<div class="empty">Vejret er ikke tilgængeligt.</div>`;
+    const a = s.attributes;
+    const unitWind = a.wind_speed_unit || "";
+    let wind = a.wind_speed;
+    let windUnit = unitWind;
+    if (wind != null && unitWind === "km/h") {
+      wind = Math.round((wind / 3.6) * 10) / 10;
+      windUnit = "m/s";
+    }
+    const days = (this._forecast || []).slice(1, 4);
+    const today = (this._forecast || [])[0];
+    return `<div class="wnow">
+        <ha-icon class="wicon" icon="${WEATHER_ICON[s.state] || "mdi:weather-cloudy"}"></ha-icon>
+        <div class="wtemp">${a.temperature != null ? Math.round(a.temperature) : "–"}°</div>
+        <div class="wdesc">
+          <div class="wtxt">${esc(WEATHER_TEXT[s.state] || s.state)}</div>
+          ${today ? `<div class="wsub">${Math.round(today.temperature)}° / ${Math.round(today.templow)}°${today.precipitation ? ` · ${today.precipitation} mm` : ""}</div>` : ""}
+          ${wind != null ? `<div class="wsub">Vind ${wind} ${esc(windUnit)}</div>` : ""}
+        </div>
+      </div>
+      <div class="wdays">${days
+        .map((f) => {
+          const d = new Date(f.datetime);
+          return `<div class="wday">
+            <div class="wdn">${DAY_SHORT[d.getDay()]}</div>
+            <ha-icon icon="${WEATHER_ICON[f.condition] || "mdi:weather-cloudy"}"></ha-icon>
+            <div class="wdt">${Math.round(f.temperature)}° / ${Math.round(f.templow)}°</div>
+          </div>`;
+        })
+        .join("")}</div>`;
+  }
+
+  _whenLabel(d, withTime) {
+    const t = withTime && (d.getHours() || d.getMinutes()) ? ` kl. ${hm(d)}` : "";
+    return `${DAY_SHORT[d.getDay()].toLowerCase()}. ${d.getDate()}. ${MONTH_SHORT[d.getMonth()]}${t}`;
+  }
+
+  _renderPresence(now) {
+    const pres = this._events.filter((e) => e.kind === "presence");
+    if (!pres.length) return "";
+    const names = (e) => {
+      const n = e.people.map((k) => this._person(k)?.name).filter(Boolean);
+      return n.length > 1 ? n.slice(0, -1).join(", ") + " og " + n[n.length - 1] : n[0] || e.title;
+    };
+    const active = pres.find((e) => e.start <= now && e.end > now);
+    if (active) {
+      const end = active.allDay ? new Date(active.end.getTime() - 1) : active.end;
+      return `<div class="presence"><ha-icon icon="mdi:home-heart"></ha-icon><span><b>${esc(names(active))}</b> er hjemme · til ${esc(this._whenLabel(end, !active.allDay))}</span></div>`;
+    }
+    const next = pres.find((e) => e.start > now);
+    if (next)
+      return `<div class="presence away"><ha-icon icon="mdi:home-clock-outline"></ha-icon><span><b>${esc(names(next))}</b> kommer ${esc(this._whenLabel(next.start, !next.allDay))}</span></div>`;
+    return "";
+  }
+
+  _renderMessage() {
+    const s = this._hass && this._hass.states[this._config.message];
+    const txt = s && !["", "unknown", "unavailable"].includes(s.state) ? s.state : "";
+    if (!txt) return "";
+    return `<div class="card msg">
+      <ha-icon icon="mdi:heart-outline"></ha-icon>
+      <div><div class="eyebrow">Besked til alle</div><div class="msgtxt">${esc(txt)}</div></div>
+    </div>`;
+  }
+
+  _render() {
+    if (!this.shadowRoot || !this._config) return;
+    const now = new Date();
+    const today = startOfDay(now);
+    const dark = this._dark();
+    const todays = this._onDay(today);
+    const celebrations = todays.filter((e) => e.kind === "birthday" || e.kind === "holiday");
+    const banner = celebrations.length
+      ? `<div class="banner"><ha-icon icon="${celebrations[0].kind === "birthday" ? "mdi:cake-variant" : "mdi:flag-variant"}"></ha-icon>
+          <div>${celebrations.map((e) => `<div>${esc(e.title)}</div>`).join("")}</div></div>`
+      : `<div class="banner quiet">${esc(this._config.title)}</div>`;
+
+    const buttons = (this._config.buttons || [])
+      .map((b, i) => `<button class="tbtn" data-nav="${i}"><ha-icon icon="${esc(b.icon)}"></ha-icon><span>${esc(b.label)}</span></button>`)
+      .join("");
+
+    const rail = this._config.people
+      .map(
+        (p) => `<button class="pbtn ${this._filter === p.key ? "on" : ""}" data-person="${esc(p.key)}" style="--pc:${p.color}">
+          <span class="circle">${esc(p.key)}</span><span class="plabel">${esc(p.name)}</span></button>`
+      )
+      .join("");
+
+    const filtName = this._filter ? this._person(this._filter)?.name : null;
+
+    this.shadowRoot.innerHTML = `
+      <style>${STYLE}</style>
+      <div class="wrap ${dark ? "dark" : "light"}">
+        <header>
+          <div id="clock" class="clock">${hm(now).replace(".", ":")}</div>
+          <div class="date">${cap(DAY_LONG[now.getDay()])} ${now.getDate()}. ${MONTHS[now.getMonth()]}<span>uge ${isoWeek(now)} · ${now.getFullYear()}</span></div>
+          ${banner}
+          <div class="tbtns">${buttons}</div>
+        </header>
+        <main>
+          <section class="col">
+            <div class="card grow">
+              <div class="chead"><h2>I dag</h2><span class="sub">${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTH_SHORT[now.getMonth()]}</span></div>
+              ${this._renderPresence(now)}
+              ${this._renderMessage()}
+              <div class="people">${this._renderToday(today)}</div>
+            </div>
+          </section>
+          <section class="col">
+            <div class="card grow">
+              <div class="chead"><h2>Næste ${this._config.days_ahead} dage</h2><span class="sub">${filtName ? esc(filtName) + ' · <a href="#" data-clear>vis alle</a>' : "alle"}</span></div>
+              <div class="upcoming">${this._renderUpcoming(today)}</div>
+            </div>
+          </section>
+          <section class="col">
+            <div class="card">
+              <div class="chead"><h2>Vejret</h2></div>
+              ${this._renderWeather()}
+            </div>
+            <div class="card grow placeholder">
+              <div class="chead"><h2>Opgaver</h2></div>
+              <div class="empty">Kommer snart.</div>
+            </div>
+          </section>
+          <nav class="rail">${rail}</nav>
+        </main>
+      </div>`;
+
+    this.shadowRoot.querySelectorAll("[data-person]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const k = b.getAttribute("data-person");
+        this._filter = this._filter === k ? null : k;
+        this._render();
+      })
+    );
+    const clear = this.shadowRoot.querySelector("[data-clear]");
+    if (clear)
+      clear.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        this._filter = null;
+        this._render();
+      });
+    this.shadowRoot.querySelectorAll("[data-nav]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const btn = this._config.buttons[Number(b.getAttribute("data-nav"))];
+        if (!btn || !btn.path) return;
+        history.pushState(null, "", btn.path);
+        window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+      })
+    );
+  }
+}
+
+const STYLE = `
+:host { display:block; }
+* { box-sizing:border-box; }
+.wrap {
+  --bg:#f3efe8; --card:#fffdf9; --line:#e6e0d6; --text:#1d1b18; --muted:#8a8378; --soft:#f6f1e7;
+  --accent:#e7b94c; --accentbg:#fbf0d3; --hfont:'Saira Condensed','Arial Narrow',sans-serif; --bfont:Barlow,system-ui,sans-serif;
+  background:var(--bg); color:var(--text); font-family:var(--bfont);
+  height:100vh; display:flex; flex-direction:column; padding:18px 18px 18px 22px; gap:16px; overflow:hidden;
+}
+.wrap.dark { --bg:#141311; --card:#1f1d1a; --line:#2e2b27; --text:#efeae2; --muted:#9a9286; --soft:#26231f; --accentbg:#3a321f; }
+header { display:flex; align-items:center; gap:22px; }
+.clock { font-family:var(--hfont); font-weight:800; font-size:64px; line-height:1; letter-spacing:-0.01em; }
+.date { font-family:var(--hfont); font-weight:700; font-size:22px; line-height:1.1; display:flex; flex-direction:column; }
+.date span { font-family:var(--bfont); font-weight:500; font-size:14px; color:var(--muted); }
+.banner { flex:1; display:flex; align-items:center; justify-content:center; gap:12px; font-family:var(--hfont); font-weight:700; font-size:24px; }
+.banner ha-icon { --mdc-icon-size:34px; color:var(--accent); }
+.banner.quiet { color:var(--muted); font-size:22px; }
+.tbtns { display:flex; gap:12px; }
+.tbtn { display:flex; flex-direction:column; align-items:center; gap:4px; background:none; border:0; color:var(--text); font:500 12px var(--bfont); cursor:pointer; }
+.tbtn ha-icon { width:52px; height:52px; border-radius:50%; background:var(--card); border:1px solid var(--line); display:flex; align-items:center; justify-content:center; --mdc-icon-size:24px; }
+main { flex:1; min-height:0; display:grid; grid-template-columns:1.15fr 1fr 1fr 72px; gap:16px; }
+.col { display:flex; flex-direction:column; gap:16px; min-height:0; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:16px 18px; display:flex; flex-direction:column; min-height:0; }
+.card.grow { flex:1; }
+.chead { display:flex; align-items:baseline; justify-content:space-between; margin-bottom:10px; }
+h2 { font-family:var(--hfont); font-weight:700; font-size:24px; margin:0; }
+.sub { font-size:13px; color:var(--muted); }
+.sub a { color:inherit; }
+.presence { display:flex; align-items:center; gap:10px; padding:8px 12px; margin-bottom:10px; border-radius:12px; background:var(--soft); font-size:16px; }
+.presence ha-icon { --mdc-icon-size:22px; color:var(--accent); }
+.presence.away { color:var(--muted); }
+.msg { flex-direction:row; gap:12px; align-items:center; background:var(--accentbg); border-color:transparent; padding:10px 14px; margin-bottom:12px; }
+.msg ha-icon { color:var(--accent); }
+.eyebrow { font-size:11px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); }
+.msgtxt { font-size:17px; font-weight:600; }
+.people { display:flex; flex-direction:column; gap:8px; overflow:auto; }
+.prow { display:grid; grid-template-columns:96px 1fr; gap:10px; align-items:start; padding:8px 10px; border-radius:12px;
+  background:color-mix(in srgb, var(--pc) 10%, var(--card)); border-left:5px solid var(--pc); }
+.pname { font-family:var(--hfont); font-weight:700; font-size:19px; color:var(--pc); }
+.pitems { display:flex; flex-wrap:wrap; gap:6px; }
+.chip { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:3px 8px; font-size:15px; }
+.chip b { font-weight:600; }
+.none { color:var(--muted); font-size:14px; padding-top:3px; }
+.upcoming { overflow:auto; min-height:0; }
+.week { font-size:11px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin:10px 0 4px; }
+.week:first-child { margin-top:0; }
+.uitem { display:grid; grid-template-columns:58px 1fr auto auto; gap:8px; align-items:center; padding:6px 6px; border-bottom:1px solid var(--line); font-size:15px; }
+.uitem.special { background:var(--accentbg); border-radius:8px; border-bottom-color:transparent; margin:2px 0; font-weight:600; }
+.uitem.special ha-icon { --mdc-icon-size:16px; color:var(--accent); margin-right:6px; vertical-align:-2px; }
+.uday { font-weight:600; font-size:14px; }
+.utime { color:var(--muted); font-size:13px; white-space:nowrap; }
+.ubadges { display:flex; gap:3px; }
+.badge { width:20px; height:20px; border-radius:50%; background:var(--pc); color:#fff; font-size:11px; font-weight:700; display:flex; align-items:center; justify-content:center; }
+.wnow { display:flex; align-items:center; gap:14px; }
+.wicon { --mdc-icon-size:54px; }
+.wtemp { font-family:var(--hfont); font-weight:800; font-size:54px; line-height:1; }
+.wtxt { font-weight:600; font-size:17px; }
+.wsub { color:var(--muted); font-size:13px; }
+.wdays { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:14px; }
+.wday { background:var(--soft); border-radius:12px; padding:8px; display:flex; flex-direction:column; align-items:center; gap:2px; font-size:13px; }
+.wdn { font-weight:600; }
+.empty { color:var(--muted); font-size:14px; }
+.rail { display:flex; flex-direction:column; align-items:center; gap:14px; padding-top:4px; }
+.pbtn { background:none; border:0; padding:0; display:flex; flex-direction:column; align-items:center; gap:3px; cursor:pointer; color:var(--text); font:500 12px var(--bfont); }
+.circle { width:56px; height:56px; border-radius:50%; background:var(--pc); color:#fff; font-family:var(--hfont); font-weight:800; font-size:26px;
+  display:flex; align-items:center; justify-content:center; border:3px solid transparent; transition:transform .15s; }
+.pbtn.on .circle { border-color:var(--text); transform:scale(1.08); }
+@media (max-width: 900px) {
+  .wrap { height:auto; overflow:visible; }
+  main { grid-template-columns:1fr; }
+  .rail { flex-direction:row; justify-content:center; order:-1; }
+  header { flex-wrap:wrap; }
+  .clock { font-size:44px; }
+}
+`;
+
+customElements.define("familie-tavle", Familietavle);
+window.customCards = window.customCards || [];
+window.customCards.push({ type: "familie-tavle", name: "Familietavle", description: "Familiens forside: i dag, næste 30 dage, vejr." });
+console.info(`%c FAMILIETAVLE %c v${FT_VERSION} `, "background:#2f6fd6;color:#fff", "background:#eee;color:#333");
