@@ -22,7 +22,13 @@ views:
           - { titles: [Børn], people: [C] }
         buttons:
           - { icon: "mdi:home-variant-outline", label: Hjemmet, page: house }
+          - { icon: "mdi:music", label: Musik, page: music }
           - { icon: "mdi:basket-outline", label: Indkøb, popup: shopping }
+        music:                # siden bag knappen med page: music
+          config_entry_id: DIN_MUSIC_ASSISTANT_ENTRY_ID
+          players:
+            - { entity: media_player.kokken_ma, name: Køkken, radio_entity: media_player.kokken_heos }
+            - { entity: media_player.stue_ma, name: Stue }
         house:                # siden bag knappen med page: house
           title: Hjemmet
           sections:

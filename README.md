@@ -46,6 +46,9 @@ En knap med `page: house` åbner siden "Hjemmet", sat op under `house:` (se `das
 ## Energi
 En knap med `page: energy` åbner siden "Energi", sat op under `energy:`: `price` (Energi Data Service-sensor med `raw_today`/`raw_tomorrow`), `car` (entiteter fra Škoda-integrationen: battery, range, odometer, limit, lock, charging_state, charging_power, time_to_full, climate, tracker, doors, windows, trunk, hood) og `charger` (mode, power, session, total, online). Siden viser kun data, den styrer intet.
 
+## Musik
+En knap med `page: music` åbner siden "Musik", sat op under `music:`: `config_entry_id` (Music Assistant), `players` (liste med `entity`, valgfrit `name` og `radio_entity` = HEOS-afspilleren, hvis radiostationer skal vælges som kilde), `playlist_limit` (standard 8), `playlists` (faste URI'er først) og `radio` (stationsnavne; ellers bruges kildelisten fra `radio_entity`). Siden viser hvad der spiller, styrer afspilning og lydstyrke, samler og opdeler grupper og starter playlister via `music_assistant.play_media`.
+
 ## Affald
 `waste:` med `days_before` og `types` (name, icon, color, dates som "ÅÅÅÅ-MM-DD"). Tømninger vises i kalendersiden og øverst på forsiden fra `days_before` dage før. `image:` (fx en data-URL) bruges i stedet for ikonet, hvis den er sat.
 

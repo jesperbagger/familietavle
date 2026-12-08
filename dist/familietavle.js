@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.11.0";
+const FT_VERSION = "1.12.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -123,7 +123,7 @@ class Familietavle extends HTMLElement {
     const first = !this._hass;
     this._hass = hass;
     const c = this._config;
-    const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : []), ...this._energyEntities()];
+    const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : []), ...this._energyEntities(), ...this._musicEntities()];
     const sig = watch.map((e) => {
       const s = hass.states[e];
       return s ? s.state + "|" + s.last_updated : "";
@@ -134,7 +134,7 @@ class Familietavle extends HTMLElement {
       this._subscribeWeather();
       this._subscribeShopping();
     }
-    if (sig !== this._sig) {
+    if (sig !== this._sig && !this._mDrag) {
       this._sig = sig;
       this._render();
     }
@@ -844,6 +844,223 @@ class Familietavle extends HTMLElement {
       <section class="col">${this._renderCar()}${this._renderCharger()}</section>`;
   }
 
+  /* ---------- Musik ---------- */
+
+  _musicPlayers() {
+    const m = this._config.music || {};
+    return (m.players || []).map((p) => (typeof p === "string" ? { entity: p } : p)).filter((p) => p.entity);
+  }
+
+  _musicEntities() {
+    if (this._page !== "music") return [];
+    return this._musicPlayers().flatMap((p) => [p.entity, p.radio_entity]).filter(Boolean);
+  }
+
+  _musicTarget() {
+    const ps = this._musicPlayers();
+    if (!ps.length) return null;
+    let t = ps.find((p) => p.entity === this._mTarget);
+    if (!t) {
+      t = ps.find((p) => this._st(p.entity)?.state === "playing" && !this._isInput(this._st(p.entity))) || ps.find((p) => (this._st(p.entity)?.attributes.group_members || []).length > 1) || ps[0];
+      this._mTarget = t.entity;
+    }
+    return t;
+  }
+
+  _isInput(st) {
+    const id = String(st?.attributes?.media_content_id || st?.attributes?.app_id || "");
+    return id.startsWith("inputs/") || /\b(HDMI|Optical|AUX|Coaxial)\b/.test(st?.attributes?.source || "");
+  }
+
+  _mName(p) {
+    return p.name || this._st(p.entity)?.attributes.friendly_name || p.entity;
+  }
+
+  _mGroup(p) {
+    const gm = this._st(p.entity)?.attributes.group_members || [];
+    return gm.length > 1 ? gm : [p.entity];
+  }
+
+  _mStatus(st) {
+    if (!st || st.state === "unavailable") return "Ikke tilgængelig";
+    const a = st.attributes;
+    if (this._isInput(st)) return st.state === "playing" ? (/HDMI/.test(a.source || a.media_title || "") ? "TV-lyd" : a.media_title || "Indgang") : "Klar";
+    if (st.state === "playing" || st.state === "paused") {
+      const t = [a.media_title, a.media_artist].filter(Boolean).join(" – ");
+      return (st.state === "paused" ? "Pause · " : "") + (t || "Spiller");
+    }
+    return st.state === "off" ? "Slukket" : "Klar";
+  }
+
+  async _mFetchPlaylists() {
+    const m = this._config.music || {};
+    if (!m.config_entry_id || this._mLoading) return;
+    if (this._mLists && Date.now() - this._mListsAt < 10 * 60000) return;
+    this._mLoading = true;
+    const call = (data) =>
+      this._hass.connection
+        .sendMessagePromise({ type: "call_service", domain: "music_assistant", service: "get_library", service_data: { config_entry_id: m.config_entry_id, media_type: "playlist", ...data }, return_response: true })
+        .then((r) => (r && r.response && r.response.items) || [])
+        .catch((e) => {
+          console.warn("Familietavle: music_assistant.get_library", e);
+          return [];
+        });
+    try {
+      const limit = m.playlist_limit || 8;
+      const [fav, recent] = await Promise.all([call({ favorite: true, limit }), call({ order_by: "last_played_desc", limit: limit * 2 })]);
+      const seen = new Set();
+      const pinned = (m.playlists || []).map((x) => (typeof x === "string" ? { uri: x } : x));
+      const all = [...fav, ...recent].filter((i) => !seen.has(i.uri) && seen.add(i.uri));
+      const pick = pinned.map((p) => ({ ...(all.find((i) => i.uri === p.uri) || { uri: p.uri, name: p.name || p.uri }), ...(p.name ? { name: p.name } : {}) }));
+      for (const i of all) if (pick.length < limit && !pick.some((x) => x.uri === i.uri)) pick.push(i);
+      this._mLists = pick;
+      this._mListsAt = Date.now();
+    } finally {
+      this._mLoading = false;
+    }
+    if (this._page === "music") this._render();
+  }
+
+  _mImg(src, cls) {
+    return src ? `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:this.className+' noimg'}))">` : `<span class="${cls} noimg"><ha-icon icon="mdi:music"></ha-icon></span>`;
+  }
+
+  _renderNowPlaying(t) {
+    const st = this._st(t.entity);
+    const a = st?.attributes || {};
+    const playing = st?.state === "playing";
+    const input = this._isInput(st);
+    const hasMedia = !input && (st?.state === "playing" || st?.state === "paused") && (a.media_title || a.media_artist);
+    const group = this._mGroup(t).map((id) => this._musicPlayers().find((p) => p.entity === id)).filter(Boolean);
+    const where = group.length > 1 ? group.map((p) => this._mName(p)).join(", ") : this._mName(t);
+    const ctl = (svc, icon, label, cls) => `<button class="mctl ${cls || ""}" data-mctl="${svc}" aria-label="${label}"><ha-icon icon="${icon}"></ha-icon></button>`;
+    return `<div class="card nowcard">
+      <div class="chead"><h2>Spiller nu</h2><span class="sub">${esc(where)}</span></div>
+      <div class="now">
+        ${this._mImg(hasMedia ? a.entity_picture : "", "cover")}
+        <div class="nowtxt">
+          <div class="ntitle">${esc(hasMedia ? a.media_title || "Ukendt nummer" : input && playing ? this._mStatus(st) : "Ingen musik")}</div>
+          <div class="nartist">${esc(hasMedia ? [a.media_artist, a.media_album_name].filter(Boolean).join(" · ") : input && playing ? "Højttaleren spiller fra en indgang" : "Vælg en playliste eller radio til højre")}</div>
+          <div class="mctls">
+            ${ctl("media_previous_track", "mdi:skip-previous", "Forrige")}
+            ${ctl("media_play_pause", playing ? "mdi:pause" : "mdi:play", playing ? "Pause" : "Afspil", "mplay")}
+            ${ctl("media_next_track", "mdi:skip-next", "Næste")}
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  _renderSpeakers(t) {
+    const tg = this._mGroup(t);
+    const tiles = this._musicPlayers()
+      .map((p) => {
+        const st = this._st(p.entity);
+        const a = st?.attributes || {};
+        const unav = !st || st.state === "unavailable";
+        const isT = p.entity === t.entity;
+        const inG = tg.includes(p.entity);
+        const vol = Math.round((a.volume_level || 0) * 100);
+        const playing = st?.state === "playing";
+        return `<div class="spk ${isT ? "sel" : ""} ${inG && !isT ? "ing" : ""} ${unav ? "off" : ""}">
+          <button class="spkhead" data-mtarget="${esc(p.entity)}" ${unav ? "disabled" : ""}>
+            <span class="hico ${playing ? "lit" : ""}"><ha-icon icon="${esc(p.icon || (playing ? "mdi:speaker-play" : "mdi:speaker"))}"></ha-icon></span>
+            <span class="htxt"><span class="hname">${esc(this._mName(p))}</span><span class="hsub">${esc(this._mStatus(st))}</span></span>
+          </button>
+          <div class="volrow">
+            <ha-icon icon="${a.is_volume_muted || !vol ? "mdi:volume-off" : vol < 35 ? "mdi:volume-low" : vol < 70 ? "mdi:volume-medium" : "mdi:volume-high"}"></ha-icon>
+            <input type="range" min="0" max="100" step="1" value="${vol}" data-mvol="${esc(p.entity)}" aria-label="Lydstyrke ${esc(this._mName(p))}" ${unav ? "disabled" : ""} style="--v:${vol}%">
+            <span class="volnum">${vol}</span>
+          </div>
+          ${isT ? `<div class="spktag">${tg.length > 1 ? "Styrer gruppen" : "Valgt"}</div>` : `<button class="hbtn grp ${inG ? "on" : ""}" data-mgroup="${esc(p.entity)}" ${unav ? "disabled" : ""}>${inG ? "Fjern fra gruppen" : "Spil med her"}</button>`}
+        </div>`;
+      })
+      .join("");
+    return `<div class="card">
+      <div class="chead"><h2>Højttalere</h2><span class="sub">Tryk på en højttaler for at styre den</span></div>
+      <div class="spkgrid">${tiles}</div>
+    </div>`;
+  }
+
+  _renderPicks(t) {
+    const m = this._config.music || {};
+    this._mFetchPlaylists();
+    const lists = this._mLists;
+    const pl = lists == null
+      ? `<div class="empty">Henter playlister …</div>`
+      : lists.length
+      ? `<div class="plgrid">${lists.map((i, n) => `<button class="pl" data-mplay="${n}">${this._mImg(i.image, "plimg")}<span>${esc(i.name)}</span></button>`).join("")}</div>`
+      : `<div class="empty">Ingen playlister fundet i Music Assistant.</div>`;
+    const lead = this._musicPlayers().find((p) => p.entity === this._mGroup(t)[0]) || t;
+    const radioEnt = lead.radio_entity;
+    const rsrc = radioEnt ? this._st(radioEnt)?.attributes.source_list || [] : [];
+    const radio = (m.radio || rsrc.filter((s) => !/ - /.test(s))).map((r) => (typeof r === "string" ? { name: r, source: r } : { source: r.source || r.name, name: r.name || r.source }));
+    const cur = radioEnt ? this._st(radioEnt)?.attributes.source : null;
+    return `<div class="card grow">
+      <div class="chead"><h2>Playlister</h2><span class="sub">Spiller i ${esc(this._mName(t))}${this._mGroup(t).length > 1 ? " + gruppe" : ""}</span></div>
+      ${pl}
+      ${radioEnt && radio.length ? `<div class="chead rhead"><h2>Radio</h2></div>
+      <div class="radios">${radio.map((r, n) => `<button class="radio ${cur === r.source ? "on" : ""}" data-mradio="${n}"><ha-icon icon="mdi:radio"></ha-icon>${esc(r.name)}</button>`).join("")}</div>` : ""}
+    </div>`;
+  }
+
+  _renderMusic() {
+    const t = this._musicTarget();
+    if (!t) return `<div class="card"><div class="empty">Ingen Musik-side sat op endnu (music: i dashboardets YAML).</div></div>`;
+    return `<section class="col">${this._renderNowPlaying(t)}${this._renderSpeakers(t)}</section>
+      <section class="col">${this._renderPicks(t)}</section>`;
+  }
+
+  _bindMusic() {
+    const root = this.shadowRoot;
+    const t = this._musicTarget();
+    if (!t) return;
+    const m = this._config.music || {};
+    const lead = this._musicPlayers().find((p) => p.entity === this._mGroup(t)[0]) || t;
+    root.querySelectorAll("[data-mtarget]").forEach((b) =>
+      b.addEventListener("click", () => {
+        this._mTarget = b.getAttribute("data-mtarget");
+        this._render();
+      })
+    );
+    root.querySelectorAll("[data-mctl]").forEach((b) => b.addEventListener("click", () => this._svc("media_player", b.getAttribute("data-mctl"), { entity_id: lead.entity })));
+    root.querySelectorAll("[data-mvol]").forEach((r) => {
+      const num = r.parentElement.querySelector(".volnum");
+      r.addEventListener("pointerdown", () => (this._mDrag = true));
+      r.addEventListener("pointercancel", () => (this._mDrag = false));
+      r.addEventListener("input", () => {
+        num.textContent = r.value;
+        r.style.setProperty("--v", r.value + "%");
+      });
+      r.addEventListener("change", () => {
+        this._mDrag = false;
+        this._svc("media_player", "volume_set", { entity_id: r.getAttribute("data-mvol"), volume_level: Number(r.value) / 100 });
+      });
+    });
+    root.querySelectorAll("[data-mgroup]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const id = b.getAttribute("data-mgroup");
+        if (this._mGroup(t).includes(id)) this._svc("media_player", "unjoin", { entity_id: id });
+        else this._svc("media_player", "join", { entity_id: lead.entity, group_members: [id] });
+      })
+    );
+    root.querySelectorAll("[data-mplay]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const i = (this._mLists || [])[Number(b.getAttribute("data-mplay"))];
+        if (!i) return;
+        this._svc("music_assistant", "play_media", { entity_id: lead.entity, media_id: i.uri, media_type: i.media_type || "playlist", enqueue: "replace" });
+      })
+    );
+    root.querySelectorAll("[data-mradio]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const src = lead.radio_entity ? this._st(lead.radio_entity)?.attributes.source_list || [] : [];
+        const list = (m.radio || src.filter((s) => !/ - /.test(s))).map((r) => (typeof r === "string" ? r : r.source || r.name));
+        const s = list[Number(b.getAttribute("data-mradio"))];
+        if (s && lead.radio_entity) this._svc("media_player", "select_source", { entity_id: lead.radio_entity, source: s });
+      })
+    );
+  }
+
   /* ---------- Hjemmet ---------- */
 
   _houseEntities() {
@@ -1067,10 +1284,12 @@ class Familietavle extends HTMLElement {
     const isCal = this._page === "cal";
     const isHouse = this._page === "house";
     const isEnergy = this._page === "energy";
+    const isMusic = this._page === "music";
+    const isSub = isHouse || isEnergy || isMusic;
     const cal = isCal ? this._renderCalendar(today) : null;
-    const pageP = this._page && !isCal && !isHouse && !isEnergy ? this._person(this._page) : null;
-    const headerLeft = isHouse || isEnergy
-      ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">${esc(isEnergy ? this._config.energy?.title || "Energi" : this._config.house?.title || "Hjemmet")}</h1>`
+    const pageP = this._page && !isCal && !isSub ? this._person(this._page) : null;
+    const headerLeft = isSub
+      ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">${esc(isMusic ? this._config.music?.title || "Musik" : isEnergy ? this._config.energy?.title || "Energi" : this._config.house?.title || "Hjemmet")}</h1>`
       : isCal
       ? `<button class="back" data-calback><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">Kalender</h1>`
       : pageP
@@ -1078,7 +1297,7 @@ class Familietavle extends HTMLElement {
          <div class="date"><span class="hello" style="color:${pageP.color}">Hej ${esc(pageP.name)}!</span><span>${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]} · uge ${isoWeek(now)}</span></div>`
       : `<div id="clock" class="clock">${hm(now).replace(".", ":")}</div>
          <div class="date">${cap(DAY_LONG[now.getDay()])} ${now.getDate()}. ${MONTHS[now.getMonth()]}<span>uge ${isoWeek(now)} · ${now.getFullYear()}</span></div>`;
-    const headerRight = isHouse || isEnergy ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : isCal ? `<div class="pills">${cal.pills}</div>` : pageP ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : `<div class="tquick">${this._carChip()}</div>`;
+    const headerRight = isSub ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : isCal ? `<div class="pills">${cal.pills}</div>` : pageP ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : `<div class="tquick">${this._carChip()}</div>`;
 
     const mainHome = `
           <section class="col">
@@ -1142,16 +1361,16 @@ class Familietavle extends HTMLElement {
     this.shadowRoot.innerHTML = `
       <style>${STYLE}</style>
       <div class="wrap ${dark ? "dark" : "light"}">
-        <header class="${!isCal && !isHouse && !isEnergy && !pageP ? "top" : ""}">
+        <header class="${!isCal && !isSub && !pageP ? "top" : ""}">
           ${headerLeft}
-          ${isCal || isHouse || isEnergy ? "" : pageP ? banner : `<div class="bannerrow">${banner}${wasteB}</div>`}
+          ${isCal || isSub ? "" : pageP ? banner : `<div class="bannerrow">${banner}${wasteB}</div>`}
           ${headerRight}
         </header>
-        <main class="${isCal ? "calmain" : isHouse ? "housemain" : isEnergy ? "energymain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
-          ${isCal ? cal.grid : isHouse ? this._renderHouse() : isEnergy ? this._renderEnergy() : `${pageP ? mainPerson : mainHome}
+        <main class="${isCal ? "calmain" : isHouse ? "housemain" : isEnergy ? "energymain" : isMusic ? "musicmain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
+          ${isCal ? cal.grid : isHouse ? this._renderHouse() : isEnergy ? this._renderEnergy() : isMusic ? this._renderMusic() : `${pageP ? mainPerson : mainHome}
           <nav class="rail">${rail}</nav>`}
         </main>
-        ${!isCal && !isHouse && !isEnergy ? `<nav class="dock">${buttons}</nav>` : ""}
+        ${!isCal && !isSub ? `<nav class="dock">${buttons}</nav>` : ""}
         ${this._shopOpen ? this._renderShopping() : ""}
         ${this._confirm ? this._renderConfirm() : ""}
       </div>`;
@@ -1200,6 +1419,7 @@ class Familietavle extends HTMLElement {
     if (this._shopOpen) this._bindShopping(keepVal, keepFocus);
     this.shadowRoot.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => this._openPage(b.getAttribute("data-page"))));
     if (isHouse) this._bindHouse();
+    if (isMusic) this._bindMusic();
     if (this._confirm) this._bindConfirm();
   }
 
@@ -1579,6 +1799,48 @@ header.top .date { padding-left:18px; border-left:1px solid var(--line); }
 .modal { background:var(--card); border:1px solid var(--line); }
 @media (max-width: 900px) { .dock { flex-wrap:wrap; } .dbtn { flex:1 1 40%; } header.top .date { border:0; padding:0; } .tquick { margin-left:0; } }
 @media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
+/* Musik */
+main.musicmain { grid-template-columns:1.25fr 1fr; }
+.nowcard .now { display:flex; gap:22px; align-items:center; }
+.cover { width:168px; height:168px; flex:0 0 168px; border-radius:18px; object-fit:cover; background:var(--soft); border:1px solid var(--line); }
+.noimg { display:flex; align-items:center; justify-content:center; color:var(--muted); --mdc-icon-size:56px; }
+.nowtxt { flex:1; min-width:0; }
+.ntitle { font-family:var(--hfont); font-weight:800; font-size:34px; line-height:1.05; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+.nartist { color:var(--muted); font-size:17px; margin-top:6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.mctls { display:flex; align-items:center; gap:14px; margin-top:18px; }
+.mctl { width:56px; height:56px; flex:0 0 56px; padding:0; border-radius:50%; border:1px solid var(--line); background:var(--soft); color:var(--text); display:flex; align-items:center; justify-content:center; cursor:pointer; --mdc-icon-size:30px; }
+.mctl.mplay { width:72px; height:72px; flex:0 0 72px; background:var(--val); border-color:var(--val); color:#fff; --mdc-icon-size:40px; }
+.spkgrid { display:grid; grid-template-columns:repeat(2, 1fr); gap:12px; }
+.spk { display:flex; flex-direction:column; gap:10px; background:var(--soft); border:1px solid var(--line); border-radius:16px; padding:12px 14px; }
+.spk.sel { border:2px solid var(--val); background:color-mix(in srgb, var(--val) 8%, var(--card)); padding:11px 13px; }
+.spk.ing { border-color:color-mix(in srgb, var(--val) 45%, var(--line)); }
+.spk.off { opacity:.55; }
+.spkhead { display:flex; align-items:center; gap:12px; background:none; border:0; padding:0; color:var(--text); font:inherit; text-align:left; cursor:pointer; min-width:0; }
+.spkhead .htxt { display:flex; flex-direction:column; }
+.spkhead .hsub { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.hico.lit { background:color-mix(in srgb, var(--val) 15%, var(--card)); border-color:var(--val); color:var(--val); }
+.volrow { display:flex; align-items:center; gap:10px; color:var(--muted); --mdc-icon-size:22px; }
+.volnum { width:28px; text-align:right; font-weight:600; font-variant-numeric:tabular-nums; color:var(--text); }
+.volrow input { flex:1; -webkit-appearance:none; appearance:none; height:8px; border-radius:4px; background:linear-gradient(90deg, var(--val) var(--v), var(--line) var(--v)); outline:none; margin:12px 0; }
+.volrow input::-webkit-slider-thumb { -webkit-appearance:none; width:28px; height:28px; border-radius:50%; background:#fff; border:2px solid var(--val); box-shadow:0 1px 4px rgba(0,0,0,.25); cursor:pointer; }
+.volrow input::-moz-range-thumb { width:26px; height:26px; border-radius:50%; background:#fff; border:2px solid var(--val); cursor:pointer; }
+.volrow input:focus-visible { outline:3px solid var(--val); outline-offset:4px; }
+.spktag { font-size:13px; font-weight:600; color:var(--val); padding:9px 0 3px; }
+.hbtn.grp.on { background:color-mix(in srgb, var(--val) 12%, var(--card)); border-color:var(--val); color:var(--val); }
+.plgrid { display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; }
+.pl { display:flex; flex-direction:column; gap:6px; background:none; border:0; padding:0; color:var(--text); font:600 14px/1.2 var(--bfont); text-align:left; cursor:pointer; min-width:0; }
+.pl span { overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+.plimg { width:100%; aspect-ratio:1; border-radius:12px; object-fit:cover; background:var(--soft); border:1px solid var(--line); }
+.pl:active .plimg, .mctl:active, .radio:active { transform:scale(.96); }
+.rhead { margin-top:18px; }
+.radios { display:flex; flex-wrap:wrap; gap:10px; }
+.radio { display:flex; align-items:center; gap:8px; padding:12px 16px; border-radius:999px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:600 15px var(--bfont); cursor:pointer; --mdc-icon-size:20px; }
+.radio ha-icon { color:var(--val); }
+.radio.on { background:var(--val); border-color:var(--val); color:#fff; }
+.radio.on ha-icon { color:#fff; }
+.mctl:focus-visible, .pl:focus-visible, .radio:focus-visible, .spkhead:focus-visible { outline:3px solid var(--val); outline-offset:3px; }
+@media (max-width: 1100px) { .plgrid { grid-template-columns:repeat(3, 1fr); } }
+@media (max-width: 900px) { main.musicmain { grid-template-columns:1fr; } .cover { width:120px; height:120px; flex-basis:120px; } .ntitle { font-size:26px; } }
 `;
 
 if (!customElements.get("familie-tavle")) customElements.define("familie-tavle", Familietavle);
