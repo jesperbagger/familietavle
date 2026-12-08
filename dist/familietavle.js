@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.5.0";
+const FT_VERSION = "1.6.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -21,23 +21,7 @@ const FT_DEFAULTS = {
   shopping: "todo.indkobsliste",
   wish_prefix: "Ønske",
   wish_decider: "de voksne",
-  shopping_categories: [
-    { icon: "🥕", name: "Grøntsager", items: ["Agurk", "Tomater", "Gulerødder", "Løg", "Kartofler", "Peberfrugt", "Salat", "Broccoli", "Hvidløg", "Avocado"] },
-    { icon: "🍎", name: "Frugt", items: ["Bananer", "Æbler", "Pærer", "Appelsiner", "Vindruer", "Clementiner", "Citroner", "Bær"] },
-    { icon: "🧀", name: "Mejeri og æg", items: ["Mælk", "Minimælk", "Smør", "Ost", "Æg", "Yoghurt", "Skyr", "Fløde", "Creme fraiche", "Revet ost"] },
-    { icon: "🍞", name: "Brød og morgenmad", items: ["Rugbrød", "Franskbrød", "Boller", "Toastbrød", "Havregryn", "Cornflakes", "Müsli", "Knækbrød"] },
-    { icon: "🍓", name: "Marmelade og gelé", items: ["Jordbærmarmelade", "Hindbærmarmelade", "Nutella", "Honning", "Peanutbutter"] },
-    { icon: "🥩", name: "Kød, fisk og pålæg", items: ["Hakket oksekød", "Kyllingebryst", "Pølser", "Bacon", "Laks", "Leverpostej", "Spegepølse", "Skinke", "Rullepølse"] },
-    { icon: "🍝", name: "Kolonial", items: ["Pasta", "Ris", "Mel", "Sukker", "Hakkede tomater", "Bouillon", "Olie", "Kaffe", "Te"] },
-    { icon: "🌶️", name: "Krydderier", items: ["Salt", "Peber", "Paprika", "Karry", "Oregano", "Kanel"] },
-    { icon: "🥫", name: "Saucer og dressinger", items: ["Ketchup", "Remoulade", "Mayonnaise", "Sennep", "Dressing", "Pesto", "Soja"] },
-    { icon: "🧊", name: "Frost", items: ["Frosne ærter", "Pommes frites", "Is", "Fiskefrikadeller", "Pizza", "Frosne bær"] },
-    { icon: "☕", name: "Drikke", items: ["Juice", "Saftevand", "Danskvand", "Sodavand", "Kakaomælk"] },
-    { icon: "🍿", name: "Snacks og slik", items: ["Chips", "Popcorn", "Slik", "Chokolade", "Kiks", "Nødder"] },
-    { icon: "🧽", name: "Rengøring og hjem", items: ["Opvasketabs", "Opvaskemiddel", "Vaskemiddel", "Skyllemiddel", "Køkkenrulle", "Affaldsposer", "Svampe", "Sølvpapir"] },
-    { icon: "🧴", name: "Personlig pleje", items: ["Toiletpapir", "Tandpasta", "Shampoo", "Balsam", "Sæbe", "Deodorant", "Plastre"] },
-    { icon: "🛒", name: "Andet", items: ["Batterier", "Pærer", "Gaveindpapning", "Stearinlys"] },
-  ],
+  shopping_categories: [{"icon": "🥕", "name": "Grøntsager", "groups": [{"name": "Basis og smagsgivere", "items": ["Løg", "Rødløg", "Hvidløg", "Porrer", "Forårsløg", "Skalotteløg", "Bladselleri", "Ingefær", "Chili"]}, {"name": "Rodfrugter og knolde", "items": ["Kartofler", "Bagekartofler", "Nye kartofler", "Søde kartofler", "Gulerødder", "Knoldselleri", "Pastinak", "Persillerod", "Rødbeder", "Radiser", "Jordskokker"]}, {"name": "Kål", "items": ["Hvidkål", "Spidskål", "Rødkål", "Blomkål", "Broccoli", "Grønkål", "Rosenkål", "Kinakål"]}, {"name": "Salat- og frugtgrøntsager", "items": ["Tomater", "Cherrytomater", "Agurk", "Rød peberfrugt", "Gul peberfrugt", "Grøn peberfrugt", "Icebergsalat", "Hjertesalat", "Rucola", "Spinat", "Squash", "Aubergine", "Champignon", "Avocado", "Grønne ærter", "Majs", "Sukkerærter", "Bønner"]}, {"name": "Krydderurter", "items": ["Persille", "Purløg", "Dild", "Basilikum", "Koriander", "Mynte", "Timian", "Rosmarin"]}]}, {"icon": "🍎", "name": "Frugt", "groups": [{"name": "Hverdagsfrugt", "items": ["Bananer", "Æbler", "Pærer", "Appelsiner", "Clementiner", "Mandariner", "Vindruer", "Kiwi", "Citroner", "Lime"]}, {"name": "Bær", "items": ["Jordbær", "Hindbær", "Blåbær", "Brombær", "Solbær", "Ribs"]}, {"name": "Andet", "items": ["Melon", "Vandmelon", "Ananas", "Mango", "Granatæble", "Blommer", "Ferskner", "Nektariner", "Rosiner", "Dadler", "Tørret frugt"]}]}, {"icon": "🧀", "name": "Mejeri og æg", "groups": [{"name": "Mælk og fløde", "items": ["Sødmælk", "Letmælk", "Minimælk", "Skummetmælk", "Kærnemælk", "Piskefløde", "Madlavningsfløde", "Kaffefløde", "Havremælk"]}, {"name": "Syrnet", "items": ["Yoghurt", "Græsk yoghurt", "Skyr", "A38", "Ymer", "Creme fraiche 9%", "Creme fraiche 18%", "Hytteost"]}, {"name": "Smør og fedt", "items": ["Smør", "Smørbar", "Kærgården", "Margarine"]}, {"name": "Ost", "items": ["Skiveost", "Mellemlagret ost", "Revet ost", "Mozzarella", "Parmesan", "Feta", "Flødeost", "Smøreost", "Brie"]}, {"name": "Æg", "items": ["Æg", "Æg (stor bakke)"]}]}, {"icon": "🍞", "name": "Brød og morgenmad", "groups": [{"name": "Brød", "items": ["Rugbrød", "Franskbrød", "Toastbrød", "Boller", "Grovboller", "Pitabrød", "Wraps", "Tortillas", "Burgerboller", "Pølsebrød", "Knækbrød", "Kiks til ost"]}, {"name": "Morgenmad", "items": ["Havregryn", "Cornflakes", "Müsli", "Granola", "Ota", "Chiafrø", "Pålægschokolade"]}, {"name": "Kage og bagværk", "items": ["Kanelsnegle", "Rundstykker", "Tebirkes", "Kage"]}]}, {"icon": "🍓", "name": "Marmelade og gelé", "groups": [{"name": "Pålæg søde sager", "items": ["Jordbærmarmelade", "Hindbærmarmelade", "Abrikosmarmelade", "Solbærgelé", "Ribsgelé", "Appelsinmarmelade", "Nutella", "Honning", "Peanutbutter", "Pålægschokolade"]}]}, {"icon": "🥩", "name": "Kød, fisk og pålæg", "groups": [{"name": "Kød", "items": ["Hakket oksekød", "Hakket svinekød", "Hakket kylling", "Kyllingebryst", "Kyllingelår", "Hel kylling", "Flæskesteg", "Mørbrad", "Koteletter", "Medister", "Pølser", "Bacon", "Skinkestrimler", "Oksesteg"]}, {"name": "Fisk", "items": ["Laks", "Torsk", "Fiskefrikadeller", "Rejer", "Tun på dåse", "Makrel i tomat", "Sild", "Røget laks", "Rødspætte"]}, {"name": "Pålæg", "items": ["Leverpostej", "Rullepølse", "Skinke", "Hamburgerryg", "Spegepølse", "Salami", "Kyllingepålæg", "Hønsesalat", "Æggesalat", "Tunsalat", "Frikadeller"]}]}, {"icon": "🍝", "name": "Kolonial", "groups": [{"name": "Pasta, ris og korn", "items": ["Spaghetti", "Pasta", "Lasagneplader", "Ris", "Jasminris", "Basmatiris", "Couscous", "Bulgur", "Nudler"]}, {"name": "Bagning", "items": ["Hvedemel", "Rugmel", "Sukker", "Flormelis", "Brun farin", "Bagepulver", "Gær", "Vaniljesukker", "Kakao", "Chokolade til bagning"]}, {"name": "Dåser og glas", "items": ["Hakkede tomater", "Tomatpuré", "Kokosmælk", "Kidneybønner", "Kikærter", "Majs på dåse", "Rødbeder i glas", "Agurkesalat", "Syltede agurker"]}, {"name": "Andet", "items": ["Bouillon", "Olivenolie", "Rapsolie", "Eddike", "Kaffe", "Te", "Kakaopulver", "Nødder", "Mandler", "Paneret rasp"]}]}, {"icon": "🌶️", "name": "Krydderier", "groups": [{"name": "Krydderier", "items": ["Salt", "Peber", "Paprika", "Røget paprika", "Karry", "Spidskommen", "Gurkemeje", "Kanel", "Muskatnød", "Chiliflager", "Hvidløgspulver", "Laurbærblade", "Oregano", "Timian", "Basilikum", "Italiensk krydderi", "Taco-krydderi", "Grillkrydderi", "Kardemomme", "Nelliker"]}]}, {"icon": "🥫", "name": "Saucer og dressinger", "groups": [{"name": "Saucer", "items": ["Ketchup", "Remoulade", "Mayonnaise", "Sennep", "Grov sennep", "Bearnaise", "Brun sovs", "Pesto", "Tomatsauce", "Pastasauce", "Taco-sauce", "Sojasauce", "Sweet chili", "Sriracha", "BBQ-sauce", "Hvidløgsdressing", "Salatdressing", "Fiskesauce"]}]}, {"icon": "🧊", "name": "Frost", "groups": [{"name": "Frost", "items": ["Frosne ærter", "Frossen majs", "Wokgrøntsager", "Frossen spinat", "Pommes frites", "Kartoffelbåde", "Fiskefilet", "Fiskefrikadeller", "Pizza", "Frosne bær", "Frossen mango", "Is", "Flødeboller", "Kyllingenuggets", "Forårsruller", "Frossent brød"]}]}, {"icon": "☕", "name": "Drikke", "groups": [{"name": "Drikke", "items": ["Juice", "Æblejuice", "Appelsinjuice", "Saftevand", "Danskvand", "Sodavand", "Cola", "Kakaomælk", "Kildevand", "Øl", "Vin", "Kaffebønner", "Instant kaffe", "Te"]}]}, {"icon": "🍿", "name": "Snacks og slik", "groups": [{"name": "Snacks og slik", "items": ["Chips", "Popcorn", "Peanuts", "Nødder", "Slik", "Vingummi", "Lakrids", "Chokolade", "Chokoladebar", "Kiks", "Småkager", "Riskiks", "Frugtstænger", "Müslibarer", "Dip"]}]}, {"icon": "🧽", "name": "Rengøring og hjem", "groups": [{"name": "Køkken", "items": ["Opvasketabs", "Opvaskemiddel", "Afspændingsmiddel", "Maskinsalt", "Køkkenrulle", "Svampe", "Karklude", "Viskestykker", "Sølvpapir", "Bagepapir", "Husholdningsfilm", "Fryseposer", "Madpakkeposer"]}, {"name": "Vask", "items": ["Vaskemiddel", "Colorvask", "Skyllemiddel", "Pletfjerner"]}, {"name": "Rengøring", "items": ["Universalrengøring", "Badeværelsesrens", "Toiletrens", "Glasrens", "Brun sæbe", "Gulvsæbe", "Affaldsposer", "Støvsugerposer"]}]}, {"icon": "🧴", "name": "Personlig pleje", "groups": [{"name": "Personlig pleje", "items": ["Toiletpapir", "Tandpasta", "Tandbørster", "Tandtråd", "Shampoo", "Balsam", "Sæbe", "Håndsæbe", "Bodylotion", "Deodorant", "Barberblade", "Bind", "Tamponer", "Vatpinde", "Vatrondeller", "Plastre", "Solcreme", "Panodil", "Næsespray"]}]}, {"icon": "🛒", "name": "Andet", "groups": [{"name": "Andet", "items": ["Batterier", "Pærer", "Stearinlys", "Fyrfadslys", "Tændstikker", "Gaveindpapning", "Servietter", "Engangsservice", "Hundefoder", "Kattefoder", "Blomster", "Kuverter"]}]}],
   calendar_weeks: 6,
   return_after_minutes: 3, // personside -> forside efter så mange minutter uden berøring (0 = aldrig)
   people: [], // sættes i dashboardets YAML (holdes ude af den offentlige /local-fil)
@@ -291,11 +275,32 @@ class Familietavle extends HTMLElement {
     const cats = this._config.shopping_categories || [];
     const cat = this._shopCat != null ? cats[this._shopCat] : null;
     const draftSet = new Set(this._splitDraft(this._shopDraft).map((x) => x.toLowerCase()));
+    const chip = (q, attr) => `<button class="qchip ${draftSet.has(q.toLowerCase()) ? "on" : ""}" ${attr}="${esc(q)}">${draftSet.has(q.toLowerCase()) ? "✓ " : ""}${esc(q)}</button>`;
+    const groupsOf = (c) => c.groups || [{ name: "", items: c.items || [] }];
+    const parts = (this._shopDraft || "").split(",");
+    const token = (parts[parts.length - 1] || "").trim().toLowerCase();
+    let matches = [];
+    if (!cat && token.length >= 2) {
+      const seen = new Set();
+      for (const c of cats)
+        for (const g of groupsOf(c))
+          for (const it of g.items)
+            if (it.toLowerCase().includes(token) && !seen.has(it.toLowerCase())) {
+              seen.add(it.toLowerCase());
+              matches.push(it);
+            }
+      matches.sort((x, y) => x.toLowerCase().indexOf(token) - y.toLowerCase().indexOf(token));
+      matches = matches.slice(0, 30);
+    }
     const grid = cat
       ? `<div class="cathead"><button class="mini" data-cat-back>‹ Alle kategorier</button><b>${cat.icon} ${esc(cat.name)}</b></div>
-         <div class="quick">${(cat.items || [])
-           .map((q) => `<button class="qchip ${draftSet.has(q.toLowerCase()) ? "on" : ""}" data-pick="${esc(q)}">${draftSet.has(q.toLowerCase()) ? "✓ " : ""}${esc(q)}</button>`)
+         <div class="catitems">${groupsOf(cat)
+           .map((g) => `${g.name ? `<div class="eyebrow">${esc(g.name)}</div>` : ""}<div class="quick">${g.items.map((q) => chip(q, "data-pick")).join("")}</div>`)
            .join("")}</div>`
+      : token.length >= 2
+      ? `<div class="eyebrow">Forslag</div><div class="catitems"><div class="quick">${
+          matches.length ? matches.map((q) => chip(q, "data-suggest")).join("") : '<span class="empty">Ingen forslag – tryk "Vi mangler" for at tilføje det, du har skrevet.</span>'
+        }</div></div>`
       : `<div class="catgrid">${cats
           .map((c, i) => `<button class="cat" data-cat="${i}"><span class="ce">${c.icon}</span><span>${esc(c.name)}</span></button>`)
           .join("")}</div>`;
@@ -758,7 +763,10 @@ class Familietavle extends HTMLElement {
     const inp = root.getElementById("shopinput");
     if (inp) {
       inp.value = this._shopDraft || "";
-      inp.addEventListener("input", () => (this._shopDraft = inp.value));
+      inp.addEventListener("input", () => {
+        this._shopDraft = inp.value;
+        if (this._shopView === "add" && this._shopCat == null) rer();
+      });
       inp.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter") {
           ev.preventDefault();
@@ -798,6 +806,19 @@ class Familietavle extends HTMLElement {
         else list.push(v);
         this._shopDraft = list.join(", ");
         rer();
+      })
+    );
+    all("[data-suggest]", (b) =>
+      b.addEventListener("click", () => {
+        const v = b.getAttribute("data-suggest");
+        const list = this._splitDraft(this._shopDraft);
+        const raw = (this._shopDraft || "").trim();
+        if (raw && !raw.endsWith(",")) list.pop();
+        if (!list.some((x) => x.toLowerCase() === v.toLowerCase())) list.push(v);
+        this._shopDraft = list.join(", ") + ", ";
+        rer();
+        const i2 = root.getElementById("shopinput") || this.shadowRoot.getElementById("shopinput");
+        if (i2) i2.focus();
       })
     );
     all("[data-submit]", (b) => b.addEventListener("click", () => this._submitDraft(b.getAttribute("data-submit"))));
@@ -890,6 +911,9 @@ main.calmain { display:block; }
 .catgrid { display:grid; grid-template-columns:repeat(5, 1fr); gap:8px; margin:4px 0 16px; }
 .cat { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; min-height:84px; padding:10px 6px; border-radius:14px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:600 14px var(--bfont); text-align:center; cursor:pointer; }
 .cat .ce { font-size:28px; line-height:1; }
+.catitems { max-height:46vh; overflow:auto; margin-bottom:10px; padding-right:4px; }
+.catitems .eyebrow { margin:10px 0 6px; }
+.catitems .quick { margin-bottom:4px; }
 .cathead { display:flex; align-items:center; gap:12px; margin:4px 0 10px; font-size:17px; }
 .addbtns { display:flex; gap:10px; margin-top:8px; }
 .foot { font-size:12px; color:var(--muted); margin-top:10px; }
