@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.15.0";
+const FT_VERSION = "1.16.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -628,7 +628,7 @@ class Familietavle extends HTMLElement {
   _energyEntities() {
     const e = this._config.energy || {};
     const u = e.usage || {};
-    return [e.price, u.day_total, u.year_total, ...Object.values(e.car || {}), ...Object.values(e.charger || {})].filter((x) => typeof x === "string" && x.includes("."));
+    return [e.price, u.day_total, u.year_total, ...Object.values(e.car || {}), ...Object.values(e.charger || {}), ...Object.values(e.heat || {})].filter((x) => typeof x === "string" && x.includes("."));
   }
 
   _num(id) {
@@ -840,9 +840,40 @@ class Familietavle extends HTMLElement {
     </div>`;
   }
 
+  _renderHeat() {
+    const h = (this._config.energy || {}).heat;
+    if (!h) return "";
+    const n = (id) => this._num(id);
+    const nf = (v, d) => (v == null ? "–" : v.toLocaleString("da-DK", { minimumFractionDigits: d, maximumFractionDigits: d }));
+    const day = n(h.energy_day), exp = n(h.expected_energy_day), vol = n(h.volume_day);
+    const sup = n(h.supply), ret = n(h.return), eret = n(h.expected_return), dt = n(h.delta_t);
+    const pen = this._st(h.penalty)?.state === "on";
+    const fc = n(h.forecast_year), bal = n(h.balance);
+    const sy = this._st(h.synced)?.state;
+    const syTxt = sy && !["unknown", "unavailable"].includes(sy) ? "Hentet " + this._ago(new Date(sy)) : "";
+    const diff = day != null && exp ? Math.round(((day - exp) / exp) * 100) : null;
+    const fact = (icon, label, val, warn) => `<div class="fact ${warn ? "warn" : ""}"><ha-icon icon="${icon}"></ha-icon><div><span>${label}</span><b>${esc(val)}</b></div></div>`;
+    return `<div class="card heatcard">
+      <div class="chead"><h2>${esc(h.name || "Fjernvarme")}</h2><span class="sub">${esc(syTxt)}</span></div>
+      <div class="carbat">
+        <div><span class="eyebrow">Seneste døgn</span><div class="bigv">${nf(day, 0)}<small>kWh</small></div></div>
+        <div><span class="eyebrow">Vand</span><div class="bigv">${nf(vol, 2)}<small>m³</small></div></div>
+        ${diff != null ? `<div class="hdiff ${diff > 5 ? "up" : diff < -5 ? "down" : ""}"><span class="eyebrow">Mod forventet</span><b>${diff > 0 ? "+" : ""}${diff} %</b><span>${nf(exp, 0)} kWh</span></div>` : ""}
+      </div>
+      <div class="facts">
+        ${fact("mdi:thermometer-chevron-up", "Fremløb", sup != null ? `${nf(sup, 1)} °C` : "–")}
+        ${fact("mdi:thermometer-chevron-down", "Retur", ret != null ? `${nf(ret, 1)} °C${eret != null ? ` · mål ${nf(eret, 0)} °C` : ""}` : "–", ret != null && eret != null && ret > eret)}
+        ${fact("mdi:delta", "Afkøling", dt != null ? `${nf(dt, 1)} °C` : "–")}
+        ${fact(pen ? "mdi:alert-circle-outline" : "mdi:check-circle-outline", "Motivationstarif", h.penalty ? (pen ? "Gebyr for høj retur" : "Intet gebyr") : "–", pen)}
+        ${fact("mdi:chart-line", "Årsprognose", fc != null ? `${Math.round(fc).toLocaleString("da-DK")} kWh` : "–")}
+        ${fact("mdi:cash", "Restbeløb til faktura", bal != null ? `${nf(bal, 0)} kr.` : "–")}
+      </div>
+    </div>`;
+  }
+
   _renderEnergy() {
     return `<section class="col">${this._renderPrice()}${this._renderUsage()}</section>
-      <section class="col">${this._renderCar()}${this._renderCharger()}</section>`;
+      <section class="col">${this._renderCar()}${this._renderCharger()}${this._renderHeat()}</section>`;
   }
 
   /* ---------- Tjek ind ---------- */
@@ -1862,6 +1893,7 @@ main.housemain { display:block; overflow:auto; }
 .wchip .wlogo { margin:0; border-radius:10px; }
 .cev.waste .cn { font-weight:600; }
 main.energymain { grid-template-columns:1.5fr 1fr; }
+main.energymain .col { overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; } main.energymain .col > .card { flex-shrink:0; }
 .pricecard { min-height:0; }
 .ptop { display:flex; gap:24px; align-items:flex-end; margin-bottom:14px; }
 .pbig { font-family:var(--hfont); font-weight:800; font-size:76px; line-height:.95; } .pbig small { font-size:22px; margin-left:6px; color:var(--muted); }
@@ -1888,6 +1920,10 @@ main.energymain { grid-template-columns:1.5fr 1fr; }
 .fact { display:flex; gap:10px; align-items:center; background:var(--soft); border-radius:12px; padding:8px 10px; --mdc-icon-size:22px; }
 .fact ha-icon { color:var(--muted); } .fact span { display:block; font-size:12px; color:var(--muted); } .fact b { font-size:15px; }
 .fact.warn { background:color-mix(in srgb, #d43c3c 14%, var(--card)); } .fact.warn ha-icon { color:#d43c3c; }
+.hdiff { display:flex; flex-direction:column; margin-left:auto; text-align:right; }
+.hdiff b { font-family:var(--hfont); font-weight:800; font-size:28px; line-height:1.1; }
+.hdiff > span:last-child { font-size:12px; color:var(--muted); }
+.hdiff.up b { color:#d43c3c; } .hdiff.down b { color:#2c9a5a; }
 .charger { display:flex; align-items:center; gap:14px; }
 .charger.on .hico { background:var(--accentbg); border-color:var(--accent); color:var(--accent); }
 @media (max-width: 900px) { main.energymain { grid-template-columns:1fr; } .ptop { flex-direction:column; align-items:flex-start; } }
