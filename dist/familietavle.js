@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.12.0";
+const FT_VERSION = "1.13.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -84,6 +84,7 @@ const esc = (s) =>
 const pad = (n) => String(n).padStart(2, "0");
 const hm = (d) => `${pad(d.getHours())}.${pad(d.getMinutes())}`;
 const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
@@ -123,7 +124,7 @@ class Familietavle extends HTMLElement {
     const first = !this._hass;
     this._hass = hass;
     const c = this._config;
-    const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : []), ...this._energyEntities(), ...this._musicEntities()];
+    const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : []), ...this._energyEntities(), ...this._musicEntities(), ...this._ciEntities()];
     const sig = watch.map((e) => {
       const s = hass.states[e];
       return s ? s.state + "|" + s.last_updated : "";
@@ -400,7 +401,7 @@ class Familietavle extends HTMLElement {
           ? mine.map((e) => `<span class="chip"><b>${esc(this._timeLabel(e, today))}</b> ${esc(e.title)}</span>`).join("")
           : `<span class="none">Intet i dag</span>`;
         return `<div class="prow" style="--pc:${p.color}">
-          <div class="pname">${esc(p.name)}</div>
+          <div class="pname">${esc(p.name)}${p.key ? this._ciStar(p.key) : ""}</div>
           <div class="pitems">${items}</div>
         </div>`;
       })
@@ -842,6 +843,122 @@ class Familietavle extends HTMLElement {
   _renderEnergy() {
     return `<section class="col">${this._renderPrice()}${this._renderUsage()}</section>
       <section class="col">${this._renderCar()}${this._renderCharger()}</section>`;
+  }
+
+  /* ---------- Tjek ind ---------- */
+
+  _ciCfg() {
+    return this._config.checkin || null;
+  }
+
+  _ciP(key) {
+    const c = this._ciCfg();
+    return c && c.people && c.people[key] && c.people[key].points ? c.people[key] : null;
+  }
+
+  _ciEntities() {
+    const c = this._ciCfg();
+    if (!c || !c.people) return [];
+    return Object.values(c.people).flatMap((p) => [p.points, p.done]).filter(Boolean);
+  }
+
+  _ciTasks(key) {
+    return ((this._ciCfg() || {}).tasks || []).filter((t) => t.id && (!t.people || t.people.includes(key)));
+  }
+
+  _ciDone(key) {
+    const p = this._ciP(key);
+    const raw = (p && this._st(p.done)?.state) || "";
+    const [d, list] = raw.split("|");
+    return d === ymd(new Date()) && list ? new Set(list.split(",").filter(Boolean)) : new Set();
+  }
+
+  _ciWeekStart() {
+    const d = startOfDay(new Date());
+    d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+    return d;
+  }
+
+  _ciWeek(key) {
+    const p = this._ciP(key);
+    const cur = p ? this._num(p.points) : null;
+    if (cur == null) return null;
+    const ws = this._ciWeekStart();
+    const ck = p.points + "@" + ws.toISOString();
+    this._ciStart = this._ciStart || {};
+    if (!(ck in this._ciStart)) {
+      this._ciStart[ck] = undefined;
+      this._hass
+        .callApi("GET", `history/period/${ws.toISOString()}?filter_entity_id=${p.points}&end_time=${new Date().toISOString()}`)
+        .then((r) => {
+          const first = r && r[0] && r[0][0];
+          const v = first ? parseFloat(first.state) : NaN;
+          this._ciStart[ck] = Number.isFinite(v) && new Date(first.last_changed || first.last_updated) <= ws ? v : 0;
+          this._render();
+        })
+        .catch(() => (this._ciStart[ck] = 0));
+    }
+    const start = this._ciStart[ck];
+    return start === undefined ? null : Math.max(0, cur - start);
+  }
+
+  _ciToggle(key, id) {
+    const p = this._ciP(key);
+    const t = this._ciTasks(key).find((x) => x.id === id);
+    if (!p || !t) return;
+    const done = this._ciDone(key);
+    const pts = Number(t.points ?? 1);
+    const cur = this._num(p.points) || 0;
+    const had = done.has(id);
+    if (had) done.delete(id);
+    else done.add(id);
+    this._svc("input_text", "set_value", { entity_id: p.done, value: `${ymd(new Date())}|${[...done].join(",")}` });
+    this._svc("counter", "set_value", { entity_id: p.points, value: Math.max(0, cur + (had ? -pts : pts)) });
+    if (!had) {
+      this._ciCheer = id;
+      clearTimeout(this._ciCheerT);
+      this._ciCheerT = setTimeout(() => {
+        this._ciCheer = null;
+        this._render();
+      }, 1600);
+    }
+  }
+
+  _ciStar(key) {
+    if (!this._ciP(key)) return "";
+    const w = this._ciWeek(key);
+    return `<span class="star" title="Point i denne uge"><ha-icon icon="mdi:star"></ha-icon>${w == null ? "–" : w}</span>`;
+  }
+
+  _renderCheckin(key) {
+    const c = this._ciCfg();
+    const p = this._ciP(key);
+    const tasks = this._ciTasks(key);
+    if (!c || !p || !tasks.length)
+      return `<div class="card placeholder"><div class="chead"><h2>Tjek ind</h2></div><div class="empty">Ikke sat op for dig endnu.</div></div>`;
+    const done = this._ciDone(key);
+    const today = tasks.filter((t) => done.has(t.id)).reduce((s, t) => s + Number(t.points ?? 1), 0);
+    const week = this._ciWeek(key);
+    const goal = Number(c.week_goal || 0);
+    const pct = goal && week != null ? Math.min(100, Math.round((week / goal) * 100)) : 0;
+    const items = tasks
+      .map((t) => {
+        const on = done.has(t.id);
+        return `<button class="citask ${on ? "on" : ""} ${this._ciCheer === t.id ? "cheer" : ""}" data-ci="${esc(t.id)}" aria-pressed="${on}">
+          <span class="cibox"><ha-icon icon="${on ? "mdi:check-bold" : esc(t.icon || "mdi:checkbox-blank-outline")}"></ha-icon></span>
+          <span class="ciname">${esc(t.name)}</span>
+          <span class="cipts">+${Number(t.points ?? 1)}</span>
+        </button>`;
+      })
+      .join("");
+    return `<div class="card grow cicard">
+      <div class="chead"><h2>Tjek ind</h2><span class="sub">${today} point i dag</span></div>
+      <div class="cilist">${items}</div>
+      <div class="ciweek">
+        <div class="ciwrow"><span>Ugens point</span><b>${week == null ? "–" : week}${goal ? ` <small>/ ${goal}</small>` : ""}</b></div>
+        ${goal ? `<div class="cibar"><i style="width:${pct}%"></i></div>${week != null && week >= goal ? `<div class="cigoal">${esc(c.goal_text || "Ugens mål er nået!")}</div>` : ""}` : ""}
+      </div>
+    </div>`;
   }
 
   /* ---------- Musik ---------- */
@@ -1343,14 +1460,11 @@ class Familietavle extends HTMLElement {
             </div>
           </section>
           <section class="col">
-            <div class="card grow placeholder">
+            <div class="card placeholder">
               <div class="chead"><h2>Mine opgaver</h2></div>
               <div class="empty">Kommer, når Donetick er sat op.</div>
             </div>
-            <div class="card placeholder">
-              <div class="chead"><h2>Tjek ind</h2></div>
-              <div class="empty">Kommer senere.</div>
-            </div>
+            ${this._renderCheckin(pageP.key)}
           </section>`
       : "";
 
@@ -1420,6 +1534,7 @@ class Familietavle extends HTMLElement {
     this.shadowRoot.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => this._openPage(b.getAttribute("data-page"))));
     if (isHouse) this._bindHouse();
     if (isMusic) this._bindMusic();
+    if (pageP) this.shadowRoot.querySelectorAll("[data-ci]").forEach((b) => b.addEventListener("click", () => this._ciToggle(pageP.key, b.getAttribute("data-ci"))));
     if (this._confirm) this._bindConfirm();
   }
 
@@ -1841,6 +1956,29 @@ main.musicmain { grid-template-columns:1.25fr 1fr; }
 .mctl:focus-visible, .pl:focus-visible, .radio:focus-visible, .spkhead:focus-visible { outline:3px solid var(--val); outline-offset:3px; }
 @media (max-width: 1100px) { .plgrid { grid-template-columns:repeat(3, 1fr); } }
 @media (max-width: 900px) { main.musicmain { grid-template-columns:1fr; } .cover { width:120px; height:120px; flex-basis:120px; } .ntitle { font-size:26px; } }
+/* Tjek ind */
+.star { display:inline-flex; align-items:center; gap:2px; margin-left:6px; padding:1px 7px 1px 4px; border-radius:999px; background:var(--accentbg); color:var(--text); font:700 14px var(--bfont); vertical-align:2px; --mdc-icon-size:15px; }
+.star ha-icon { color:var(--accent); }
+.cicard { min-height:0; }
+.cilist { display:flex; flex-direction:column; gap:8px; overflow:auto; }
+.citask { display:flex; align-items:center; gap:12px; padding:10px 12px; border-radius:14px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:600 17px var(--bfont); text-align:left; cursor:pointer; }
+.cibox { width:36px; height:36px; flex:0 0 36px; border-radius:10px; border:2px solid var(--line); background:var(--card); display:flex; align-items:center; justify-content:center; color:var(--muted); --mdc-icon-size:22px; }
+.ciname { flex:1; min-width:0; }
+.cipts { font-family:var(--hfont); font-weight:800; font-size:18px; color:var(--accent); }
+.citask.on { background:color-mix(in srgb, var(--pc) 12%, var(--card)); border-color:color-mix(in srgb, var(--pc) 50%, var(--line)); }
+.citask.on .cibox { background:var(--pc); border-color:var(--pc); color:#fff; }
+.citask.on .ciname { opacity:.75; }
+.citask.cheer .cibox { animation:cipop .5s ease-out; }
+@keyframes cipop { 0% { transform:scale(.6); } 60% { transform:scale(1.25); } 100% { transform:scale(1); } }
+@media (prefers-reduced-motion: reduce) { .citask.cheer .cibox { animation:none; } }
+.citask:focus-visible { outline:3px solid var(--val); outline-offset:2px; }
+.ciweek { margin-top:12px; padding-top:10px; border-top:1px solid var(--line); }
+.ciwrow { display:flex; justify-content:space-between; align-items:baseline; font-weight:600; }
+.ciwrow b { font-family:var(--hfont); font-size:28px; font-weight:800; color:var(--accent); }
+.ciwrow small { font-size:16px; color:var(--muted); font-weight:600; }
+.cibar { height:10px; border-radius:5px; background:var(--line); overflow:hidden; margin-top:6px; }
+.cibar i { display:block; height:100%; background:var(--accent); border-radius:5px; }
+.cigoal { margin-top:6px; font-weight:700; color:var(--accent); }
 `;
 
 if (!customElements.get("familie-tavle")) customElements.define("familie-tavle", Familietavle);
