@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.4.0";
+const FT_VERSION = "1.5.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -19,7 +19,25 @@ const FT_DEFAULTS = {
   days_ahead: 30,
   refresh_minutes: 5,
   shopping: "todo.indkobsliste",
-  shopping_quick: ["Mælk", "Rugbrød", "Franskbrød", "Smør", "Æg", "Ost", "Pålæg", "Yoghurt", "Bananer", "Æbler", "Agurk", "Gulerødder", "Kaffe", "Toiletpapir", "Opvasketabs", "Vaskemiddel"],
+  wish_prefix: "Ønske",
+  wish_decider: "de voksne",
+  shopping_categories: [
+    { icon: "🥕", name: "Grøntsager", items: ["Agurk", "Tomater", "Gulerødder", "Løg", "Kartofler", "Peberfrugt", "Salat", "Broccoli", "Hvidløg", "Avocado"] },
+    { icon: "🍎", name: "Frugt", items: ["Bananer", "Æbler", "Pærer", "Appelsiner", "Vindruer", "Clementiner", "Citroner", "Bær"] },
+    { icon: "🧀", name: "Mejeri og æg", items: ["Mælk", "Minimælk", "Smør", "Ost", "Æg", "Yoghurt", "Skyr", "Fløde", "Creme fraiche", "Revet ost"] },
+    { icon: "🍞", name: "Brød og morgenmad", items: ["Rugbrød", "Franskbrød", "Boller", "Toastbrød", "Havregryn", "Cornflakes", "Müsli", "Knækbrød"] },
+    { icon: "🍓", name: "Marmelade og gelé", items: ["Jordbærmarmelade", "Hindbærmarmelade", "Nutella", "Honning", "Peanutbutter"] },
+    { icon: "🥩", name: "Kød, fisk og pålæg", items: ["Hakket oksekød", "Kyllingebryst", "Pølser", "Bacon", "Laks", "Leverpostej", "Spegepølse", "Skinke", "Rullepølse"] },
+    { icon: "🍝", name: "Kolonial", items: ["Pasta", "Ris", "Mel", "Sukker", "Hakkede tomater", "Bouillon", "Olie", "Kaffe", "Te"] },
+    { icon: "🌶️", name: "Krydderier", items: ["Salt", "Peber", "Paprika", "Karry", "Oregano", "Kanel"] },
+    { icon: "🥫", name: "Saucer og dressinger", items: ["Ketchup", "Remoulade", "Mayonnaise", "Sennep", "Dressing", "Pesto", "Soja"] },
+    { icon: "🧊", name: "Frost", items: ["Frosne ærter", "Pommes frites", "Is", "Fiskefrikadeller", "Pizza", "Frosne bær"] },
+    { icon: "☕", name: "Drikke", items: ["Juice", "Saftevand", "Danskvand", "Sodavand", "Kakaomælk"] },
+    { icon: "🍿", name: "Snacks og slik", items: ["Chips", "Popcorn", "Slik", "Chokolade", "Kiks", "Nødder"] },
+    { icon: "🧽", name: "Rengøring og hjem", items: ["Opvasketabs", "Opvaskemiddel", "Vaskemiddel", "Skyllemiddel", "Køkkenrulle", "Affaldsposer", "Svampe", "Sølvpapir"] },
+    { icon: "🧴", name: "Personlig pleje", items: ["Toiletpapir", "Tandpasta", "Shampoo", "Balsam", "Sæbe", "Deodorant", "Plastre"] },
+    { icon: "🛒", name: "Andet", items: ["Batterier", "Pærer", "Gaveindpapning", "Stearinlys"] },
+  ],
   calendar_weeks: 6,
   return_after_minutes: 3, // personside -> forside efter så mange minutter uden berøring (0 = aldrig)
   people: [], // sættes i dashboardets YAML (holdes ude af den offentlige /local-fil)
@@ -250,24 +268,50 @@ class Familietavle extends HTMLElement {
 
   _renderShopping() {
     const items = this._shopItems || [];
-    const open = items.filter((i) => i.status === "needs_action");
-    const done = items.filter((i) => i.status === "completed").slice(0, 12);
-    const openNames = new Set(open.map((i) => i.summary.toLowerCase()));
-    const quick = (this._config.shopping_quick || [])
-      .map((q) => `<button class="qchip ${openNames.has(q.toLowerCase()) ? "on" : ""}" data-quick="${esc(q)}">${openNames.has(q.toLowerCase()) ? "✓ " : "+ "}${esc(q)}</button>`)
-      .join("");
+    const wp = this._config.wish_prefix || "Ønske";
+    const isWish = (i) => i.summary.toLowerCase().startsWith(wp.toLowerCase() + ":") || i.summary.toLowerCase().startsWith(wp.toLowerCase() + " (");
+    const open = items.filter((i) => i.status === "needs_action" && !isWish(i));
+    const wishes = items.filter((i) => i.status === "needs_action" && isWish(i));
+    const done = items.filter((i) => i.status === "completed").slice(0, 15);
     const row = (i) => `<label class="sitem ${i.status === "completed" ? "done" : ""}">
         <input type="checkbox" data-uid="${esc(i.uid)}" ${i.status === "completed" ? "checked" : ""}><span>${esc(i.summary)}</span></label>`;
-    return `<div class="overlay" data-close-overlay>
-      <div class="modal" role="dialog" aria-label="Indkøb">
-        <div class="mhead"><h2>Indkøb</h2><button class="x" data-close aria-label="Luk">×</button></div>
-        <form class="addrow" data-addform><input id="shopinput" type="text" placeholder="Skriv en vare…" autocomplete="off"><button type="submit">Tilføj</button></form>
-        <div class="quick">${quick}</div>
+    const wishRow = (i) => {
+      const txt = i.summary.replace(/^[^:]*:\s*/, "");
+      const who = (i.summary.match(/\(([^)]+)\)/) || [])[1];
+      return `<div class="sitem wish"><span class="wtxt2">${esc(txt)}${who ? ` <small>${esc(who)}</small>` : ""}</span>
+        <button class="mini ok" data-wish-ok="${esc(i.uid)}" data-wish-txt="${esc(txt)}">Køb</button><button class="mini" data-wish-no="${esc(i.uid)}">Nej tak</button></div>`;
+    };
+    const list = `
+        <div class="mhead"><h2>Indkøb</h2><div class="mbtns"><button class="dark" data-shop-add>+ Opret</button><button class="x" data-close aria-label="Luk">×</button></div></div>
         <div class="eyebrow">Mangler · ${open.length}</div>
-        <div class="slist">${open.length ? open.map(row).join("") : '<div class="empty">Listen er tom.</div>'}</div>
-        ${done.length ? `<div class="eyebrow donehead">Købt <button class="link" data-clear-done>Ryd købte</button></div><div class="slist">${done.map(row).join("")}</div>` : ""}
-      </div>
+        <div class="slist">${open.length ? open.map(row).join("") : '<div class="empty pad">Intet mangler.</div>'}${done.map(row).join("")}</div>
+        ${done.length ? `<div class="right"><button class="link" data-clear-done>Ryd afkrydsede</button></div>` : ""}
+        ${wishes.length ? `<div class="eyebrow">Ønsker · ${wishes.length}</div><div class="slist">${wishes.map(wishRow).join("")}</div>` : ""}`;
+
+    const cats = this._config.shopping_categories || [];
+    const cat = this._shopCat != null ? cats[this._shopCat] : null;
+    const draftSet = new Set(this._splitDraft(this._shopDraft).map((x) => x.toLowerCase()));
+    const grid = cat
+      ? `<div class="cathead"><button class="mini" data-cat-back>‹ Alle kategorier</button><b>${cat.icon} ${esc(cat.name)}</b></div>
+         <div class="quick">${(cat.items || [])
+           .map((q) => `<button class="qchip ${draftSet.has(q.toLowerCase()) ? "on" : ""}" data-pick="${esc(q)}">${draftSet.has(q.toLowerCase()) ? "✓ " : ""}${esc(q)}</button>`)
+           .join("")}</div>`
+      : `<div class="catgrid">${cats
+          .map((c, i) => `<button class="cat" data-cat="${i}"><span class="ce">${c.icon}</span><span>${esc(c.name)}</span></button>`)
+          .join("")}</div>`;
+    const add = `
+        <div class="mhead"><h2>Tilføj til indkøb</h2><button class="x" data-close-add aria-label="Tilbage">×</button></div>
+        <div class="addrow"><input id="shopinput" type="text" placeholder="Vælg nedenfor eller skriv her" autocomplete="off"><button class="soft" data-draft-clear>Ryd</button></div>
+        ${grid}
+        <div class="addbtns"><button class="dark big" data-submit="need">Vi mangler</button><button class="soft big" data-submit="wish">Jeg ønsker</button></div>
+        <div class="foot">Mangler = vi er løbet tør. Ønsker = noget, du har lyst til – ${esc(this._config.wish_decider || "de voksne")} bestemmer.</div>`;
+    return `<div class="overlay" data-close-overlay>
+      <div class="modal ${this._shopView === "add" ? "addm" : ""}" role="dialog" aria-label="Indkøb">${this._shopView === "add" ? add : list}</div>
     </div>`;
+  }
+
+  _splitDraft(t) {
+    return (t || "").split(",").map((x) => x.trim()).filter(Boolean);
   }
 
   _subscribeWeather() {
@@ -553,7 +597,8 @@ class Familietavle extends HTMLElement {
           <div>${celebrations.map((e) => `<div>${esc(e.title)}</div>`).join("")}</div></div>`
       : `<div class="banner quiet">${esc(this._config.title)}</div>`;
 
-    const shopCount = (this._shopItems || []).filter((i) => i.status === "needs_action").length;
+    const wpx = (this._config.wish_prefix || "Ønske").toLowerCase();
+    const shopCount = (this._shopItems || []).filter((i) => i.status === "needs_action" && !i.summary.toLowerCase().startsWith(wpx)).length;
     const buttons = (this._config.buttons || [])
       .map((b, i) => {
         const badge = b.popup === "shopping" && shopCount ? `<span class="count">${shopCount}</span>` : "";
@@ -702,40 +747,85 @@ class Familietavle extends HTMLElement {
 
   _bindShopping(keepVal, keepFocus) {
     const root = this.shadowRoot;
+    const rer = () => this._render();
     const close = () => {
       this._shopOpen = false;
-      this._render();
+      this._shopView = "list";
+      rer();
     };
+    const q = (sel) => root.querySelector(sel);
+    const all = (sel, fn) => root.querySelectorAll(sel).forEach(fn);
     const inp = root.getElementById("shopinput");
     if (inp) {
-      inp.value = keepVal || "";
+      inp.value = this._shopDraft || "";
+      inp.addEventListener("input", () => (this._shopDraft = inp.value));
+      inp.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          this._submitDraft("need");
+        }
+      });
       if (keepFocus) inp.focus();
     }
-    root.querySelector("[data-close]").addEventListener("click", close);
-    root.querySelector("[data-close-overlay]").addEventListener("click", (ev) => {
+    if (q("[data-close]")) q("[data-close]").addEventListener("click", close);
+    q("[data-close-overlay]").addEventListener("click", (ev) => {
       if (ev.target === ev.currentTarget) close();
     });
-    root.querySelector("[data-addform]").addEventListener("submit", (ev) => {
-      ev.preventDefault();
-      const v = inp.value;
-      inp.value = "";
-      this._shopAdd(v);
-    });
-    root.querySelectorAll("[data-quick]").forEach((b) =>
+    if (q("[data-shop-add]"))
+      q("[data-shop-add]").addEventListener("click", () => {
+        this._shopView = "add";
+        this._shopCat = null;
+        rer();
+      });
+    if (q("[data-close-add]"))
+      q("[data-close-add]").addEventListener("click", () => {
+        this._shopView = "list";
+        rer();
+      });
+    if (q("[data-draft-clear]"))
+      q("[data-draft-clear]").addEventListener("click", () => {
+        this._shopDraft = "";
+        rer();
+      });
+    all("[data-cat]", (b) => b.addEventListener("click", () => { this._shopCat = Number(b.getAttribute("data-cat")); rer(); }));
+    if (q("[data-cat-back]")) q("[data-cat-back]").addEventListener("click", () => { this._shopCat = null; rer(); });
+    all("[data-pick]", (b) =>
       b.addEventListener("click", () => {
-        const q = b.getAttribute("data-quick");
-        const open = (this._shopItems || []).find((i) => i.status === "needs_action" && i.summary.toLowerCase() === q.toLowerCase());
-        if (open) this._shop("update_item", { item: open.uid, status: "completed" });
-        else this._shopAdd(q);
+        const v = b.getAttribute("data-pick");
+        const list = this._splitDraft(this._shopDraft);
+        const i = list.findIndex((x) => x.toLowerCase() === v.toLowerCase());
+        if (i >= 0) list.splice(i, 1);
+        else list.push(v);
+        this._shopDraft = list.join(", ");
+        rer();
       })
     );
-    root.querySelectorAll("[data-uid]").forEach((cb) =>
+    all("[data-submit]", (b) => b.addEventListener("click", () => this._submitDraft(b.getAttribute("data-submit"))));
+    all("[data-uid]", (cb) =>
       cb.addEventListener("change", () =>
         this._shop("update_item", { item: cb.getAttribute("data-uid"), status: cb.checked ? "completed" : "needs_action" })
       )
     );
-    const clr = root.querySelector("[data-clear-done]");
-    if (clr) clr.addEventListener("click", () => this._shop("remove_completed_items", {}));
+    all("[data-wish-ok]", (b) =>
+      b.addEventListener("click", () => this._shop("update_item", { item: b.getAttribute("data-wish-ok"), rename: b.getAttribute("data-wish-txt") }))
+    );
+    all("[data-wish-no]", (b) => b.addEventListener("click", () => this._shop("remove_item", { item: b.getAttribute("data-wish-no") })));
+    if (q("[data-clear-done]")) q("[data-clear-done]").addEventListener("click", () => this._shop("remove_completed_items", {}));
+  }
+
+  async _submitDraft(kind) {
+    const list = this._splitDraft(this._shopDraft);
+    if (!list.length) return;
+    const wp = this._config.wish_prefix || "Ønske";
+    const who = this._page && this._page !== "cal" ? this._person(this._page)?.name : null;
+    for (const v of list) {
+      if (kind === "wish") await this._shop("add_item", { item: `${wp}${who ? ` (${who})` : ""}: ${v}` });
+      else await this._shopAdd(v);
+    }
+    this._shopDraft = "";
+    this._shopCat = null;
+    this._shopView = "list";
+    this._render();
   }
 }
 
@@ -791,6 +881,24 @@ main.calmain { display:block; }
 .cb { display:flex; gap:3px; } .cb .tag { margin:0; }
 @media (max-width: 1100px) { .cgrid { grid-template-columns:repeat(2, 1fr); } }
 @media (max-width: 700px) { .cgrid { grid-template-columns:1fr; } }
+.mbtns { display:flex; gap:8px; align-items:center; }
+.dark { font:600 15px var(--bfont); padding:10px 16px; border-radius:12px; border:0; background:var(--text); color:var(--card); cursor:pointer; }
+.soft { font:600 15px var(--bfont); padding:10px 16px; border-radius:12px; border:1px solid var(--line); background:var(--soft); color:var(--text); cursor:pointer; }
+.addrow .soft { background:var(--soft); color:var(--text); border:1px solid var(--line); }
+.big { flex:1; padding:16px; font-size:17px; }
+.modal.addm { width:min(760px, 94vw); }
+.catgrid { display:grid; grid-template-columns:repeat(5, 1fr); gap:8px; margin:4px 0 16px; }
+.cat { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; min-height:84px; padding:10px 6px; border-radius:14px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:600 14px var(--bfont); text-align:center; cursor:pointer; }
+.cat .ce { font-size:28px; line-height:1; }
+.cathead { display:flex; align-items:center; gap:12px; margin:4px 0 10px; font-size:17px; }
+.addbtns { display:flex; gap:10px; margin-top:8px; }
+.foot { font-size:12px; color:var(--muted); margin-top:10px; }
+.right { text-align:right; }
+.pad { padding:8px 4px; }
+.sitem.wish { cursor:default; gap:8px; }
+.sitem.wish .wtxt2 { flex:1; } .sitem.wish small { color:var(--muted); }
+.mini.ok { background:#2c9a5a; color:#fff; border-color:#2c9a5a; }
+@media (max-width: 700px) { .catgrid { grid-template-columns:repeat(3, 1fr); } }
 .tico { position:relative; display:block; }
 .count { position:absolute; top:-4px; right:-4px; min-width:20px; height:20px; border-radius:10px; padding:0 5px; background:#d43c3c; color:#fff; font:700 12px var(--bfont); display:flex; align-items:center; justify-content:center; }
 .overlay { position:fixed; inset:0; background:rgba(0,0,0,.35); display:flex; align-items:center; justify-content:center; z-index:10; }
