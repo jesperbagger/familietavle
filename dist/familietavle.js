@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.13.0";
+const FT_VERSION = "1.14.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -401,7 +401,7 @@ class Familietavle extends HTMLElement {
           ? mine.map((e) => `<span class="chip"><b>${esc(this._timeLabel(e, today))}</b> ${esc(e.title)}</span>`).join("")
           : `<span class="none">Intet i dag</span>`;
         return `<div class="prow" style="--pc:${p.color}">
-          <div class="pname">${esc(p.name)}${p.key ? this._ciStar(p.key) : ""}</div>
+          <div class="pname">${esc(p.name)}${p.key && this._ciP(p.key) ? `<span class="pstars">${this._ciStar(p.key)}</span>` : ""}</div>
           <div class="pitems">${items}</div>
         </div>`;
       })
@@ -866,11 +866,46 @@ class Familietavle extends HTMLElement {
     return ((this._ciCfg() || {}).tasks || []).filter((t) => t.id && (!t.people || t.people.includes(key)));
   }
 
-  _ciDone(key) {
+  _ciRaw(key) {
     const p = this._ciP(key);
-    const raw = (p && this._st(p.done)?.state) || "";
-    const [d, list] = raw.split("|");
-    return d === ymd(new Date()) && list ? new Set(list.split(",").filter(Boolean)) : new Set();
+    const st = (p && this._st(p.done)?.state) || "";
+    const [d, list, streak, last, at] = (["unknown", "unavailable"].includes(st) ? "" : st).split("|");
+    const today = ymd(new Date());
+    return { ids: d === today && list ? list.split(",").filter(Boolean) : [], streak: parseInt(streak, 10) || 0, last: last || "", at: last === today ? at || "" : "" };
+  }
+
+  _ciWrite(key, r) {
+    const p = this._ciP(key);
+    this._svc("input_text", "set_value", { entity_id: p.done, value: `${ymd(new Date())}|${r.ids.join(",")}|${r.streak}|${r.last}|${r.at}` });
+  }
+
+  _ciDone(key) {
+    return new Set(this._ciRaw(key).ids);
+  }
+
+  _ciStreak(key) {
+    const r = this._ciRaw(key);
+    const now = new Date();
+    return r.last === ymd(now) || r.last === ymd(addDays(now, -1)) ? r.streak : 0;
+  }
+
+  _ciCheckIn(key) {
+    const p = this._ciP(key);
+    const r = this._ciRaw(key);
+    const now = new Date();
+    if (!p || r.last === ymd(now)) return;
+    r.streak = r.last === ymd(addDays(now, -1)) ? r.streak + 1 : 1;
+    r.last = ymd(now);
+    r.at = hm(now);
+    this._ciWrite(key, r);
+    const pts = Number((this._ciCfg() || {}).checkin_points ?? 1);
+    this._svc("counter", "set_value", { entity_id: p.points, value: Math.max(0, (this._num(p.points) || 0) + pts) });
+    this._ciCheer = "_in";
+    clearTimeout(this._ciCheerT);
+    this._ciCheerT = setTimeout(() => {
+      this._ciCheer = null;
+      this._render();
+    }, 1600);
   }
 
   _ciWeekStart() {
@@ -906,13 +941,15 @@ class Familietavle extends HTMLElement {
     const p = this._ciP(key);
     const t = this._ciTasks(key).find((x) => x.id === id);
     if (!p || !t) return;
-    const done = this._ciDone(key);
+    const r = this._ciRaw(key);
+    const done = new Set(r.ids);
     const pts = Number(t.points ?? 1);
     const cur = this._num(p.points) || 0;
     const had = done.has(id);
     if (had) done.delete(id);
     else done.add(id);
-    this._svc("input_text", "set_value", { entity_id: p.done, value: `${ymd(new Date())}|${[...done].join(",")}` });
+    r.ids = [...done];
+    this._ciWrite(key, r);
     this._svc("counter", "set_value", { entity_id: p.points, value: Math.max(0, cur + (had ? -pts : pts)) });
     if (!had) {
       this._ciCheer = id;
@@ -927,17 +964,27 @@ class Familietavle extends HTMLElement {
   _ciStar(key) {
     if (!this._ciP(key)) return "";
     const w = this._ciWeek(key);
-    return `<span class="star" title="Point i denne uge"><ha-icon icon="mdi:star"></ha-icon>${w == null ? "–" : w}</span>`;
+    const sk = this._ciStreak(key);
+    return `<span class="star" title="Point i denne uge"><ha-icon icon="mdi:star"></ha-icon>${w == null ? "–" : w}</span>${sk > 1 ? `<span class="star fire" title="Dage i træk"><ha-icon icon="mdi:fire"></ha-icon>${sk}</span>` : ""}`;
   }
 
   _renderCheckin(key) {
     const c = this._ciCfg();
     const p = this._ciP(key);
     const tasks = this._ciTasks(key);
-    if (!c || !p || !tasks.length)
+    const useIn = c && c.daily_checkin !== false;
+    if (!c || !p || (!tasks.length && !useIn))
       return `<div class="card placeholder"><div class="chead"><h2>Tjek ind</h2></div><div class="empty">Ikke sat op for dig endnu.</div></div>`;
     const done = this._ciDone(key);
-    const today = tasks.filter((t) => done.has(t.id)).reduce((s, t) => s + Number(t.points ?? 1), 0);
+    const raw = this._ciRaw(key);
+    const inToday = raw.last === ymd(new Date());
+    const streak = this._ciStreak(key);
+    const inPts = Number(c.checkin_points ?? 1);
+    const today = tasks.filter((t) => done.has(t.id)).reduce((s, t) => s + Number(t.points ?? 1), 0) + (inToday ? inPts : 0);
+    const streakTxt = streak ? `${streak} ${streak === 1 ? "dag" : "dage"} i træk` : "";
+    const inBtn = !useIn ? "" : inToday
+      ? `<div class="cin done ${this._ciCheer === "_in" ? "cheer" : ""}"><span class="cibox"><ha-icon icon="mdi:check-bold"></ha-icon></span><span class="ciname">Tjekket ind kl. ${esc(raw.at || "")}<small>${esc(streakTxt)}</small></span><span class="cipts">+${inPts}</span></div>`
+      : `<button class="cin" data-cin><span class="cibox"><ha-icon icon="mdi:map-marker-check-outline"></ha-icon></span><span class="ciname">Tjek ind<small>${streak ? `${esc(streakTxt)} indtil nu, hold striben!` : "Tryk, når du er kommet hjem"}</small></span><span class="cipts">+${inPts}</span></button>`;
     const week = this._ciWeek(key);
     const goal = Number(c.week_goal || 0);
     const pct = goal && week != null ? Math.min(100, Math.round((week / goal) * 100)) : 0;
@@ -953,7 +1000,8 @@ class Familietavle extends HTMLElement {
       .join("");
     return `<div class="card grow cicard">
       <div class="chead"><h2>Tjek ind</h2><span class="sub">${today} point i dag</span></div>
-      <div class="cilist">${items}</div>
+      ${inBtn}
+      ${tasks.length ? `<div class="cilist">${items}</div>` : ""}
       <div class="ciweek">
         <div class="ciwrow"><span>Ugens point</span><b>${week == null ? "–" : week}${goal ? ` <small>/ ${goal}</small>` : ""}</b></div>
         ${goal ? `<div class="cibar"><i style="width:${pct}%"></i></div>${week != null && week >= goal ? `<div class="cigoal">${esc(c.goal_text || "Ugens mål er nået!")}</div>` : ""}` : ""}
@@ -1460,10 +1508,10 @@ class Familietavle extends HTMLElement {
             </div>
           </section>
           <section class="col">
-            <div class="card placeholder">
+            ${this._ciP(pageP.key) ? "" : `<div class="card placeholder">
               <div class="chead"><h2>Mine opgaver</h2></div>
               <div class="empty">Kommer, når Donetick er sat op.</div>
-            </div>
+            </div>`}
             ${this._renderCheckin(pageP.key)}
           </section>`
       : "";
@@ -1534,6 +1582,8 @@ class Familietavle extends HTMLElement {
     this.shadowRoot.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => this._openPage(b.getAttribute("data-page"))));
     if (isHouse) this._bindHouse();
     if (isMusic) this._bindMusic();
+    const cinb = pageP && this.shadowRoot.querySelector("[data-cin]");
+    if (cinb) cinb.addEventListener("click", () => this._ciCheckIn(pageP.key));
     if (pageP) this.shadowRoot.querySelectorAll("[data-ci]").forEach((b) => b.addEventListener("click", () => this._ciToggle(pageP.key, b.getAttribute("data-ci"))));
     if (this._confirm) this._bindConfirm();
   }
@@ -1961,8 +2011,8 @@ main.musicmain { grid-template-columns:1.25fr 1fr; }
 .star ha-icon { color:var(--accent); }
 .cicard { min-height:0; }
 .cilist { display:flex; flex-direction:column; gap:8px; overflow:auto; }
-.citask { display:flex; align-items:center; gap:12px; padding:10px 12px; border-radius:14px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:600 17px var(--bfont); text-align:left; cursor:pointer; }
-.cibox { width:36px; height:36px; flex:0 0 36px; border-radius:10px; border:2px solid var(--line); background:var(--card); display:flex; align-items:center; justify-content:center; color:var(--muted); --mdc-icon-size:22px; }
+.citask { display:flex; align-items:center; gap:12px; padding:8px 12px; border-radius:14px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:600 17px var(--bfont); text-align:left; cursor:pointer; }
+.cibox { width:36px; height:36px; flex:0 0 36px; box-sizing:border-box; border-radius:10px; border:2px solid var(--line); background:var(--card); display:flex; align-items:center; justify-content:center; color:var(--muted); --mdc-icon-size:22px; }
 .ciname { flex:1; min-width:0; }
 .cipts { font-family:var(--hfont); font-weight:800; font-size:18px; color:var(--accent); }
 .citask.on { background:color-mix(in srgb, var(--pc) 12%, var(--card)); border-color:color-mix(in srgb, var(--pc) 50%, var(--line)); }
@@ -1979,6 +2029,18 @@ main.musicmain { grid-template-columns:1.25fr 1fr; }
 .cibar { height:10px; border-radius:5px; background:var(--line); overflow:hidden; margin-top:6px; }
 .cibar i { display:block; height:100%; background:var(--accent); border-radius:5px; }
 .cigoal { margin-top:6px; font-weight:700; color:var(--accent); }
+.cin { display:flex; align-items:center; gap:12px; width:100%; padding:12px; margin-bottom:10px; border-radius:14px; border:2px solid var(--pc); background:var(--pc); color:#fff; font:700 19px var(--bfont); text-align:left; cursor:pointer; }
+.cin .cibox { background:rgba(255,255,255,.2); border-color:rgba(255,255,255,.5); color:#fff; }
+.cin .cipts { color:#fff; }
+.cin small { display:block; font-weight:500; font-size:13px; opacity:.9; }
+.cin.done { background:color-mix(in srgb, var(--pc) 12%, var(--card)); color:var(--text); cursor:default; }
+.cin.done .cibox { background:var(--pc); border-color:var(--pc); }
+.cin.done .cipts { color:var(--accent); }
+.cin.cheer .cibox { animation:cipop .5s ease-out; }
+.cin:focus-visible { outline:3px solid var(--val); outline-offset:2px; }
+.star.fire ha-icon { color:#e8572a; }
+.pstars { display:flex; gap:4px; margin-top:3px; }
+.pstars .star { margin-left:0; vertical-align:0; font-size:13px; }
 `;
 
 if (!customElements.get("familie-tavle")) customElements.define("familie-tavle", Familietavle);
