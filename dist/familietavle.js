@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.17.0";
+const FT_VERSION = "1.18.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -635,7 +635,7 @@ class Familietavle extends HTMLElement {
   _energyEntities() {
     const e = this._config.energy || {};
     const u = e.usage || {};
-    return [e.price, u.day_total, u.year_total, ...Object.values(e.car || {}), ...Object.values(e.charger || {}), ...Object.values(e.heat || {})].filter((x) => typeof x === "string" && x.includes("."));
+    return [e.price, u.day_total, u.year_total, ...this._cars().flatMap((c) => Object.values(c)), ...Object.values(e.charger || {}), ...Object.values(e.heat || {})].filter((x) => typeof x === "string" && x.includes("."));
   }
 
   _num(id) {
@@ -717,18 +717,30 @@ class Familietavle extends HTMLElement {
     </button>`;
   }
 
+  _cars() {
+    const e = this._config.energy || {};
+    return [e.car, ...(e.cars || [])].filter((c) => c && typeof c === "object");
+  }
+
+  _isCharging(c) {
+    const st = String(this._st(c.charging_state)?.state || "").toLowerCase();
+    return st === "charging" || this._st(c.charging)?.state === "on";
+  }
+
   _carChip() {
-    const c = (this._config.energy || {}).car;
-    if (!c) return "";
+    return this._cars().map((c, i) => this._carChipOne(c, i)).join("");
+  }
+
+  _carChipOne(c, i) {
     const soc = this._num(c.battery);
+    if (soc == null && i > 0) return "";
     const range = this._num(c.range);
-    const charging = this._st(c.charging_state)?.state === "charging";
+    const charging = this._isCharging(c);
     return `<button class="qchip-top" data-page="energy"><ha-icon icon="${charging ? "mdi:car-electric" : "mdi:car-side"}"></ha-icon>
       <div><b>${soc ?? "–"} %</b><span>${esc(c.name || "Bil")}${range != null ? ` · ${Math.round(range)} km` : ""}${charging ? " · lader" : ""}</span></div></button>`;
   }
 
-  _renderCar() {
-    const c = (this._config.energy || {}).car;
+  _renderCar(c) {
     if (!c) return "";
     const s = (id) => this._st(id)?.state;
     const soc = this._num(c.battery);
@@ -737,29 +749,40 @@ class Familietavle extends HTMLElement {
     const odo = this._num(c.odometer);
     const tr = s(c.tracker);
     const where = tr === "home" ? "Hjemme" : tr === "not_home" ? "Ude" : tr && !["unknown", "unavailable"].includes(tr) ? tr : "Ukendt";
-    const CS = { charging: "Lader", connect_cable: "Kabel ikke sat i", ready_for_charging: "Klar til opladning", conserving: "Holder ladning", not_ready_for_charging: "Ikke klar til opladning", charging_completed: "Færdig", error: "Fejl" };
-    const cs = s(c.charging_state);
+    const CS = { readyforcharging: "Klar til opladning", notreadyforcharging: "Ikke klar til opladning", chargepurposereachedandconservation: "Færdig, holder ladning", chargepurposereachedandnotconservationcharging: "Færdig", discharging: "Aflader", off: "Lader ikke", charging: "Lader", connect_cable: "Kabel ikke sat i", ready_for_charging: "Klar til opladning", conserving: "Holder ladning", not_ready_for_charging: "Ikke klar til opladning", charging_completed: "Færdig", error: "Fejl" };
+    const csRaw = s(c.charging_state);
+    const cs = csRaw && CS[String(csRaw).toLowerCase().replace(/[_\s]/g, "")] ? String(csRaw).toLowerCase().replace(/[_\s]/g, "") : csRaw;
     const pw = this._num(c.charging_power);
     const ttf = s(c.time_to_full);
-    const ttfTxt = ttf && !["unknown", "unavailable"].includes(ttf) ? `Fuld kl. ${hm(new Date(ttf))}` : "";
+    const ttfNum = ttf != null && /^\d+(\.\d+)?$/.test(String(ttf)) ? Number(ttf) : null;
+    const ttfDate = ttfNum != null ? (ttfNum > 0 ? new Date(Date.now() + ttfNum * 60000) : null) : ttf && !["unknown", "unavailable"].includes(ttf) ? new Date(ttf) : null;
+    const ttfTxt = ttfDate && !isNaN(ttfDate) ? `Fuld kl. ${hm(ttfDate)}` : "";
     const clim = s(c.climate);
     const target = this._st(c.climate)?.attributes?.temperature;
     const open = [["doors", "døre"], ["windows", "vinduer"], ["trunk", "bagagerum"], ["hood", "motorhjelm"]].filter(([k]) => s(c[k]) === "on").map(([, n]) => n);
-    const locked = s(c.lock) === "off";
+    const lockSt = this._st(c.lock);
+    const locked = lockSt ? (lockSt.attributes.device_class === "lock" || c.lock_off_is_locked ? lockSt.state === "off" : lockSt.state === "on") : false;
+    const stat = c.status ? s(c.status) : null;
+    const waiting = stat && /waiting/i.test(stat) && soc == null;
     const fact = (icon, label, val, warn) => `<div class="fact ${warn ? "warn" : ""}"><ha-icon icon="${icon}"></ha-icon><div><span>${label}</span><b>${esc(val)}</b></div></div>`;
+    if (waiting)
+      return `<div class="card">
+      <div class="chead"><h2>${esc(c.name || "Bil")}</h2><span class="sub">Venter på data</span></div>
+      <div class="empty">Bilen er forbundet. De første data kommer, når producentens dataportal leverer dem (kan tage op til 1–3 døgn).</div>
+    </div>`;
     return `<div class="card">
-      <div class="chead"><h2>${esc(c.name || "Bil")}${c.plate ? ` <span class="plate">${esc(String(c.plate).toUpperCase().replace(/^([A-ZÆØÅ]{2})\s?(\d{2})\s?(\d{3})$/, "$1 $2 $3"))}</span>` : ""}</h2><span class="pos ${tr === "home" ? "home" : ""}"><ha-icon icon="mdi:map-marker"></ha-icon>${esc(where)}</span></div>
+      <div class="chead"><h2>${esc(c.name || "Bil")}${c.plate ? ` <span class="plate">${esc(String(c.plate).toUpperCase().replace(/^([A-ZÆØÅ]{2})\s?(\d{2})\s?(\d{3})$/, "$1 $2 $3"))}</span>` : ""}</h2>${c.tracker ? `<span class="pos ${tr === "home" ? "home" : ""}"><ha-icon icon="mdi:map-marker"></ha-icon>${esc(where)}</span>` : ""}</div>
       <div class="carbat">
         <div><span class="eyebrow">Batteri</span><div class="bigv">${soc ?? "–"}<small>%</small></div></div>
         <div><span class="eyebrow">Rækkevidde</span><div class="bigv">${range != null ? Math.round(range) : "–"}<small>km</small></div></div>
       </div>
       <div class="batbar"><i style="width:${soc ?? 0}%"></i>${limit != null ? `<b style="left:${limit}%"></b>` : ""}</div>
-      <div class="sub batsub">Ladegrænse ${limit ?? "–"} %</div>
+      ${c.limit ? `<div class="sub batsub">Ladegrænse ${limit ?? "–"} %</div>` : ""}
       <div class="facts">
         ${fact(cs === "charging" ? "mdi:battery-charging" : "mdi:ev-plug-type2", "Opladning", (CS[cs] || (cs || "–").replace(/_/g, " ")) + (pw ? ` · ${pw.toFixed(1).replace(".", ",")} kW` : "") + (ttfTxt ? ` · ${ttfTxt}` : ""))}
         ${fact(locked ? "mdi:lock" : "mdi:lock-open-variant", "Lås", c.lock ? (locked ? "Låst" : "Ulåst") : "–", c.lock && !locked)}
-        ${fact("mdi:car-door", "Døre og vinduer", open.length ? "Åben: " + open.join(", ") : "Alt lukket", open.length)}
-        ${fact("mdi:air-conditioner", "Klima", clim && clim !== "off" && clim !== "unavailable" ? `Tændt${target ? ` · ${target} °C` : ""}` : "Slukket")}
+        ${!(c.doors || c.windows || c.trunk || c.hood) ? "" : fact("mdi:car-door", "Døre og vinduer", open.length ? "Åben: " + open.join(", ") : "Alt lukket", open.length)}
+        ${!c.climate ? "" : fact("mdi:air-conditioner", "Klima", clim && clim !== "off" && clim !== "unavailable" ? `Tændt${target ? ` · ${target} °C` : ""}` : "Slukket")}
         ${fact("mdi:counter", "Kilometerstand", odo != null ? Math.round(odo).toLocaleString("da-DK") + " km" : "–")}
       </div>
     </div>`;
@@ -880,7 +903,7 @@ class Familietavle extends HTMLElement {
 
   _renderEnergy() {
     return `<section class="col">${this._renderPrice()}${this._renderUsage()}</section>
-      <section class="col">${this._renderCar()}${this._renderCharger()}${this._renderHeat()}</section>`;
+      <section class="col">${this._cars().map((c) => this._renderCar(c)).join("")}${this._renderCharger()}${this._renderHeat()}</section>`;
   }
 
   /* ---------- Tjek ind ---------- */
