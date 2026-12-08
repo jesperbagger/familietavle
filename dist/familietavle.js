@@ -1,12 +1,12 @@
 /*
- * Familietavle – forside (v1)
+ * Familietavle
  * Custom Lovelace-kort til Home Assistant. Ingen eksterne afhængigheder.
  * Placering: /config/www/familietavle/familietavle.js
  * Ressource:  /local/familietavle/familietavle.js?v=1   (JavaScript-modul)
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.8.0";
+const FT_VERSION = "1.9.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -123,7 +123,7 @@ class Familietavle extends HTMLElement {
     const first = !this._hass;
     this._hass = hass;
     const c = this._config;
-    const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : []), ...(this._page === "energy" ? this._energyEntities() : [])];
+    const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : []), ...this._energyEntities()];
     const sig = watch.map((e) => {
       const s = hass.states[e];
       return s ? s.state + "|" + s.last_updated : "";
@@ -601,11 +601,12 @@ class Familietavle extends HTMLElement {
     const out = [];
     const key = `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
     for (const t of (this._config.waste && this._config.waste.types) || [])
-      if ((t.dates || []).includes(key)) out.push({ kind: "waste", title: t.name, icon: t.icon || "mdi:trash-can-outline", color: t.color || "#666", allDay: true, start: day, end: addDays(day, 1), people: [] });
+      if ((t.dates || []).includes(key)) out.push({ kind: "waste", title: t.name, icon: t.icon || "mdi:trash-can-outline", image: t.image, color: t.color || "#666", allDay: true, start: day, end: addDays(day, 1), people: [] });
     return out;
   }
 
   _wasteIcon(w, size) {
+    if (w.image) return `<img class="wimg" alt="" src="${esc(w.image)}" style="width:${size || 18}px;height:${size || 18}px">`;
     return `<span class="wlogo" style="background:${esc(w.color)};${size ? `width:${size}px;height:${size}px;--mdc-icon-size:${Math.round(size * 0.62)}px` : ""}"><ha-icon icon="${esc(w.icon)}"></ha-icon></span>`;
   }
 
@@ -617,7 +618,7 @@ class Familietavle extends HTMLElement {
     let html = "";
     for (let i = 0; i <= n; i++)
       for (const e of this._wasteOn(addDays(today, i)))
-        html += `<div class="wchip">${this._wasteIcon(e, 34)}<div><b>${esc(e.title)}</b><span>tømmes ${words[i] || `om ${i} dage`}</span></div></div>`;
+        html += `<div class="wchip">${this._wasteIcon(e, 40)}<div><b>${esc(e.title)}</b><span>tømmes ${words[i] || `om ${i} dage`}</span></div></div>`;
     return html;
   }
 
@@ -681,6 +682,40 @@ class Familietavle extends HTMLElement {
       </div>
       <div class="chart">${bars}</div>
     </div>`;
+  }
+
+  _renderPriceMini() {
+    const cfg = this._config.energy || {};
+    const st = this._st(cfg.price);
+    if (!st) return "";
+    const a = st.attributes;
+    const rows = (a.raw_today || []).map((r) => ({ t: new Date(r.hour), p: Number(r.price) }));
+    if (!rows.length) return "";
+    const now = new Date();
+    const step = rows.length > 1 ? rows[1].t - rows[0].t : 3600000;
+    const nowIdx = rows.findIndex((r) => now >= r.t && now - r.t < step);
+    const ps = rows.map((r) => r.p);
+    const lo = Math.min(...ps), hi = Math.max(...ps);
+    const cur = Number(a.current_price ?? st.state);
+    const fut = rows.filter((r, i) => i >= nowIdx);
+    const cheap = fut.length ? fut.reduce((m, r) => (r.p < m.p ? r : m)) : null;
+    const bars = rows.map((r, i) => `<div class="bar ${i < nowIdx ? "past" : ""} ${i === nowIdx ? "now" : ""}"><i style="height:${Math.max(4, (r.p / hi) * 100)}%;background:${this._priceColor(r.p, lo, hi)}"></i></div>`).join("");
+    return `<button class="card mini-price" data-page="energy">
+      <div class="chead"><h2>Elpris</h2><span class="sub">Energi ›</span></div>
+      <div class="mp-row"><div class="pbig sm" style="color:${this._priceColor(cur, lo, hi)}">${this._kr(cur)}<small>kr./kWh</small></div>
+      ${cheap ? `<div class="mp-cheap">Billigst resten af dagen<b>kl. ${hm(cheap.t)} · ${this._kr(cheap.p)} kr.</b></div>` : ""}</div>
+      <div class="chart minichart">${bars}</div>
+    </button>`;
+  }
+
+  _carChip() {
+    const c = (this._config.energy || {}).car;
+    if (!c) return "";
+    const soc = this._num(c.battery);
+    const range = this._num(c.range);
+    const charging = this._st(c.charging_state)?.state === "charging";
+    return `<button class="qchip-top" data-page="energy"><ha-icon icon="${charging ? "mdi:car-electric" : "mdi:car-side"}"></ha-icon>
+      <div><b>${soc ?? "–"} %</b><span>${esc(c.name || "Bil")}${range != null ? ` · ${Math.round(range)} km` : ""}${charging ? " · lader" : ""}</span></div></button>`;
   }
 
   _renderCar() {
@@ -956,9 +991,9 @@ class Familietavle extends HTMLElement {
     const buttons = (this._config.buttons || [])
       .map((b, i) => {
         const badge = b.popup === "shopping" && shopCount ? `<span class="count">${shopCount}</span>` : "";
-        return `<button class="tbtn" data-nav="${i}"><span class="tico"><ha-icon icon="${esc(b.icon)}"></ha-icon>${badge}</span><span>${esc(b.label)}</span></button>`;
+        return `<button class="dbtn" data-nav="${i}"><span class="tico"><ha-icon icon="${esc(b.icon)}"></ha-icon>${badge}</span><span>${esc(b.label)}</span></button>`;
       })
-      .join("");
+      .join("") + `<button class="dbtn" data-opencal><span class="tico"><ha-icon icon="mdi:calendar-month-outline"></ha-icon></span><span>Kalender</span></button>`;
 
     const rail = this._config.people
       .map(
@@ -981,7 +1016,7 @@ class Familietavle extends HTMLElement {
          <div class="date"><span class="hello" style="color:${pageP.color}">Hej ${esc(pageP.name)}!</span><span>${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]} · uge ${isoWeek(now)}</span></div>`
       : `<div id="clock" class="clock">${hm(now).replace(".", ":")}</div>
          <div class="date">${cap(DAY_LONG[now.getDay()])} ${now.getDate()}. ${MONTHS[now.getMonth()]}<span>uge ${isoWeek(now)} · ${now.getFullYear()}</span></div>`;
-    const headerRight = isHouse || isEnergy ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : isCal ? `<div class="pills">${cal.pills}</div>` : pageP ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : `<div class="tbtns">${buttons}</div>`;
+    const headerRight = isHouse || isEnergy ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : isCal ? `<div class="pills">${cal.pills}</div>` : pageP ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : `<div class="tquick">${this._carChip()}</div>`;
 
     const mainHome = `
           <section class="col">
@@ -1003,10 +1038,7 @@ class Familietavle extends HTMLElement {
               <div class="chead"><h2>Vejret</h2></div>
               ${this._renderWeather()}
             </div>
-            <div class="card grow placeholder">
-              <div class="chead"><h2>Opgaver</h2></div>
-              <div class="empty">Kommer snart.</div>
-            </div>
+            ${this._renderPriceMini() || `<div class="card grow placeholder"><div class="chead"><h2>Opgaver</h2></div><div class="empty">Kommer snart.</div></div>`}
           </section>`;
 
     const mainPerson = pageP
@@ -1048,7 +1080,7 @@ class Familietavle extends HTMLElement {
     this.shadowRoot.innerHTML = `
       <style>${STYLE}</style>
       <div class="wrap ${dark ? "dark" : "light"}">
-        <header>
+        <header class="${!isCal && !isHouse && !isEnergy && !pageP ? "top" : ""}">
           ${headerLeft}
           ${isCal || isHouse || isEnergy ? "" : pageP ? banner : `<div class="bannerrow">${banner}${wasteB}</div>`}
           ${headerRight}
@@ -1057,6 +1089,7 @@ class Familietavle extends HTMLElement {
           ${isCal ? cal.grid : isHouse ? this._renderHouse() : isEnergy ? this._renderEnergy() : `${pageP ? mainPerson : mainHome}
           <nav class="rail">${rail}</nav>`}
         </main>
+        ${!isCal && !isHouse && !isEnergy ? `<nav class="dock">${buttons}</nav>` : ""}
         ${this._shopOpen ? this._renderShopping() : ""}
         ${this._confirm ? this._renderConfirm() : ""}
       </div>`;
@@ -1103,6 +1136,7 @@ class Familietavle extends HTMLElement {
       })
     );
     if (this._shopOpen) this._bindShopping(keepVal, keepFocus);
+    this.shadowRoot.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => this._openPage(b.getAttribute("data-page"))));
     if (isHouse) this._bindHouse();
     if (this._confirm) this._bindConfirm();
   }
@@ -1413,6 +1447,73 @@ main.energymain { grid-template-columns:1.5fr 1fr; }
 .cmodal { width:min(480px, 92vw); } .ctext { font-size:19px; font-weight:600; line-height:1.35; margin-bottom:16px; }
 @media (max-width: 1100px) { .hgrid { grid-template-columns:repeat(2, 1fr); } }
 @media (max-width: 700px) { .hgrid { grid-template-columns:1fr; } }
+
+/* ---------- v1.9: dag (lys) og aften (mørk) ---------- */
+.wrap {
+  --bg:#e8edf2; --card:#ffffff; --card2:#f7f9fb; --line:#d7dfe8; --text:#132130; --muted:#627487; --soft:#eef3f7;
+  --accent:#d99a1e; --accentbg:#fbf1dc; --val:#1d64c4; --shadow:0 1px 2px rgba(19,33,48,.06), 0 6px 18px rgba(19,33,48,.05);
+  background:var(--bg); padding:16px 16px 14px 18px; gap:14px;
+}
+.wrap.dark {
+  --bg:#0b1520; --card:#142434; --card2:#112030; --line:#22384d; --text:#e9f0f7; --muted:#8aa0b5; --soft:#1a2e42;
+  --accent:#f0b443; --accentbg:#2e2a1d; --val:#72b6ff; --shadow:none;
+  background:radial-gradient(1200px 600px at 20% -10%, #15283b 0%, #0b1520 60%);
+}
+.card { background:linear-gradient(180deg, var(--card) 0%, var(--card2) 100%); border:1px solid var(--line); border-radius:20px; box-shadow:var(--shadow); }
+.wrap.dark .card { border-color:#20364a; }
+h2 { font-size:22px; letter-spacing:.005em; }
+header.top { background:linear-gradient(180deg, var(--card) 0%, var(--card2) 100%); border:1px solid var(--line); border-radius:22px; padding:10px 14px 10px 22px; box-shadow:var(--shadow); gap:20px; }
+header.top .clock { font-size:60px; font-variant-numeric:tabular-nums; }
+header.top .date { padding-left:18px; border-left:1px solid var(--line); }
+.banner { font-size:22px; }
+.banner ha-icon { color:var(--accent); }
+.tquick { display:flex; gap:10px; margin-left:auto; }
+.qchip-top { display:flex; align-items:center; gap:10px; background:var(--soft); border:1px solid var(--line); border-radius:16px; padding:8px 14px 8px 10px; color:var(--text); cursor:pointer; font:inherit; text-align:left; --mdc-icon-size:28px; }
+.qchip-top ha-icon { color:var(--val); }
+.qchip-top b { display:block; font-family:var(--hfont); font-weight:800; font-size:24px; line-height:1; color:var(--val); }
+.qchip-top span { font-size:13px; color:var(--muted); }
+.wchip { background:var(--soft); border-radius:16px; padding:6px 16px 6px 6px; gap:12px; }
+.wchip b { font-size:19px; }
+.wimg { display:inline-block; border-radius:8px; vertical-align:-4px; margin-right:6px; flex:0 0 auto; }
+.wchip .wimg { margin:0; border-radius:11px; }
+.dock { display:flex; gap:12px; }
+.dbtn { flex:1; display:flex; align-items:center; justify-content:center; gap:10px; min-height:60px; border-radius:18px; border:1px solid var(--line);
+  background:linear-gradient(180deg, var(--card) 0%, var(--card2) 100%); color:var(--text); font:700 19px var(--hfont); letter-spacing:.01em; cursor:pointer; box-shadow:var(--shadow); }
+.dbtn ha-icon { --mdc-icon-size:28px; color:var(--val); }
+.dbtn:active { transform:scale(.98); }
+.dbtn:focus-visible, .qchip-top:focus-visible, .mini-price:focus-visible, .pbtn:focus-visible { outline:3px solid var(--val); outline-offset:2px; }
+.prow { background:color-mix(in srgb, var(--pc) 9%, var(--card)); border-left-width:6px; }
+.wrap.dark .prow { background:color-mix(in srgb, var(--pc) 16%, var(--card)); }
+.wrap.dark .chip { background:var(--card2); }
+.pname { font-size:20px; }
+.wrap.dark .pname { color:color-mix(in srgb, var(--pc) 65%, #fff); }
+.msg { background:var(--accentbg); border:1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.uitem { border-bottom-color:var(--line); }
+.uitem.special, .cev.special { background:var(--accentbg); }
+.wtemp { color:var(--text); }
+.wicon { color:var(--accent); }
+.wday { background:var(--soft); }
+.wday ha-icon { color:var(--val); }
+.mini-price { display:flex; flex-direction:column; flex:1; text-align:left; font:inherit; color:var(--text); cursor:pointer; min-height:0; }
+.mini-price .sub { color:var(--val); font-weight:600; }
+.mp-row { display:flex; align-items:flex-end; justify-content:space-between; gap:12px; }
+.pbig.sm { font-size:54px; } .pbig.sm small { font-size:15px; }
+.mp-cheap { font-size:12px; color:var(--muted); text-align:right; } .mp-cheap b { display:block; font-size:15px; color:var(--text); }
+.chart.minichart { min-height:70px; padding:10px 0 0; gap:2px; }
+.chart.minichart .bar.now i { outline-width:2px; }
+.htile { background:var(--soft); border-color:var(--line); }
+.hico { background:var(--card); }
+.fact, .pstat { background:var(--soft); }
+.bigv, .pbig { font-variant-numeric:tabular-nums; }
+.bigv { color:var(--val); }
+.back { background:var(--card); border-color:var(--line); box-shadow:var(--shadow); }
+.circle { box-shadow:0 2px 8px color-mix(in srgb, var(--pc) 40%, transparent); }
+.cweek { background:linear-gradient(180deg, var(--card) 0%, var(--card2) 100%); border-radius:18px; box-shadow:var(--shadow); }
+.cweek.now { border-color:var(--val); }
+.pill.on { background:var(--val); border-color:var(--val); color:#fff; }
+.modal { background:var(--card); border:1px solid var(--line); }
+@media (max-width: 900px) { .dock { flex-wrap:wrap; } .dbtn { flex:1 1 40%; } header.top .date { border:0; padding:0; } .tquick { margin-left:0; } }
+@media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
 `;
 
 if (!customElements.get("familie-tavle")) customElements.define("familie-tavle", Familietavle);
