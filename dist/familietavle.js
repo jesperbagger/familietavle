@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.10.0";
+const FT_VERSION = "1.11.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -649,13 +649,13 @@ class Familietavle extends HTMLElement {
     const st = this._st(cfg.price);
     if (!st) return `<div class="card grow"><div class="chead"><h2>Elpris</h2></div><div class="empty">Ingen pris-sensor (energy.price).</div></div>`;
     const a = st.attributes;
-    const rows = [...(a.raw_today || []), ...(a.tomorrow_valid ? a.raw_tomorrow || [] : [])].map((r) => ({ t: new Date(r.hour), p: Number(r.price) }));
+    const rows = [...(a.raw_today || []), ...(a.tomorrow_valid ? a.raw_tomorrow || [] : [])].map((r) => ({ t: new Date(r.hour), p: Number(r.price) + this._extra() }));
     const now = new Date();
     const step = rows.length > 1 ? rows[1].t - rows[0].t : 3600000;
     const nowIdx = rows.findIndex((r) => now >= r.t && now - r.t < step);
     const prices = rows.map((r) => r.p);
     const lo = Math.min(...prices), hi = Math.max(...prices);
-    const cur = Number(a.current_price ?? st.state);
+    const cur = Number(a.current_price ?? st.state) + this._extra();
     const fut = rows.filter((r, i) => i >= nowIdx);
     const cheapest = fut.length ? fut.reduce((m, r) => (r.p < m.p ? r : m)) : null;
     const dayLbl = (d) => (sameDay(d, now) ? "" : "i morgen ");
@@ -667,12 +667,12 @@ class Familietavle extends HTMLElement {
         return `<div class="bar ${i < nowIdx ? "past" : ""} ${i === nowIdx ? "now" : ""}" title="${hm(r.t)} ${this._kr(r.p)} kr."><i style="height:${h}%;background:${this._priceColor(r.p, lo, hi)}"></i>${i === nowIdx ? '<span class="nowtag">Nu</span>' : ""}${lbl}</div>`;
       })
       .join("");
-    const mm = (m) => (m && m.price != null ? `${this._kr(m.price)} <small>kl. ${pad(new Date(m.hour).getHours())}</small>` : "–");
+    const mm = (m) => (m && m.price != null ? `${this._kr(Number(m.price) + this._extra())} <small>kl. ${pad(new Date(m.hour).getHours())}</small>` : "–");
     const tomorrow = a.tomorrow_valid
       ? `<div class="pstat"><span>I morgen lav / høj</span><b>${mm(a.tomorrow_min)} / ${mm(a.tomorrow_max)}</b></div>`
       : `<div class="pstat"><span>I morgen</span><b class="muted">Priser kommer ca. kl. 13</b></div>`;
     return `<div class="card grow pricecard">
-      <div class="chead"><h2>Elpris</h2><span class="sub">kr./kWh inkl. nettarif og afgifter</span></div>
+      <div class="chead"><h2>Elpris</h2><span class="sub">kr./kWh inkl. tariffer og afgifter${this._extra() ? " samt tillæg" : ""}</span></div>
       <div class="ptop">
         <div class="pnow"><span class="eyebrow">Pris nu</span><div class="pbig" style="color:${this._priceColor(cur, lo, hi)}">${this._kr(cur)}<small>kr.</small></div></div>
         <div class="pstats">
@@ -690,14 +690,14 @@ class Familietavle extends HTMLElement {
     const st = this._st(cfg.price);
     if (!st) return "";
     const a = st.attributes;
-    const rows = (a.raw_today || []).map((r) => ({ t: new Date(r.hour), p: Number(r.price) }));
+    const rows = (a.raw_today || []).map((r) => ({ t: new Date(r.hour), p: Number(r.price) + this._extra() }));
     if (!rows.length) return "";
     const now = new Date();
     const step = rows.length > 1 ? rows[1].t - rows[0].t : 3600000;
     const nowIdx = rows.findIndex((r) => now >= r.t && now - r.t < step);
     const ps = rows.map((r) => r.p);
     const lo = Math.min(...ps), hi = Math.max(...ps);
-    const cur = Number(a.current_price ?? st.state);
+    const cur = Number(a.current_price ?? st.state) + this._extra();
     const fut = rows.filter((r, i) => i >= nowIdx);
     const cheap = fut.length ? fut.reduce((m, r) => (r.p < m.p ? r : m)) : null;
     const bars = rows.map((r, i) => `<div class="bar ${i < nowIdx ? "past" : ""} ${i === nowIdx ? "now" : ""}"><i style="height:${Math.max(4, (r.p / hi) * 100)}%;background:${this._priceColor(r.p, lo, hi)}"></i></div>`).join("");
@@ -778,6 +778,10 @@ class Familietavle extends HTMLElement {
     </div>`;
   }
 
+  _extra() {
+    return Number((this._config.energy || {}).extra_per_kwh) || 0;
+  }
+
   _pricesFor(dateStr) {
     this._priceHist = this._priceHist || {};
     if (dateStr in this._priceHist) return this._priceHist[dateStr];
@@ -793,7 +797,7 @@ class Familietavle extends HTMLElement {
         for (const st of (res && res[0]) || [])
           for (const r of [...((st.attributes && st.attributes.raw_today) || []), ...((st.attributes && st.attributes.raw_tomorrow) || [])]) {
             const t = new Date(r.hour);
-            if (t.getFullYear() === y && t.getMonth() === m - 1 && t.getDate() === d) out[t.getHours()] = Number(r.price);
+            if (t.getFullYear() === y && t.getMonth() === m - 1 && t.getDate() === d) out[t.getHours()] = Number(r.price) + this._extra();
           }
         this._priceHist[dateStr] = Object.keys(out).length ? out : false;
         this._render();
@@ -814,7 +818,11 @@ class Familietavle extends HTMLElement {
     for (let h = 0; h < 24; h++) hours.push(this._num(`${u.hourly_prefix}${h}_${h + 1}`));
     const prices = date ? this._pricesFor(date) : false;
     let cost = null;
-    if (prices) cost = hours.reduce((sum, kwh, h) => sum + (kwh || 0) * (prices[h] || 0), 0);
+    const fixedM = Number((this._config.energy || {}).fixed_per_month) || 0;
+    if (prices && date) {
+      const [yy, mo] = date.split("-").map(Number);
+      cost = hours.reduce((sum, kwh, h) => sum + (kwh || 0) * (prices[h] || 0), 0) + fixedM / new Date(yy, mo, 0).getDate();
+    }
     const max = Math.max(...hours.map((x) => x || 0), 0.1);
     const d = date ? new Date(date + "T12:00:00") : null;
     const dayTxt = d ? `${DAY_LONG[d.getDay()]} ${d.getDate()}. ${MONTH_SHORT[d.getMonth()]}` : "";
@@ -824,7 +832,7 @@ class Familietavle extends HTMLElement {
       <div class="chead"><h2>Forbrug</h2><span class="sub">Fra Eloverblik, 1–3 døgn forsinket</span></div>
       <div class="ustats">
         <div class="pstat"><span>Brugt ${esc(dayTxt)}</span><b>${this._num(u.day_total)?.toFixed(1).replace(".", ",") ?? "–"} kWh</b></div>
-        <div class="pstat"><span>Pris for dagen, ca.</span><b>${cost != null ? `${Math.round(cost).toLocaleString("da-DK")} kr.` : prices === false ? "Ingen prisdata" : "Beregner …"}</b></div>
+        <div class="pstat"><span>Pris for dagen, ca.${fixedM ? " inkl. abonnement" : ""}</span><b>${cost != null ? `${Math.round(cost).toLocaleString("da-DK")} kr.` : prices === false ? "Ingen prisdata" : "Beregner …"}</b></div>
         <div class="pstat"><span>I år</span><b>${year != null ? Math.round(year).toLocaleString("da-DK") : "–"} kWh</b></div>
       </div>
       <div class="chart usechart">${bars}</div>
