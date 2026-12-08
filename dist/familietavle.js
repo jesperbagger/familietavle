@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.14.0";
+const FT_VERSION = "1.15.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -741,7 +741,7 @@ class Familietavle extends HTMLElement {
     const locked = s(c.lock) === "off";
     const fact = (icon, label, val, warn) => `<div class="fact ${warn ? "warn" : ""}"><ha-icon icon="${icon}"></ha-icon><div><span>${label}</span><b>${esc(val)}</b></div></div>`;
     return `<div class="card">
-      <div class="chead"><h2>${esc(c.name || "Bil")}</h2><span class="pos ${tr === "home" ? "home" : ""}"><ha-icon icon="mdi:map-marker"></ha-icon>${esc(where)}</span></div>
+      <div class="chead"><h2>${esc(c.name || "Bil")}${c.plate ? ` <span class="plate">${esc(String(c.plate).toUpperCase().replace(/^([A-ZÆØÅ]{2})\s?(\d{2})\s?(\d{3})$/, "$1 $2 $3"))}</span>` : ""}</h2><span class="pos ${tr === "home" ? "home" : ""}"><ha-icon icon="mdi:map-marker"></ha-icon>${esc(where)}</span></div>
       <div class="carbat">
         <div><span class="eyebrow">Batteri</span><div class="bigv">${soc ?? "–"}<small>%</small></div></div>
         <div><span class="eyebrow">Rækkevidde</span><div class="bigv">${range != null ? Math.round(range) : "–"}<small>km</small></div></div>
@@ -2038,6 +2038,7 @@ main.musicmain { grid-template-columns:1.25fr 1fr; }
 .cin.done .cipts { color:var(--accent); }
 .cin.cheer .cibox { animation:cipop .5s ease-out; }
 .cin:focus-visible { outline:3px solid var(--val); outline-offset:2px; }
+.plate { display:inline-flex; align-items:center; margin-left:10px; padding:1px 8px 1px 18px; border:2px solid #1b1b1b; border-radius:5px; background:#fff linear-gradient(90deg, #2350a8 0 12px, transparent 12px); color:#1b1b1b; font:700 16px/1.25 var(--bfont); letter-spacing:.06em; vertical-align:3px; white-space:nowrap; }
 .star.fire ha-icon { color:#e8572a; }
 .pstars { display:flex; gap:4px; margin-top:3px; }
 .pstars .star { margin-left:0; vertical-align:0; font-size:13px; }
