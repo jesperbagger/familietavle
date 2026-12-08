@@ -10,6 +10,12 @@ Custom Lovelace-kort (`custom:familie-tavle`) til Home Assistant: familiens fors
 - Aftaler i en persons egen kalender (`calendar`) hører altid til personen.
 - `presence`: aftaler med en bestemt titel vises som hjemme-status i stedet for som aftale.
 
+## Personsider
+- Tryk på et bogstav i højre side for at åbne personens side (egne aftaler + fælles, næste 30 dage).
+- Siden går tilbage til forsiden efter `return_after_minutes` uden berøring (standard 3, 0 = aldrig).
+- Åbn en bestemt side direkte med `#navn` i adressen, fx `/familie-tavle/forside#anna`.
+- Sæt `user:` på en person til personens HA-brugernavn, så åbner tavlen automatisk deres side, når de logger ind.
+
 ## Installation (HACS)
 HACS → ⋮ → Brugerdefinerede repositories → tilføj repoets URL som type *Dashboard* → installér *Familietavle*.
 

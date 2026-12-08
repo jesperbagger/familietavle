@@ -13,7 +13,7 @@ views:
         weather: weather.forecast_hjem
         message: input_text.besked_til_alle
         people:
-          - { key: A, name: Anna,  color: "#2f6fd6", prefixes: [A, Anna] }
+          - { key: A, name: Anna,  color: "#2f6fd6", prefixes: [A, Anna], user: Anna }
           - { key: B, name: Bo,    color: "#d43c3c", prefixes: [B, Bo] }
           - { key: C, name: Clara, color: "#8a4fd0", prefixes: [Clara], calendar: calendar.clara }
         groups:

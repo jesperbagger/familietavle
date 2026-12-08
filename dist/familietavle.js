@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.1.0";
+const FT_VERSION = "1.2.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -18,6 +18,7 @@ const FT_DEFAULTS = {
   message: "input_text.besked_til_alle",
   days_ahead: 30,
   refresh_minutes: 5,
+  return_after_minutes: 3, // personside -> forside efter så mange minutter uden berøring (0 = aldrig)
   people: [], // sættes i dashboardets YAML (holdes ude af den offentlige /local-fil)
   groups: [],
   presence: [], // fx [{ titles: ["Børn"], people: ["G","S"] }] – vises som status, ikke som aftale
@@ -106,8 +107,7 @@ class Familietavle extends HTMLElement {
     for (const p of this._config.people) for (const x of p.prefixes || []) this._prefixMap.set(x.toLowerCase(), [p.key]);
     for (const g of this._config.groups || []) for (const x of g.prefixes || []) this._prefixMap.set(x.toLowerCase(), g.people);
     this._events = this._events || [];
-    this._filter = null;
-    if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+        if (!this.shadowRoot) this.attachShadow({ mode: "open" });
     this._render();
   }
 
@@ -120,6 +120,7 @@ class Familietavle extends HTMLElement {
       return s ? s.state + "|" + s.last_updated : "";
     }).join("#");
     if (first) {
+      this._initialPage();
       this._load();
       this._subscribeWeather();
     }
@@ -290,11 +291,24 @@ class Familietavle extends HTMLElement {
       .join("");
   }
 
-  _renderUpcoming(today) {
+  _renderMyToday(today, key) {
+    const evs = this._onDay(today).filter((e) => e.kind === "event" && (e.people.includes(key) || e.people.length === 0));
+    if (!evs.length) return `<div class="empty">Ingen aftaler i dag.</div>`;
+    return evs
+      .map(
+        (e) => `<div class="myitem ${e.people.length === 0 ? "shared" : ""}">
+          <div class="mytime">${esc(this._timeLabel(e, today))}</div>
+          <div class="mytitle">${esc(e.title)}${e.people.length === 0 ? ' <span class="tag">fælles</span>' : ""}</div>
+        </div>`
+      )
+      .join("");
+  }
+
+  _renderUpcoming(today, person) {
     const from = addDays(today, 1);
     const to = addDays(today, (this._config.days_ahead || 30) + 1);
     let list = this._events.filter((e) => e.kind !== "presence" && e.start >= from && e.start < to);
-    if (this._filter) list = list.filter((e) => e.people.includes(this._filter));
+    if (person) list = list.filter((e) => e.people.includes(person) || e.kind !== "event" || e.people.length === 0);
     if (!list.length) return `<div class="empty">Ingen aftaler de næste ${this._config.days_ahead} dage.</div>`;
     let html = "";
     let lastWeek = null;
@@ -320,9 +334,9 @@ class Familietavle extends HTMLElement {
       else time = `${hm(e.start)}–${hm(e.end)}`;
       html += `<div class="uitem ${special ? "special " + e.kind : ""}">
         <div class="uday">${showDay ? `${DAY_SHORT[d.getDay()]} ${d.getDate()}.` : ""}</div>
-        <div class="utitle">${special ? '<ha-icon icon="' + (e.kind === "birthday" ? "mdi:cake-variant" : "mdi:flag-variant") + '"></ha-icon>' : ""}${esc(e.title)}</div>
+        <div class="utitle">${special ? '<ha-icon icon="' + (e.kind === "birthday" ? "mdi:cake-variant" : "mdi:flag-variant") + '"></ha-icon>' : ""}${esc(e.title)}${person && !special && e.people.length === 0 ? ' <span class="tag">fælles</span>' : ""}</div>
         <div class="utime">${esc(time)}</div>
-        <div class="ubadges">${this._badges(e)}</div>
+        <div class="ubadges">${person ? "" : this._badges(e)}</div>
       </div>`;
     }
     return html;
@@ -367,8 +381,8 @@ class Familietavle extends HTMLElement {
     return `${DAY_SHORT[d.getDay()].toLowerCase()}. ${d.getDate()}. ${MONTH_SHORT[d.getMonth()]}${t}`;
   }
 
-  _renderPresence(now) {
-    const pres = this._events.filter((e) => e.kind === "presence");
+  _renderPresence(now, person) {
+    const pres = this._events.filter((e) => e.kind === "presence" && (!person || e.people.includes(person)));
     if (!pres.length) return "";
     const names = (e) => {
       const n = e.people.map((k) => this._person(k)?.name).filter(Boolean);
@@ -395,6 +409,32 @@ class Familietavle extends HTMLElement {
     </div>`;
   }
 
+  _openPage(key, auto) {
+    this._page = key;
+    this._autoPage = !!auto;
+    this._armReturn();
+    this._render();
+  }
+
+  _armReturn() {
+    clearTimeout(this._returnTimer);
+    const min = this._config.return_after_minutes;
+    if (!this._page || this._autoPage || !min) return;
+    this._returnTimer = setTimeout(() => this._openPage(null), min * 60000);
+  }
+
+  _initialPage() {
+    if (this._pageChosen || !this._hass) return;
+    this._pageChosen = true;
+    const people = this._config.people;
+    const hash = decodeURIComponent((location.hash || "").replace("#", "")).toLowerCase();
+    const byHash = hash && people.find((p) => p.name.toLowerCase() === hash || p.key.toLowerCase() === hash);
+    if (byHash) return this._openPage(byHash.key, true);
+    const uname = (this._hass.user && this._hass.user.name || "").toLowerCase();
+    const byUser = uname && people.find((p) => (p.user || "").toLowerCase() === uname);
+    if (byUser) this._openPage(byUser.key, true);
+  }
+
   _render() {
     if (!this.shadowRoot || !this._config) return;
     const now = new Date();
@@ -413,23 +453,20 @@ class Familietavle extends HTMLElement {
 
     const rail = this._config.people
       .map(
-        (p) => `<button class="pbtn ${this._filter === p.key ? "on" : ""}" data-person="${esc(p.key)}" style="--pc:${p.color}">
+        (p) => `<button class="pbtn ${this._page === p.key ? "on" : ""}" data-person="${esc(p.key)}" style="--pc:${p.color}">
           <span class="circle">${esc(p.key)}</span><span class="plabel">${esc(p.name)}</span></button>`
       )
       .join("");
 
-    const filtName = this._filter ? this._person(this._filter)?.name : null;
+    const pageP = this._page ? this._person(this._page) : null;
+    const headerLeft = pageP
+      ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Hjem</button>
+         <div class="date"><span class="hello" style="color:${pageP.color}">Hej ${esc(pageP.name)}!</span><span>${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]} · uge ${isoWeek(now)}</span></div>`
+      : `<div id="clock" class="clock">${hm(now).replace(".", ":")}</div>
+         <div class="date">${cap(DAY_LONG[now.getDay()])} ${now.getDate()}. ${MONTHS[now.getMonth()]}<span>uge ${isoWeek(now)} · ${now.getFullYear()}</span></div>`;
+    const headerRight = pageP ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : `<div class="tbtns">${buttons}</div>`;
 
-    this.shadowRoot.innerHTML = `
-      <style>${STYLE}</style>
-      <div class="wrap ${dark ? "dark" : "light"}">
-        <header>
-          <div id="clock" class="clock">${hm(now).replace(".", ":")}</div>
-          <div class="date">${cap(DAY_LONG[now.getDay()])} ${now.getDate()}. ${MONTHS[now.getMonth()]}<span>uge ${isoWeek(now)} · ${now.getFullYear()}</span></div>
-          ${banner}
-          <div class="tbtns">${buttons}</div>
-        </header>
-        <main>
+    const mainHome = `
           <section class="col">
             <div class="card grow">
               <div class="chead"><h2>I dag</h2><span class="sub">${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTH_SHORT[now.getMonth()]}</span></div>
@@ -440,7 +477,7 @@ class Familietavle extends HTMLElement {
           </section>
           <section class="col">
             <div class="card grow">
-              <div class="chead"><h2>Næste ${this._config.days_ahead} dage</h2><span class="sub">${filtName ? esc(filtName) + ' · <a href="#" data-clear>vis alle</a>' : "alle"}</span></div>
+              <div class="chead"><h2>Næste ${this._config.days_ahead} dage</h2><span class="sub">alle</span></div>
               <div class="upcoming">${this._renderUpcoming(today)}</div>
             </div>
           </section>
@@ -453,7 +490,50 @@ class Familietavle extends HTMLElement {
               <div class="chead"><h2>Opgaver</h2></div>
               <div class="empty">Kommer snart.</div>
             </div>
+          </section>`;
+
+    const mainPerson = pageP
+      ? `
+          <section class="col">
+            <div class="card">
+              <div class="chead"><h2>Vejret</h2></div>
+              ${this._renderWeather()}
+            </div>
+            <div class="card grow">
+              <div class="chead"><h2>Mine aftaler i dag</h2></div>
+              ${this._renderPresence(now, pageP.key)}
+              ${this._renderMessage()}
+              <div class="mylist">${this._renderMyToday(today, pageP.key)}</div>
+            </div>
           </section>
+          <section class="col">
+            <div class="card grow">
+              <div class="chead"><h2>Mine næste ${this._config.days_ahead} dage</h2></div>
+              <div class="upcoming">${this._renderUpcoming(today, pageP.key)}</div>
+            </div>
+          </section>
+          <section class="col">
+            <div class="card grow placeholder">
+              <div class="chead"><h2>Mine opgaver</h2></div>
+              <div class="empty">Kommer, når Donetick er sat op.</div>
+            </div>
+            <div class="card placeholder">
+              <div class="chead"><h2>Tjek ind</h2></div>
+              <div class="empty">Kommer senere.</div>
+            </div>
+          </section>`
+      : "";
+
+    this.shadowRoot.innerHTML = `
+      <style>${STYLE}</style>
+      <div class="wrap ${dark ? "dark" : "light"}">
+        <header>
+          ${headerLeft}
+          ${banner}
+          ${headerRight}
+        </header>
+        <main style="--pc:${pageP ? pageP.color : "transparent"}">
+          ${pageP ? mainPerson : mainHome}
           <nav class="rail">${rail}</nav>
         </main>
       </div>`;
@@ -461,17 +541,13 @@ class Familietavle extends HTMLElement {
     this.shadowRoot.querySelectorAll("[data-person]").forEach((b) =>
       b.addEventListener("click", () => {
         const k = b.getAttribute("data-person");
-        this._filter = this._filter === k ? null : k;
-        this._render();
+        this._openPage(this._page === k ? null : k);
       })
     );
-    const clear = this.shadowRoot.querySelector("[data-clear]");
-    if (clear)
-      clear.addEventListener("click", (ev) => {
-        ev.preventDefault();
-        this._filter = null;
-        this._render();
-      });
+    const home = this.shadowRoot.querySelector("[data-home]");
+    if (home) home.addEventListener("click", () => this._openPage(null));
+    const wrap = this.shadowRoot.querySelector(".wrap");
+    if (wrap) wrap.addEventListener("pointerdown", () => this._armReturn());
     this.shadowRoot.querySelectorAll("[data-nav]").forEach((b) =>
       b.addEventListener("click", () => {
         const btn = this._config.buttons[Number(b.getAttribute("data-nav"))];
@@ -500,6 +576,16 @@ header { display:flex; align-items:center; gap:22px; }
 .banner { flex:1; display:flex; align-items:center; justify-content:center; gap:12px; font-family:var(--hfont); font-weight:700; font-size:24px; }
 .banner ha-icon { --mdc-icon-size:34px; color:var(--accent); }
 .banner.quiet { color:var(--muted); font-size:22px; }
+.clock.small { font-size:44px; margin-left:auto; }
+.back { display:flex; align-items:center; gap:4px; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:10px 16px 10px 10px; font:600 16px var(--bfont); color:var(--text); cursor:pointer; }
+.date .hello { font-family:var(--hfont); font-weight:800; font-size:34px; line-height:1; }
+.date .hello + span { margin-top:4px; }
+.tag { font-size:11px; font-weight:600; background:var(--soft); color:var(--muted); border-radius:6px; padding:1px 6px; margin-left:6px; vertical-align:2px; }
+.mylist { display:flex; flex-direction:column; gap:8px; overflow:auto; }
+.myitem { display:grid; grid-template-columns:110px 1fr; gap:10px; padding:10px 12px; border-radius:12px; border-left:5px solid var(--pc);
+  background:color-mix(in srgb, var(--pc) 10%, var(--card)); font-size:16px; }
+.myitem.shared { border-left-color:var(--muted); background:var(--soft); }
+.mytime { font-weight:600; }
 .tbtns { display:flex; gap:12px; }
 .tbtn { display:flex; flex-direction:column; align-items:center; gap:4px; background:none; border:0; color:var(--text); font:500 12px var(--bfont); cursor:pointer; }
 .tbtn ha-icon { width:52px; height:52px; border-radius:50%; background:var(--card); border:1px solid var(--line); display:flex; align-items:center; justify-content:center; --mdc-icon-size:24px; }
