@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.16.0";
+const FT_VERSION = "1.17.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -529,9 +529,16 @@ class Familietavle extends HTMLElement {
   _openPage(key, auto) {
     if (auto) this._homePage = key;
     if (key === "cal" && this._page !== "cal") this._calBack = this._page || null;
+    const changed = this._page !== key;
     this._page = key;
     this._armReturn();
     this._render();
+    if (changed && !auto) {
+      try {
+        this.scrollIntoView({ block: "start" });
+      } catch (e) {}
+      window.scrollTo(0, 0);
+    }
   }
 
   _armReturn() {
@@ -1860,7 +1867,7 @@ h2 { font-family:var(--hfont); font-weight:700; font-size:24px; margin:0; }
 .pbtn.on .circle { border-color:var(--text); transform:scale(1.08); }
 @media (max-width: 900px) {
   .wrap { height:auto; overflow:visible; }
-  main { grid-template-columns:1fr; }
+  main { grid-template-columns:minmax(0, 1fr); }
   .rail { flex-direction:row; justify-content:center; order:-1; }
   header { flex-wrap:wrap; }
   .clock { font-size:44px; }
@@ -1926,7 +1933,7 @@ main.energymain .col { overflow-y:auto; overscroll-behavior:contain; scrollbar-w
 .hdiff.up b { color:#d43c3c; } .hdiff.down b { color:#2c9a5a; }
 .charger { display:flex; align-items:center; gap:14px; }
 .charger.on .hico { background:var(--accentbg); border-color:var(--accent); color:var(--accent); }
-@media (max-width: 900px) { main.energymain { grid-template-columns:1fr; } .ptop { flex-direction:column; align-items:flex-start; } }
+@media (max-width: 900px) { main.energymain { grid-template-columns:minmax(0, 1fr); } main.energymain .col { overflow:visible; } main.energymain .card.grow { flex:none; } .ptop { flex-direction:column; align-items:flex-start; } }
 .usage .ustats { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:6px; }
 .chart.usechart { min-height:90px; flex:0 0 110px; padding:8px 0 20px; }
 .bar.use i { background:var(--val); opacity:.85; }
@@ -1999,6 +2006,14 @@ header.top .date { padding-left:18px; border-left:1px solid var(--line); }
 .pill.on { background:var(--val); border-color:var(--val); color:#fff; }
 .modal { background:var(--card); border:1px solid var(--line); }
 @media (max-width: 900px) { .dock { flex-wrap:wrap; } .dbtn { flex:1 1 40%; } header.top .date { border:0; padding:0; } .tquick { margin-left:0; } }
+@media (max-width: 600px) {
+  header.top { display:grid; grid-template-columns:auto 1fr; gap:6px 14px; padding:12px 14px; align-items:center; }
+  header.top .clock { font-size:46px; }
+  header.top .bannerrow { grid-column:1 / -1; grid-row:2; flex-direction:column; align-items:stretch; gap:8px; }
+  header.top .bannerrow .banner { justify-content:flex-start; font-size:18px; }
+  header.top .wchip { width:100%; box-sizing:border-box; }
+  header.top .tquick { grid-column:1 / -1; grid-row:3; }
+}
 @media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
 /* Musik */
 main.musicmain { grid-template-columns:1.25fr 1fr; }
@@ -2041,7 +2056,7 @@ main.musicmain { grid-template-columns:1.25fr 1fr; }
 .radio.on ha-icon { color:#fff; }
 .mctl:focus-visible, .pl:focus-visible, .radio:focus-visible, .spkhead:focus-visible { outline:3px solid var(--val); outline-offset:3px; }
 @media (max-width: 1100px) { .plgrid { grid-template-columns:repeat(3, 1fr); } }
-@media (max-width: 900px) { main.musicmain { grid-template-columns:1fr; } .cover { width:120px; height:120px; flex-basis:120px; } .ntitle { font-size:26px; } }
+@media (max-width: 900px) { main.musicmain { grid-template-columns:minmax(0, 1fr); } .spkgrid { grid-template-columns:minmax(0, 1fr); } .plgrid { grid-template-columns:repeat(3, minmax(0, 1fr)); } .mctl { width:48px; height:48px; flex-basis:48px; } .mctl.mplay { width:60px; height:60px; flex-basis:60px; } .nowcard .now { gap:14px; } .chead .sub { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .cover { width:120px; height:120px; flex-basis:120px; } .ntitle { font-size:26px; } }
 /* Tjek ind */
 .star { display:inline-flex; align-items:center; gap:2px; margin-left:6px; padding:1px 7px 1px 4px; border-radius:999px; background:var(--accentbg); color:var(--text); font:700 14px var(--bfont); vertical-align:2px; --mdc-icon-size:15px; }
 .star ha-icon { color:var(--accent); }
