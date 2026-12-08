@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.7.0";
+const FT_VERSION = "1.8.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -23,6 +23,8 @@ const FT_DEFAULTS = {
   wish_decider: "de voksne",
   shopping_categories: [{"icon": "🥕", "name": "Grøntsager", "groups": [{"name": "Basis og smagsgivere", "items": ["Løg", "Rødløg", "Hvidløg", "Porrer", "Forårsløg", "Skalotteløg", "Bladselleri", "Ingefær", "Chili"]}, {"name": "Rodfrugter og knolde", "items": ["Kartofler", "Bagekartofler", "Nye kartofler", "Søde kartofler", "Gulerødder", "Knoldselleri", "Pastinak", "Persillerod", "Rødbeder", "Radiser", "Jordskokker"]}, {"name": "Kål", "items": ["Hvidkål", "Spidskål", "Rødkål", "Blomkål", "Broccoli", "Grønkål", "Rosenkål", "Kinakål"]}, {"name": "Salat- og frugtgrøntsager", "items": ["Tomater", "Cherrytomater", "Agurk", "Rød peberfrugt", "Gul peberfrugt", "Grøn peberfrugt", "Icebergsalat", "Hjertesalat", "Rucola", "Spinat", "Squash", "Aubergine", "Champignon", "Avocado", "Grønne ærter", "Majs", "Sukkerærter", "Bønner"]}, {"name": "Krydderurter", "items": ["Persille", "Purløg", "Dild", "Basilikum", "Koriander", "Mynte", "Timian", "Rosmarin"]}]}, {"icon": "🍎", "name": "Frugt", "groups": [{"name": "Hverdagsfrugt", "items": ["Bananer", "Æbler", "Pærer", "Appelsiner", "Clementiner", "Mandariner", "Vindruer", "Kiwi", "Citroner", "Lime"]}, {"name": "Bær", "items": ["Jordbær", "Hindbær", "Blåbær", "Brombær", "Solbær", "Ribs"]}, {"name": "Andet", "items": ["Melon", "Vandmelon", "Ananas", "Mango", "Granatæble", "Blommer", "Ferskner", "Nektariner", "Rosiner", "Dadler", "Tørret frugt"]}]}, {"icon": "🧀", "name": "Mejeri og æg", "groups": [{"name": "Mælk og fløde", "items": ["Sødmælk", "Letmælk", "Minimælk", "Skummetmælk", "Kærnemælk", "Piskefløde", "Madlavningsfløde", "Kaffefløde", "Havremælk"]}, {"name": "Syrnet", "items": ["Yoghurt", "Græsk yoghurt", "Skyr", "A38", "Ymer", "Creme fraiche 9%", "Creme fraiche 18%", "Hytteost"]}, {"name": "Smør og fedt", "items": ["Smør", "Smørbar", "Kærgården", "Margarine"]}, {"name": "Ost", "items": ["Skiveost", "Mellemlagret ost", "Revet ost", "Mozzarella", "Parmesan", "Feta", "Flødeost", "Smøreost", "Brie"]}, {"name": "Æg", "items": ["Æg", "Æg (stor bakke)"]}]}, {"icon": "🍞", "name": "Brød og morgenmad", "groups": [{"name": "Brød", "items": ["Rugbrød", "Franskbrød", "Toastbrød", "Boller", "Grovboller", "Pitabrød", "Wraps", "Tortillas", "Burgerboller", "Pølsebrød", "Knækbrød", "Kiks til ost"]}, {"name": "Morgenmad", "items": ["Havregryn", "Cornflakes", "Müsli", "Granola", "Ota", "Chiafrø", "Pålægschokolade"]}, {"name": "Kage og bagværk", "items": ["Kanelsnegle", "Rundstykker", "Tebirkes", "Kage"]}]}, {"icon": "🍓", "name": "Marmelade og gelé", "groups": [{"name": "Pålæg søde sager", "items": ["Jordbærmarmelade", "Hindbærmarmelade", "Abrikosmarmelade", "Solbærgelé", "Ribsgelé", "Appelsinmarmelade", "Nutella", "Honning", "Peanutbutter", "Pålægschokolade"]}]}, {"icon": "🥩", "name": "Kød, fisk og pålæg", "groups": [{"name": "Kød", "items": ["Hakket oksekød", "Hakket svinekød", "Hakket kylling", "Kyllingebryst", "Kyllingelår", "Hel kylling", "Flæskesteg", "Mørbrad", "Koteletter", "Medister", "Pølser", "Bacon", "Skinkestrimler", "Oksesteg"]}, {"name": "Fisk", "items": ["Laks", "Torsk", "Fiskefrikadeller", "Rejer", "Tun på dåse", "Makrel i tomat", "Sild", "Røget laks", "Rødspætte"]}, {"name": "Pålæg", "items": ["Leverpostej", "Rullepølse", "Skinke", "Hamburgerryg", "Spegepølse", "Salami", "Kyllingepålæg", "Hønsesalat", "Æggesalat", "Tunsalat", "Frikadeller"]}]}, {"icon": "🍝", "name": "Kolonial", "groups": [{"name": "Pasta, ris og korn", "items": ["Spaghetti", "Pasta", "Lasagneplader", "Ris", "Jasminris", "Basmatiris", "Couscous", "Bulgur", "Nudler"]}, {"name": "Bagning", "items": ["Hvedemel", "Rugmel", "Sukker", "Flormelis", "Brun farin", "Bagepulver", "Gær", "Vaniljesukker", "Kakao", "Chokolade til bagning"]}, {"name": "Dåser og glas", "items": ["Hakkede tomater", "Tomatpuré", "Kokosmælk", "Kidneybønner", "Kikærter", "Majs på dåse", "Rødbeder i glas", "Agurkesalat", "Syltede agurker"]}, {"name": "Andet", "items": ["Bouillon", "Olivenolie", "Rapsolie", "Eddike", "Kaffe", "Te", "Kakaopulver", "Nødder", "Mandler", "Paneret rasp"]}]}, {"icon": "🌶️", "name": "Krydderier", "groups": [{"name": "Krydderier", "items": ["Salt", "Peber", "Paprika", "Røget paprika", "Karry", "Spidskommen", "Gurkemeje", "Kanel", "Muskatnød", "Chiliflager", "Hvidløgspulver", "Laurbærblade", "Oregano", "Timian", "Basilikum", "Italiensk krydderi", "Taco-krydderi", "Grillkrydderi", "Kardemomme", "Nelliker"]}]}, {"icon": "🥫", "name": "Saucer og dressinger", "groups": [{"name": "Saucer", "items": ["Ketchup", "Remoulade", "Mayonnaise", "Sennep", "Grov sennep", "Bearnaise", "Brun sovs", "Pesto", "Tomatsauce", "Pastasauce", "Taco-sauce", "Sojasauce", "Sweet chili", "Sriracha", "BBQ-sauce", "Hvidløgsdressing", "Salatdressing", "Fiskesauce"]}]}, {"icon": "🧊", "name": "Frost", "groups": [{"name": "Frost", "items": ["Frosne ærter", "Frossen majs", "Wokgrøntsager", "Frossen spinat", "Pommes frites", "Kartoffelbåde", "Fiskefilet", "Fiskefrikadeller", "Pizza", "Frosne bær", "Frossen mango", "Is", "Flødeboller", "Kyllingenuggets", "Forårsruller", "Frossent brød"]}]}, {"icon": "☕", "name": "Drikke", "groups": [{"name": "Drikke", "items": ["Juice", "Æblejuice", "Appelsinjuice", "Saftevand", "Danskvand", "Sodavand", "Cola", "Kakaomælk", "Kildevand", "Øl", "Vin", "Kaffebønner", "Instant kaffe", "Te"]}]}, {"icon": "🍿", "name": "Snacks og slik", "groups": [{"name": "Snacks og slik", "items": ["Chips", "Popcorn", "Peanuts", "Nødder", "Slik", "Vingummi", "Lakrids", "Chokolade", "Chokoladebar", "Kiks", "Småkager", "Riskiks", "Frugtstænger", "Müslibarer", "Dip"]}]}, {"icon": "🧽", "name": "Rengøring og hjem", "groups": [{"name": "Køkken", "items": ["Opvasketabs", "Opvaskemiddel", "Afspændingsmiddel", "Maskinsalt", "Køkkenrulle", "Svampe", "Karklude", "Viskestykker", "Sølvpapir", "Bagepapir", "Husholdningsfilm", "Fryseposer", "Madpakkeposer"]}, {"name": "Vask", "items": ["Vaskemiddel", "Colorvask", "Skyllemiddel", "Pletfjerner"]}, {"name": "Rengøring", "items": ["Universalrengøring", "Badeværelsesrens", "Toiletrens", "Glasrens", "Brun sæbe", "Gulvsæbe", "Affaldsposer", "Støvsugerposer"]}]}, {"icon": "🧴", "name": "Personlig pleje", "groups": [{"name": "Personlig pleje", "items": ["Toiletpapir", "Tandpasta", "Tandbørster", "Tandtråd", "Shampoo", "Balsam", "Sæbe", "Håndsæbe", "Bodylotion", "Deodorant", "Barberblade", "Bind", "Tamponer", "Vatpinde", "Vatrondeller", "Plastre", "Solcreme", "Panodil", "Næsespray"]}]}, {"icon": "🛒", "name": "Andet", "groups": [{"name": "Andet", "items": ["Batterier", "Pærer", "Stearinlys", "Fyrfadslys", "Tændstikker", "Gaveindpapning", "Servietter", "Engangsservice", "Hundefoder", "Kattefoder", "Blomster", "Kuverter"]}]}],
   calendar_weeks: 6,
+  energy: null, // Energi-side: { title, price, car: {...}, charger: {...} } – sættes i dashboardets YAML
+  waste: null, // affald: { days_before: 2, types: [{ name, icon, color, dates: ["2027-01-06", ...] }] }
   house: null, // Hjemmet-side: { title, sections: [{ title, tiles: [...] }] } – sættes i dashboardets YAML
   return_after_minutes: 3, // personside -> forside efter så mange minutter uden berøring (0 = aldrig)
   people: [], // sættes i dashboardets YAML (holdes ude af den offentlige /local-fil)
@@ -121,7 +123,7 @@ class Familietavle extends HTMLElement {
     const first = !this._hass;
     this._hass = hass;
     const c = this._config;
-    const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : [])];
+    const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : []), ...(this._page === "energy" ? this._energyEntities() : [])];
     const sig = watch.map((e) => {
       const s = hass.states[e];
       return s ? s.state + "|" + s.last_updated : "";
@@ -553,7 +555,7 @@ class Familietavle extends HTMLElement {
       for (let d = 0; d < 7; d++) {
         const day = addDays(ws, d);
         if (day < today) continue;
-        let evs = this._onDay(day).filter((e) => e.kind !== "presence" && (sameDay(e.start, day) || (sameDay(day, today) && e.start < day)));
+        let evs = [...this._wasteOn(day), ...this._onDay(day).filter((e) => e.kind !== "presence" && (sameDay(e.start, day) || (sameDay(day, today) && e.start < day)))];
         if (f === "shared") evs = evs.filter((e) => e.kind !== "event" || e.people.length === 0);
         else if (f !== "all") evs = evs.filter((e) => e.kind !== "event" || e.people.includes(f));
         if (!evs.length) continue;
@@ -562,6 +564,7 @@ class Familietavle extends HTMLElement {
           <div class="cdl">${DAY_SHORT[day.getDay()]} ${day.getDate()}.${isToday ? "<small>I DAG</small>" : ""}</div>
           <div class="cevs">${evs
             .map((e) => {
+              if (e.kind === "waste") return `<div class="cev waste"><span class="ct">Tømning</span><span class="cn">${this._wasteIcon(e, 18)}${esc(e.title)}</span><span class="cb"></span></div>`;
               const special = e.kind === "birthday" || e.kind === "holiday";
               const multi = !sameDay(e.start, new Date(e.end.getTime() - 1));
               let time = e.allDay ? (special ? "Mærkedag" : multi ? "til " + (new Date(e.end.getTime() - 1)).getDate() + "." : "Hele dagen") : multi && !sameDay(e.start, day) ? `til ${hm(e.end)}` : `${hm(e.start)}–${hm(e.end)}`;
@@ -590,6 +593,158 @@ class Familietavle extends HTMLElement {
     const uname = (this._hass.user && this._hass.user.name || "").toLowerCase();
     const byUser = uname && people.find((p) => (p.user || "").toLowerCase() === uname);
     if (byUser) this._openPage(byUser.key, true);
+  }
+
+  /* ---------- Affald ---------- */
+
+  _wasteOn(day) {
+    const out = [];
+    const key = `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
+    for (const t of (this._config.waste && this._config.waste.types) || [])
+      if ((t.dates || []).includes(key)) out.push({ kind: "waste", title: t.name, icon: t.icon || "mdi:trash-can-outline", color: t.color || "#666", allDay: true, start: day, end: addDays(day, 1), people: [] });
+    return out;
+  }
+
+  _wasteIcon(w, size) {
+    return `<span class="wlogo" style="background:${esc(w.color)};${size ? `width:${size}px;height:${size}px;--mdc-icon-size:${Math.round(size * 0.62)}px` : ""}"><ha-icon icon="${esc(w.icon)}"></ha-icon></span>`;
+  }
+
+  _wasteBanner(today) {
+    const w = this._config.waste;
+    if (!w) return "";
+    const n = w.days_before ?? 2;
+    const words = ["i dag", "i morgen", "i overmorgen"];
+    let html = "";
+    for (let i = 0; i <= n; i++)
+      for (const e of this._wasteOn(addDays(today, i)))
+        html += `<div class="wchip">${this._wasteIcon(e, 34)}<div><b>${esc(e.title)}</b><span>tømmes ${words[i] || `om ${i} dage`}</span></div></div>`;
+    return html;
+  }
+
+  /* ---------- Energi ---------- */
+
+  _energyEntities() {
+    const e = this._config.energy || {};
+    return [e.price, ...Object.values(e.car || {}), ...Object.values(e.charger || {})].filter((x) => typeof x === "string" && x.includes("."));
+  }
+
+  _num(id) {
+    const v = parseFloat(this._st(id)?.state);
+    return Number.isFinite(v) ? v : null;
+  }
+
+  _kr(v) {
+    return v == null ? "–" : v.toFixed(2).replace(".", ",");
+  }
+
+  _priceColor(p, lo, hi) {
+    const t = hi > lo ? Math.min(1, Math.max(0, (p - lo) / (hi - lo))) : 0.5;
+    return `hsl(${Math.round(125 * (1 - t))} 62% 46%)`;
+  }
+
+  _renderPrice() {
+    const cfg = this._config.energy || {};
+    const st = this._st(cfg.price);
+    if (!st) return `<div class="card grow"><div class="chead"><h2>Elpris</h2></div><div class="empty">Ingen pris-sensor (energy.price).</div></div>`;
+    const a = st.attributes;
+    const rows = [...(a.raw_today || []), ...(a.tomorrow_valid ? a.raw_tomorrow || [] : [])].map((r) => ({ t: new Date(r.hour), p: Number(r.price) }));
+    const now = new Date();
+    const step = rows.length > 1 ? rows[1].t - rows[0].t : 3600000;
+    const nowIdx = rows.findIndex((r) => now >= r.t && now - r.t < step);
+    const prices = rows.map((r) => r.p);
+    const lo = Math.min(...prices), hi = Math.max(...prices);
+    const cur = Number(a.current_price ?? st.state);
+    const fut = rows.filter((r, i) => i >= nowIdx);
+    const cheapest = fut.length ? fut.reduce((m, r) => (r.p < m.p ? r : m)) : null;
+    const dayLbl = (d) => (sameDay(d, now) ? "" : "i morgen ");
+    const perHour = Math.round(3600000 / step) || 1;
+    const bars = rows
+      .map((r, i) => {
+        const h = hi > 0 ? Math.max(3, (r.p / hi) * 100) : 0;
+        const lbl = r.t.getMinutes() === 0 && r.t.getHours() % (rows.length > 30 * perHour ? 6 : 3) === 0 ? `<span class="bl">${r.t.getHours() === 0 && i > 0 ? DAY_SHORT[r.t.getDay()] : pad(r.t.getHours())}</span>` : "";
+        return `<div class="bar ${i < nowIdx ? "past" : ""} ${i === nowIdx ? "now" : ""}" title="${hm(r.t)} ${this._kr(r.p)} kr."><i style="height:${h}%;background:${this._priceColor(r.p, lo, hi)}"></i>${i === nowIdx ? '<span class="nowtag">Nu</span>' : ""}${lbl}</div>`;
+      })
+      .join("");
+    const mm = (m) => (m && m.price != null ? `${this._kr(m.price)} <small>kl. ${pad(new Date(m.hour).getHours())}</small>` : "–");
+    const tomorrow = a.tomorrow_valid
+      ? `<div class="pstat"><span>I morgen lav / høj</span><b>${mm(a.tomorrow_min)} / ${mm(a.tomorrow_max)}</b></div>`
+      : `<div class="pstat"><span>I morgen</span><b class="muted">Priser kommer ca. kl. 13</b></div>`;
+    return `<div class="card grow pricecard">
+      <div class="chead"><h2>Elpris</h2><span class="sub">kr./kWh inkl. nettarif og afgifter</span></div>
+      <div class="ptop">
+        <div class="pnow"><span class="eyebrow">Pris nu</span><div class="pbig" style="color:${this._priceColor(cur, lo, hi)}">${this._kr(cur)}<small>kr.</small></div></div>
+        <div class="pstats">
+          <div class="pstat"><span>I dag lav / høj</span><b>${mm(a.today_min)} / ${mm(a.today_max)}</b></div>
+          ${tomorrow}
+          ${cheapest ? `<div class="pstat good"><span>Billigst herfra</span><b>${dayLbl(cheapest.t)}kl. ${hm(cheapest.t)} · ${this._kr(cheapest.p)}</b></div>` : ""}
+        </div>
+      </div>
+      <div class="chart">${bars}</div>
+    </div>`;
+  }
+
+  _renderCar() {
+    const c = (this._config.energy || {}).car;
+    if (!c) return "";
+    const s = (id) => this._st(id)?.state;
+    const soc = this._num(c.battery);
+    const limit = this._num(c.limit);
+    const range = this._num(c.range);
+    const odo = this._num(c.odometer);
+    const tr = s(c.tracker);
+    const where = tr === "home" ? "Hjemme" : tr === "not_home" ? "Ude" : tr && !["unknown", "unavailable"].includes(tr) ? tr : "Ukendt";
+    const CS = { charging: "Lader", connect_cable: "Kabel ikke sat i", ready_for_charging: "Klar til opladning", conserving: "Holder ladning", not_ready_for_charging: "Ikke klar til opladning", charging_completed: "Færdig", error: "Fejl" };
+    const cs = s(c.charging_state);
+    const pw = this._num(c.charging_power);
+    const ttf = s(c.time_to_full);
+    const ttfTxt = ttf && !["unknown", "unavailable"].includes(ttf) ? `Fuld kl. ${hm(new Date(ttf))}` : "";
+    const clim = s(c.climate);
+    const target = this._st(c.climate)?.attributes?.temperature;
+    const open = [["doors", "døre"], ["windows", "vinduer"], ["trunk", "bagagerum"], ["hood", "motorhjelm"]].filter(([k]) => s(c[k]) === "on").map(([, n]) => n);
+    const locked = s(c.lock) === "off";
+    const fact = (icon, label, val, warn) => `<div class="fact ${warn ? "warn" : ""}"><ha-icon icon="${icon}"></ha-icon><div><span>${label}</span><b>${esc(val)}</b></div></div>`;
+    return `<div class="card">
+      <div class="chead"><h2>${esc(c.name || "Bil")}</h2><span class="pos ${tr === "home" ? "home" : ""}"><ha-icon icon="mdi:map-marker"></ha-icon>${esc(where)}</span></div>
+      <div class="carbat">
+        <div><span class="eyebrow">Batteri</span><div class="bigv">${soc ?? "–"}<small>%</small></div></div>
+        <div><span class="eyebrow">Rækkevidde</span><div class="bigv">${range != null ? Math.round(range) : "–"}<small>km</small></div></div>
+      </div>
+      <div class="batbar"><i style="width:${soc ?? 0}%"></i>${limit != null ? `<b style="left:${limit}%"></b>` : ""}</div>
+      <div class="sub batsub">Ladegrænse ${limit ?? "–"} %</div>
+      <div class="facts">
+        ${fact(cs === "charging" ? "mdi:battery-charging" : "mdi:ev-plug-type2", "Opladning", (CS[cs] || (cs || "–").replace(/_/g, " ")) + (pw ? ` · ${pw.toFixed(1).replace(".", ",")} kW` : "") + (ttfTxt ? ` · ${ttfTxt}` : ""))}
+        ${fact(locked ? "mdi:lock" : "mdi:lock-open-variant", "Lås", c.lock ? (locked ? "Låst" : "Ulåst") : "–", c.lock && !locked)}
+        ${fact("mdi:car-door", "Døre og vinduer", open.length ? "Åben: " + open.join(", ") : "Alt lukket", open.length)}
+        ${fact("mdi:air-conditioner", "Klima", clim && clim !== "off" && clim !== "unavailable" ? `Tændt${target ? ` · ${target} °C` : ""}` : "Slukket")}
+        ${fact("mdi:counter", "Kilometerstand", odo != null ? Math.round(odo).toLocaleString("da-DK") + " km" : "–")}
+      </div>
+    </div>`;
+  }
+
+  _renderCharger() {
+    const z = (this._config.energy || {}).charger;
+    if (!z) return "";
+    const MODE = { disconnected: "Ingen bil tilsluttet", connected_requesting: "Bil tilsluttet, venter", connected_charging: "Lader", connected_finished: "Færdig med at lade", unknown: "Ukendt" };
+    const m = this._st(z.mode)?.state;
+    const w = this._num(z.power);
+    const kw = w != null ? (z.power_unit === "kW" ? w : w / 1000) : null;
+    const sess = this._num(z.session);
+    const tot = this._num(z.total);
+    const online = this._st(z.online)?.state;
+    const charging = m === "connected_charging";
+    return `<div class="card">
+      <div class="chead"><h2>${esc(z.name || "Lader")}</h2><span class="sub">${online === "off" ? "Offline" : esc(z.note || "")}</span></div>
+      <div class="charger ${charging ? "on" : ""}">
+        <span class="hico"><ha-icon icon="${charging ? "mdi:ev-station" : "mdi:ev-plug-type2"}"></ha-icon></span>
+        <div class="htxt"><div class="hname">${esc(MODE[m] || (m || "–").replace(/_/g, " "))}</div><div class="hsub">${charging && kw != null ? `${kw.toFixed(1).replace(".", ",")} kW · ` : ""}Denne opladning ${sess != null ? sess.toFixed(1).replace(".", ",") : "–"} kWh</div></div>
+      </div>
+      <div class="sub" style="margin-top:8px">Måler i alt: ${tot != null ? Math.round(tot).toLocaleString("da-DK") : "–"} kWh</div>
+    </div>`;
+  }
+
+  _renderEnergy() {
+    return `<section class="col">${this._renderPrice()}</section>
+      <section class="col">${this._renderCar()}${this._renderCharger()}</section>`;
   }
 
   /* ---------- Hjemmet ---------- */
@@ -794,6 +949,7 @@ class Familietavle extends HTMLElement {
       ? `<div class="banner"><ha-icon icon="${celebrations[0].kind === "birthday" ? "mdi:cake-variant" : "mdi:flag-variant"}"></ha-icon>
           <div>${celebrations.map((e) => `<div>${esc(e.title)}</div>`).join("")}</div></div>`
       : `<div class="banner quiet">${esc(this._config.title)}</div>`;
+    const wasteB = this._wasteBanner(today);
 
     const wpx = (this._config.wish_prefix || "Ønske").toLowerCase();
     const shopCount = (this._shopItems || []).filter((i) => i.status === "needs_action" && !i.summary.toLowerCase().startsWith(wpx)).length;
@@ -813,10 +969,11 @@ class Familietavle extends HTMLElement {
 
     const isCal = this._page === "cal";
     const isHouse = this._page === "house";
+    const isEnergy = this._page === "energy";
     const cal = isCal ? this._renderCalendar(today) : null;
-    const pageP = this._page && !isCal && !isHouse ? this._person(this._page) : null;
-    const headerLeft = isHouse
-      ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">${esc(this._config.house?.title || "Hjemmet")}</h1>`
+    const pageP = this._page && !isCal && !isHouse && !isEnergy ? this._person(this._page) : null;
+    const headerLeft = isHouse || isEnergy
+      ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">${esc(isEnergy ? this._config.energy?.title || "Energi" : this._config.house?.title || "Hjemmet")}</h1>`
       : isCal
       ? `<button class="back" data-calback><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">Kalender</h1>`
       : pageP
@@ -824,7 +981,7 @@ class Familietavle extends HTMLElement {
          <div class="date"><span class="hello" style="color:${pageP.color}">Hej ${esc(pageP.name)}!</span><span>${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]} · uge ${isoWeek(now)}</span></div>`
       : `<div id="clock" class="clock">${hm(now).replace(".", ":")}</div>
          <div class="date">${cap(DAY_LONG[now.getDay()])} ${now.getDate()}. ${MONTHS[now.getMonth()]}<span>uge ${isoWeek(now)} · ${now.getFullYear()}</span></div>`;
-    const headerRight = isHouse ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : isCal ? `<div class="pills">${cal.pills}</div>` : pageP ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : `<div class="tbtns">${buttons}</div>`;
+    const headerRight = isHouse || isEnergy ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : isCal ? `<div class="pills">${cal.pills}</div>` : pageP ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : `<div class="tbtns">${buttons}</div>`;
 
     const mainHome = `
           <section class="col">
@@ -893,11 +1050,11 @@ class Familietavle extends HTMLElement {
       <div class="wrap ${dark ? "dark" : "light"}">
         <header>
           ${headerLeft}
-          ${isCal || isHouse ? "" : banner}
+          ${isCal || isHouse || isEnergy ? "" : pageP ? banner : `<div class="bannerrow">${banner}${wasteB}</div>`}
           ${headerRight}
         </header>
-        <main class="${isCal ? "calmain" : isHouse ? "housemain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
-          ${isCal ? cal.grid : isHouse ? this._renderHouse() : `${pageP ? mainPerson : mainHome}
+        <main class="${isCal ? "calmain" : isHouse ? "housemain" : isEnergy ? "energymain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
+          ${isCal ? cal.grid : isHouse ? this._renderHouse() : isEnergy ? this._renderEnergy() : `${pageP ? mainPerson : mainHome}
           <nav class="rail">${rail}</nav>`}
         </main>
         ${this._shopOpen ? this._renderShopping() : ""}
@@ -1216,6 +1373,43 @@ main.housemain { display:block; overflow:auto; }
 .sw { width:46px; height:26px; border-radius:13px; background:var(--line); position:relative; flex:0 0 46px; transition:background .15s; }
 .sw::after { content:""; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%; background:#fff; transition:left .15s; box-shadow:0 1px 3px rgba(0,0,0,.2); }
 .sw.on { background:#2c9a5a; } .sw.on::after { left:23px; }
+.bannerrow { flex:1; display:flex; align-items:center; justify-content:center; gap:18px; min-width:0; }
+.bannerrow .banner { flex:0 1 auto; }
+.wchip { display:flex; align-items:center; gap:10px; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:6px 14px 6px 6px; }
+.wchip b { display:block; font-family:var(--hfont); font-size:18px; line-height:1.1; } .wchip span { font-size:13px; color:var(--muted); }
+.wlogo { display:inline-flex; align-items:center; justify-content:center; width:18px; height:18px; border-radius:6px; color:#fff; --mdc-icon-size:12px; flex:0 0 auto; vertical-align:-3px; margin-right:6px; }
+.wchip .wlogo { margin:0; border-radius:10px; }
+.cev.waste .cn { font-weight:600; }
+main.energymain { grid-template-columns:1.5fr 1fr; }
+.pricecard { min-height:0; }
+.ptop { display:flex; gap:24px; align-items:flex-end; margin-bottom:14px; }
+.pbig { font-family:var(--hfont); font-weight:800; font-size:76px; line-height:.95; } .pbig small { font-size:22px; margin-left:6px; color:var(--muted); }
+.pstats { display:flex; gap:12px; flex-wrap:wrap; flex:1; justify-content:flex-end; }
+.pstat { background:var(--soft); border-radius:12px; padding:8px 12px; display:flex; flex-direction:column; gap:2px; }
+.pstat span { font-size:12px; color:var(--muted); font-weight:600; } .pstat b { font-size:17px; } .pstat small { font-size:12px; color:var(--muted); font-weight:500; }
+.pstat.good { background:color-mix(in srgb, #2c9a5a 14%, var(--card)); }
+.muted { color:var(--muted); font-weight:600; }
+.chart { flex:1; min-height:180px; display:flex; align-items:flex-end; gap:2px; padding:22px 0 22px; position:relative; }
+.bar { flex:1; height:100%; display:flex; align-items:flex-end; position:relative; }
+.bar i { display:block; width:100%; border-radius:4px 4px 0 0; }
+.bar.past i { opacity:.35; }
+.bar.now i { outline:2px solid var(--text); outline-offset:1px; }
+.nowtag { position:absolute; top:-20px; left:50%; transform:translateX(-50%); font-size:11px; font-weight:700; background:var(--text); color:var(--card); border-radius:6px; padding:1px 5px; }
+.bl { position:absolute; bottom:-20px; left:0; font-size:11px; color:var(--muted); white-space:nowrap; }
+.pos { display:flex; align-items:center; gap:4px; font-weight:600; font-size:14px; color:var(--muted); --mdc-icon-size:18px; } .pos.home { color:#2c9a5a; }
+.carbat { display:flex; gap:28px; }
+.bigv { font-family:var(--hfont); font-weight:800; font-size:48px; line-height:1; } .bigv small { font-size:18px; margin-left:4px; color:var(--muted); }
+.batbar { position:relative; height:12px; border-radius:6px; background:var(--soft); margin:12px 0 4px; }
+.batbar i { position:absolute; inset:0 auto 0 0; border-radius:6px; background:#2c9a5a; }
+.batbar b { position:absolute; top:-4px; width:3px; height:20px; background:var(--text); border-radius:2px; transform:translateX(-1px); }
+.batsub { margin-bottom:10px; }
+.facts { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.fact { display:flex; gap:10px; align-items:center; background:var(--soft); border-radius:12px; padding:8px 10px; --mdc-icon-size:22px; }
+.fact ha-icon { color:var(--muted); } .fact span { display:block; font-size:12px; color:var(--muted); } .fact b { font-size:15px; }
+.fact.warn { background:color-mix(in srgb, #d43c3c 14%, var(--card)); } .fact.warn ha-icon { color:#d43c3c; }
+.charger { display:flex; align-items:center; gap:14px; }
+.charger.on .hico { background:var(--accentbg); border-color:var(--accent); color:var(--accent); }
+@media (max-width: 900px) { main.energymain { grid-template-columns:1fr; } .ptop { flex-direction:column; align-items:flex-start; } }
 .cmodal { width:min(480px, 92vw); } .ctext { font-size:19px; font-weight:600; line-height:1.35; margin-bottom:16px; }
 @media (max-width: 1100px) { .hgrid { grid-template-columns:repeat(2, 1fr); } }
 @media (max-width: 700px) { .hgrid { grid-template-columns:1fr; } }

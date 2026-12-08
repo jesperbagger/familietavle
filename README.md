@@ -43,6 +43,12 @@ Custom Lovelace-kort (`custom:familie-tavle`) til Home Assistant: familiens fors
 ## Hjemmet
 En knap med `page: house` åbner siden "Hjemmet", sat op under `house:` (se `dashboard.example.yaml`). Felter pr. sektion: `title` og `tiles`. En flise er enten `type: washer`, `type: dishwasher` eller en entitet (`entity:`): switch/light/input_boolean tændes og slukkes med et tryk, vacuum og lawn_mower får Start/Pause/Hjem, script/scene/button får en Kør-knap, tidsstempler vises som "for 3 dage siden". Handlinger kan få en bekræftelse med `confirm:` (`plan_confirm`/`cancel_confirm` på maskinerne). Tryk på ikonet åbner HA's detaljevindue.
 
+## Energi
+En knap med `page: energy` åbner siden "Energi", sat op under `energy:`: `price` (Energi Data Service-sensor med `raw_today`/`raw_tomorrow`), `car` (entiteter fra Škoda-integrationen: battery, range, odometer, limit, lock, charging_state, charging_power, time_to_full, climate, tracker, doors, windows, trunk, hood) og `charger` (mode, power, session, total, online). Siden viser kun data, den styrer intet.
+
+## Affald
+`waste:` med `days_before` og `types` (name, icon, color, dates som "ÅÅÅÅ-MM-DD"). Tømninger vises i kalendersiden og øverst på forsiden fra `days_before` dage før.
+
 ## Installation (HACS)
 HACS → ⋮ → Brugerdefinerede repositories → tilføj repoets URL som type *Dashboard* → installér *Familietavle*.
 
