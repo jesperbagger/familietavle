@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.3.0";
+const FT_VERSION = "1.4.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -20,6 +20,7 @@ const FT_DEFAULTS = {
   refresh_minutes: 5,
   shopping: "todo.indkobsliste",
   shopping_quick: ["Mælk", "Rugbrød", "Franskbrød", "Smør", "Æg", "Ost", "Pålæg", "Yoghurt", "Bananer", "Æbler", "Agurk", "Gulerødder", "Kaffe", "Toiletpapir", "Opvasketabs", "Vaskemiddel"],
+  calendar_weeks: 6,
   return_after_minutes: 3, // personside -> forside efter så mange minutter uden berøring (0 = aldrig)
   people: [], // sættes i dashboardets YAML (holdes ude af den offentlige /local-fil)
   groups: [],
@@ -207,9 +208,10 @@ class Familietavle extends HTMLElement {
     if (!this._hass) return;
     const c = this._config;
     const today = startOfDay(new Date());
-    const end = addDays(today, (c.days_ahead || 30) + 1);
+    const monday = addDays(today, -((today.getDay() + 6) % 7));
+    const end = addDays(today, Math.max((c.days_ahead || 30) + 1, (c.calendar_weeks || 6) * 7 + 1));
     const sources = [c.family_calendar, c.birthday_calendar, c.holiday_calendar, ...c.people.map((p) => p.calendar).filter(Boolean)];
-    const results = await Promise.all(sources.map((src) => this._fetch(src, today, end).then((list) => list.map((r) => this._classify(r, src)))));
+    const results = await Promise.all(sources.map((src) => this._fetch(src, monday, end).then((list) => list.map((r) => this._classify(r, src)))));
     this._events = results.flat().filter(Boolean).sort((a, b) => a.start - b.start || (b.allDay - a.allDay));
     this._loadedDay = today.getTime();
     this._render();
@@ -471,8 +473,9 @@ class Familietavle extends HTMLElement {
   }
 
   _openPage(key, auto) {
+    if (auto) this._homePage = key;
+    if (key === "cal" && this._page !== "cal") this._calBack = this._page || null;
     this._page = key;
-    this._autoPage = !!auto;
     this._armReturn();
     this._render();
   }
@@ -480,8 +483,50 @@ class Familietavle extends HTMLElement {
   _armReturn() {
     clearTimeout(this._returnTimer);
     const min = this._config.return_after_minutes;
-    if (!this._page || this._autoPage || !min) return;
-    this._returnTimer = setTimeout(() => this._openPage(null), min * 60000);
+    const home = this._homePage || null;
+    if ((this._page || null) === home || !min) return;
+    this._returnTimer = setTimeout(() => this._openPage(home), min * 60000);
+  }
+
+  _renderCalendar(today) {
+    const c = this._config;
+    const f = this._calFilter || "all";
+    const monday = addDays(today, -((today.getDay() + 6) % 7));
+    const weeks = c.calendar_weeks || 6;
+    let html = "";
+    for (let w = 0; w < weeks; w++) {
+      const ws = addDays(monday, w * 7);
+      const we = addDays(ws, 7);
+      const last = addDays(ws, 6);
+      let days = "";
+      for (let d = 0; d < 7; d++) {
+        const day = addDays(ws, d);
+        if (day < today) continue;
+        let evs = this._onDay(day).filter((e) => e.kind !== "presence" && (sameDay(e.start, day) || (sameDay(day, today) && e.start < day)));
+        if (f === "shared") evs = evs.filter((e) => e.kind !== "event" || e.people.length === 0);
+        else if (f !== "all") evs = evs.filter((e) => e.kind !== "event" || e.people.includes(f));
+        if (!evs.length) continue;
+        const isToday = sameDay(day, today);
+        days += `<div class="cday ${isToday ? "today" : ""}">
+          <div class="cdl">${DAY_SHORT[day.getDay()]} ${day.getDate()}.${isToday ? "<small>I DAG</small>" : ""}</div>
+          <div class="cevs">${evs
+            .map((e) => {
+              const special = e.kind === "birthday" || e.kind === "holiday";
+              const multi = !sameDay(e.start, new Date(e.end.getTime() - 1));
+              let time = e.allDay ? (special ? "Mærkedag" : multi ? "til " + (new Date(e.end.getTime() - 1)).getDate() + "." : "Hele dagen") : multi && !sameDay(e.start, day) ? `til ${hm(e.end)}` : `${hm(e.start)}–${hm(e.end)}`;
+              return `<div class="cev ${special ? "special" : ""}"><span class="ct">${esc(time)}</span><span class="cn">${special ? '<ha-icon icon="' + (e.kind === "birthday" ? "mdi:cake-variant" : "mdi:flag-variant") + '"></ha-icon>' : ""}${esc(e.title)}</span><span class="cb">${e.kind === "event" && !e.people.length ? '<span class="tag">Fælles</span>' : this._badges(e)}</span></div>`;
+            })
+            .join("")}</div></div>`;
+      }
+      html += `<div class="cweek ${w === 0 ? "now" : ""}">
+        <div class="cwh"><b>Uge ${isoWeek(ws)}</b> <span>${ws.getDate()}.${ws.getMonth() !== last.getMonth() ? " " + MONTH_SHORT[ws.getMonth()] : ""}–${last.getDate()}. ${MONTH_SHORT[last.getMonth()]}${last.getFullYear() !== today.getFullYear() ? " " + last.getFullYear() : ""}</span></div>
+        ${days || '<div class="empty">Ingen aftaler</div>'}
+      </div>`;
+    }
+    const pills = [{ k: "all", n: "Alle" }, { k: "shared", n: "Fælles" }, ...c.people.map((p) => ({ k: p.key, n: p.name, color: p.color }))]
+      .map((x) => `<button class="pill ${f === x.k ? "on" : ""}" data-calf="${esc(x.k)}">${x.color ? `<span class="dot" style="background:${x.color}">${esc(x.k)}</span>` : ""}${esc(x.n)}</button>`)
+      .join("");
+    return { grid: `<div class="cgrid">${html}</div>`, pills };
   }
 
   _initialPage() {
@@ -523,13 +568,17 @@ class Familietavle extends HTMLElement {
       )
       .join("");
 
-    const pageP = this._page ? this._person(this._page) : null;
-    const headerLeft = pageP
+    const isCal = this._page === "cal";
+    const cal = isCal ? this._renderCalendar(today) : null;
+    const pageP = this._page && !isCal ? this._person(this._page) : null;
+    const headerLeft = isCal
+      ? `<button class="back" data-calback><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">Kalender</h1>`
+      : pageP
       ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Hjem</button>
          <div class="date"><span class="hello" style="color:${pageP.color}">Hej ${esc(pageP.name)}!</span><span>${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]} · uge ${isoWeek(now)}</span></div>`
       : `<div id="clock" class="clock">${hm(now).replace(".", ":")}</div>
          <div class="date">${cap(DAY_LONG[now.getDay()])} ${now.getDate()}. ${MONTHS[now.getMonth()]}<span>uge ${isoWeek(now)} · ${now.getFullYear()}</span></div>`;
-    const headerRight = pageP ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : `<div class="tbtns">${buttons}</div>`;
+    const headerRight = isCal ? `<div class="pills">${cal.pills}</div>` : pageP ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : `<div class="tbtns">${buttons}</div>`;
 
     const mainHome = `
           <section class="col">
@@ -542,7 +591,7 @@ class Familietavle extends HTMLElement {
           </section>
           <section class="col">
             <div class="card grow">
-              <div class="chead"><h2>Næste ${this._config.days_ahead} dage</h2><span class="sub">alle</span></div>
+              <div class="chead"><h2>Næste ${this._config.days_ahead} dage</h2><button class="mini" data-opencal>Kalender ›</button></div>
               <div class="upcoming">${this._renderUpcoming(today)}</div>
             </div>
           </section>
@@ -573,7 +622,7 @@ class Familietavle extends HTMLElement {
           </section>
           <section class="col">
             <div class="card grow">
-              <div class="chead"><h2>Mine næste ${this._config.days_ahead} dage</h2></div>
+              <div class="chead"><h2>Mine næste ${this._config.days_ahead} dage</h2><button class="mini" data-opencal data-calperson="${esc(pageP.key)}">Kalender ›</button></div>
               <div class="upcoming">${this._renderUpcoming(today, pageP.key)}</div>
             </div>
           </section>
@@ -598,12 +647,12 @@ class Familietavle extends HTMLElement {
       <div class="wrap ${dark ? "dark" : "light"}">
         <header>
           ${headerLeft}
-          ${banner}
+          ${isCal ? "" : banner}
           ${headerRight}
         </header>
-        <main style="--pc:${pageP ? pageP.color : "transparent"}">
-          ${pageP ? mainPerson : mainHome}
-          <nav class="rail">${rail}</nav>
+        <main class="${isCal ? "calmain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
+          ${isCal ? cal.grid : `${pageP ? mainPerson : mainHome}
+          <nav class="rail">${rail}</nav>`}
         </main>
         ${this._shopOpen ? this._renderShopping() : ""}
       </div>`;
@@ -612,6 +661,20 @@ class Familietavle extends HTMLElement {
       b.addEventListener("click", () => {
         const k = b.getAttribute("data-person");
         this._openPage(this._page === k ? null : k);
+      })
+    );
+    this.shadowRoot.querySelectorAll("[data-opencal]").forEach((b) =>
+      b.addEventListener("click", () => {
+        this._calFilter = b.getAttribute("data-calperson") || "all";
+        this._openPage("cal");
+      })
+    );
+    const cb = this.shadowRoot.querySelector("[data-calback]");
+    if (cb) cb.addEventListener("click", () => this._openPage(this._calBack || null));
+    this.shadowRoot.querySelectorAll("[data-calf]").forEach((b) =>
+      b.addEventListener("click", () => {
+        this._calFilter = b.getAttribute("data-calf");
+        this._render();
       })
     );
     const home = this.shadowRoot.querySelector("[data-home]");
@@ -705,6 +768,29 @@ header { display:flex; align-items:center; gap:22px; }
 .mytime { font-weight:600; }
 .tbtns { display:flex; gap:12px; }
 .tbtn { display:flex; flex-direction:column; align-items:center; gap:4px; background:none; border:0; color:var(--text); font:500 12px var(--bfont); cursor:pointer; }
+main.calmain { display:block; }
+.ptitle { font-family:var(--hfont); font-weight:800; font-size:36px; margin:0; }
+.pills { margin-left:auto; display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
+.pill { display:flex; align-items:center; gap:6px; font:600 14px var(--bfont); padding:7px 12px; border-radius:999px; border:1px solid var(--line); background:var(--card); color:var(--text); cursor:pointer; }
+.pill.on { background:var(--text); color:var(--card); border-color:var(--text); }
+.dot { width:18px; height:18px; border-radius:50%; color:#fff; font-size:10px; display:inline-flex; align-items:center; justify-content:center; }
+.mini { font:600 13px var(--bfont); padding:5px 10px; border-radius:10px; border:1px solid var(--line); background:var(--soft); color:var(--text); cursor:pointer; }
+.cgrid { height:100%; overflow:auto; display:grid; grid-template-columns:repeat(3, 1fr); gap:14px; align-content:start; }
+.cweek { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:12px 14px; }
+.cweek.now { border:2px solid var(--text); }
+.cwh { margin-bottom:8px; } .cwh b { font-family:var(--hfont); font-size:20px; } .cwh span { color:var(--muted); font-size:13px; margin-left:6px; }
+.cday { display:grid; grid-template-columns:54px 1fr; gap:6px; padding:6px 0; border-top:1px solid var(--line); }
+.cday:first-of-type { border-top:0; }
+.cday.today { background:var(--accentbg); border-radius:10px; padding:6px; }
+.cdl { font-weight:600; font-size:13px; color:var(--muted); display:flex; flex-direction:column; } .cdl small { font-size:9px; letter-spacing:.08em; }
+.cevs { display:flex; flex-direction:column; gap:3px; }
+.cev { display:grid; grid-template-columns:86px 1fr auto; gap:6px; align-items:center; font-size:14px; }
+.cev .ct { font-weight:600; font-size:12px; white-space:nowrap; }
+.cev.special { background:var(--accentbg); border-radius:6px; padding:1px 4px; margin:0 -4px; font-weight:600; }
+.cev.special ha-icon { --mdc-icon-size:14px; color:var(--accent); margin-right:4px; }
+.cb { display:flex; gap:3px; } .cb .tag { margin:0; }
+@media (max-width: 1100px) { .cgrid { grid-template-columns:repeat(2, 1fr); } }
+@media (max-width: 700px) { .cgrid { grid-template-columns:1fr; } }
 .tico { position:relative; display:block; }
 .count { position:absolute; top:-4px; right:-4px; min-width:20px; height:20px; border-radius:10px; padding:0 5px; background:#d43c3c; color:#fff; font:700 12px var(--bfont); display:flex; align-items:center; justify-content:center; }
 .overlay { position:fixed; inset:0; background:rgba(0,0,0,.35); display:flex; align-items:center; justify-content:center; z-index:10; }

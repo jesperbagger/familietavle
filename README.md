@@ -20,6 +20,9 @@ Custom Lovelace-kort (`custom:familie-tavle`) til Home Assistant: familiens fors
 - En knap med `popup: shopping` åbner indkøbslisten (`shopping:`, standard `todo.indkobsliste`) som popup med hurtigvalg (`shopping_quick`).
 - Tallet på knappen viser, hvor mange varer der mangler.
 
+## Kalender
+- "Kalender ›" åbner en side med `calendar_weeks` uger (standard 6), uge for uge, med filter på Alle, Fælles eller én person.
+
 ## Installation (HACS)
 HACS → ⋮ → Brugerdefinerede repositories → tilføj repoets URL som type *Dashboard* → installér *Familietavle*.
 
