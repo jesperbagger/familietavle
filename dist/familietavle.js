@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.6.0";
+const FT_VERSION = "1.7.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -23,6 +23,7 @@ const FT_DEFAULTS = {
   wish_decider: "de voksne",
   shopping_categories: [{"icon": "🥕", "name": "Grøntsager", "groups": [{"name": "Basis og smagsgivere", "items": ["Løg", "Rødløg", "Hvidløg", "Porrer", "Forårsløg", "Skalotteløg", "Bladselleri", "Ingefær", "Chili"]}, {"name": "Rodfrugter og knolde", "items": ["Kartofler", "Bagekartofler", "Nye kartofler", "Søde kartofler", "Gulerødder", "Knoldselleri", "Pastinak", "Persillerod", "Rødbeder", "Radiser", "Jordskokker"]}, {"name": "Kål", "items": ["Hvidkål", "Spidskål", "Rødkål", "Blomkål", "Broccoli", "Grønkål", "Rosenkål", "Kinakål"]}, {"name": "Salat- og frugtgrøntsager", "items": ["Tomater", "Cherrytomater", "Agurk", "Rød peberfrugt", "Gul peberfrugt", "Grøn peberfrugt", "Icebergsalat", "Hjertesalat", "Rucola", "Spinat", "Squash", "Aubergine", "Champignon", "Avocado", "Grønne ærter", "Majs", "Sukkerærter", "Bønner"]}, {"name": "Krydderurter", "items": ["Persille", "Purløg", "Dild", "Basilikum", "Koriander", "Mynte", "Timian", "Rosmarin"]}]}, {"icon": "🍎", "name": "Frugt", "groups": [{"name": "Hverdagsfrugt", "items": ["Bananer", "Æbler", "Pærer", "Appelsiner", "Clementiner", "Mandariner", "Vindruer", "Kiwi", "Citroner", "Lime"]}, {"name": "Bær", "items": ["Jordbær", "Hindbær", "Blåbær", "Brombær", "Solbær", "Ribs"]}, {"name": "Andet", "items": ["Melon", "Vandmelon", "Ananas", "Mango", "Granatæble", "Blommer", "Ferskner", "Nektariner", "Rosiner", "Dadler", "Tørret frugt"]}]}, {"icon": "🧀", "name": "Mejeri og æg", "groups": [{"name": "Mælk og fløde", "items": ["Sødmælk", "Letmælk", "Minimælk", "Skummetmælk", "Kærnemælk", "Piskefløde", "Madlavningsfløde", "Kaffefløde", "Havremælk"]}, {"name": "Syrnet", "items": ["Yoghurt", "Græsk yoghurt", "Skyr", "A38", "Ymer", "Creme fraiche 9%", "Creme fraiche 18%", "Hytteost"]}, {"name": "Smør og fedt", "items": ["Smør", "Smørbar", "Kærgården", "Margarine"]}, {"name": "Ost", "items": ["Skiveost", "Mellemlagret ost", "Revet ost", "Mozzarella", "Parmesan", "Feta", "Flødeost", "Smøreost", "Brie"]}, {"name": "Æg", "items": ["Æg", "Æg (stor bakke)"]}]}, {"icon": "🍞", "name": "Brød og morgenmad", "groups": [{"name": "Brød", "items": ["Rugbrød", "Franskbrød", "Toastbrød", "Boller", "Grovboller", "Pitabrød", "Wraps", "Tortillas", "Burgerboller", "Pølsebrød", "Knækbrød", "Kiks til ost"]}, {"name": "Morgenmad", "items": ["Havregryn", "Cornflakes", "Müsli", "Granola", "Ota", "Chiafrø", "Pålægschokolade"]}, {"name": "Kage og bagværk", "items": ["Kanelsnegle", "Rundstykker", "Tebirkes", "Kage"]}]}, {"icon": "🍓", "name": "Marmelade og gelé", "groups": [{"name": "Pålæg søde sager", "items": ["Jordbærmarmelade", "Hindbærmarmelade", "Abrikosmarmelade", "Solbærgelé", "Ribsgelé", "Appelsinmarmelade", "Nutella", "Honning", "Peanutbutter", "Pålægschokolade"]}]}, {"icon": "🥩", "name": "Kød, fisk og pålæg", "groups": [{"name": "Kød", "items": ["Hakket oksekød", "Hakket svinekød", "Hakket kylling", "Kyllingebryst", "Kyllingelår", "Hel kylling", "Flæskesteg", "Mørbrad", "Koteletter", "Medister", "Pølser", "Bacon", "Skinkestrimler", "Oksesteg"]}, {"name": "Fisk", "items": ["Laks", "Torsk", "Fiskefrikadeller", "Rejer", "Tun på dåse", "Makrel i tomat", "Sild", "Røget laks", "Rødspætte"]}, {"name": "Pålæg", "items": ["Leverpostej", "Rullepølse", "Skinke", "Hamburgerryg", "Spegepølse", "Salami", "Kyllingepålæg", "Hønsesalat", "Æggesalat", "Tunsalat", "Frikadeller"]}]}, {"icon": "🍝", "name": "Kolonial", "groups": [{"name": "Pasta, ris og korn", "items": ["Spaghetti", "Pasta", "Lasagneplader", "Ris", "Jasminris", "Basmatiris", "Couscous", "Bulgur", "Nudler"]}, {"name": "Bagning", "items": ["Hvedemel", "Rugmel", "Sukker", "Flormelis", "Brun farin", "Bagepulver", "Gær", "Vaniljesukker", "Kakao", "Chokolade til bagning"]}, {"name": "Dåser og glas", "items": ["Hakkede tomater", "Tomatpuré", "Kokosmælk", "Kidneybønner", "Kikærter", "Majs på dåse", "Rødbeder i glas", "Agurkesalat", "Syltede agurker"]}, {"name": "Andet", "items": ["Bouillon", "Olivenolie", "Rapsolie", "Eddike", "Kaffe", "Te", "Kakaopulver", "Nødder", "Mandler", "Paneret rasp"]}]}, {"icon": "🌶️", "name": "Krydderier", "groups": [{"name": "Krydderier", "items": ["Salt", "Peber", "Paprika", "Røget paprika", "Karry", "Spidskommen", "Gurkemeje", "Kanel", "Muskatnød", "Chiliflager", "Hvidløgspulver", "Laurbærblade", "Oregano", "Timian", "Basilikum", "Italiensk krydderi", "Taco-krydderi", "Grillkrydderi", "Kardemomme", "Nelliker"]}]}, {"icon": "🥫", "name": "Saucer og dressinger", "groups": [{"name": "Saucer", "items": ["Ketchup", "Remoulade", "Mayonnaise", "Sennep", "Grov sennep", "Bearnaise", "Brun sovs", "Pesto", "Tomatsauce", "Pastasauce", "Taco-sauce", "Sojasauce", "Sweet chili", "Sriracha", "BBQ-sauce", "Hvidløgsdressing", "Salatdressing", "Fiskesauce"]}]}, {"icon": "🧊", "name": "Frost", "groups": [{"name": "Frost", "items": ["Frosne ærter", "Frossen majs", "Wokgrøntsager", "Frossen spinat", "Pommes frites", "Kartoffelbåde", "Fiskefilet", "Fiskefrikadeller", "Pizza", "Frosne bær", "Frossen mango", "Is", "Flødeboller", "Kyllingenuggets", "Forårsruller", "Frossent brød"]}]}, {"icon": "☕", "name": "Drikke", "groups": [{"name": "Drikke", "items": ["Juice", "Æblejuice", "Appelsinjuice", "Saftevand", "Danskvand", "Sodavand", "Cola", "Kakaomælk", "Kildevand", "Øl", "Vin", "Kaffebønner", "Instant kaffe", "Te"]}]}, {"icon": "🍿", "name": "Snacks og slik", "groups": [{"name": "Snacks og slik", "items": ["Chips", "Popcorn", "Peanuts", "Nødder", "Slik", "Vingummi", "Lakrids", "Chokolade", "Chokoladebar", "Kiks", "Småkager", "Riskiks", "Frugtstænger", "Müslibarer", "Dip"]}]}, {"icon": "🧽", "name": "Rengøring og hjem", "groups": [{"name": "Køkken", "items": ["Opvasketabs", "Opvaskemiddel", "Afspændingsmiddel", "Maskinsalt", "Køkkenrulle", "Svampe", "Karklude", "Viskestykker", "Sølvpapir", "Bagepapir", "Husholdningsfilm", "Fryseposer", "Madpakkeposer"]}, {"name": "Vask", "items": ["Vaskemiddel", "Colorvask", "Skyllemiddel", "Pletfjerner"]}, {"name": "Rengøring", "items": ["Universalrengøring", "Badeværelsesrens", "Toiletrens", "Glasrens", "Brun sæbe", "Gulvsæbe", "Affaldsposer", "Støvsugerposer"]}]}, {"icon": "🧴", "name": "Personlig pleje", "groups": [{"name": "Personlig pleje", "items": ["Toiletpapir", "Tandpasta", "Tandbørster", "Tandtråd", "Shampoo", "Balsam", "Sæbe", "Håndsæbe", "Bodylotion", "Deodorant", "Barberblade", "Bind", "Tamponer", "Vatpinde", "Vatrondeller", "Plastre", "Solcreme", "Panodil", "Næsespray"]}]}, {"icon": "🛒", "name": "Andet", "groups": [{"name": "Andet", "items": ["Batterier", "Pærer", "Stearinlys", "Fyrfadslys", "Tændstikker", "Gaveindpapning", "Servietter", "Engangsservice", "Hundefoder", "Kattefoder", "Blomster", "Kuverter"]}]}],
   calendar_weeks: 6,
+  house: null, // Hjemmet-side: { title, sections: [{ title, tiles: [...] }] } – sættes i dashboardets YAML
   return_after_minutes: 3, // personside -> forside efter så mange minutter uden berøring (0 = aldrig)
   people: [], // sættes i dashboardets YAML (holdes ude af den offentlige /local-fil)
   groups: [],
@@ -120,7 +121,8 @@ class Familietavle extends HTMLElement {
     const first = !this._hass;
     this._hass = hass;
     const c = this._config;
-    const sig = [c.message, c.weather, "sun.sun"].map((e) => {
+    const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : [])];
+    const sig = watch.map((e) => {
       const s = hass.states[e];
       return s ? s.state + "|" + s.last_updated : "";
     }).join("#");
@@ -266,7 +268,7 @@ class Familietavle extends HTMLElement {
         <button class="mini ok" data-wish-ok="${esc(i.uid)}" data-wish-txt="${esc(txt)}">Køb</button><button class="mini" data-wish-no="${esc(i.uid)}">Nej tak</button></div>`;
     };
     const list = `
-        <div class="mhead"><h2>Indkøb</h2><div class="mbtns"><button class="dark" data-shop-add>+ Opret</button><button class="x" data-close aria-label="Luk">×</button></div></div>
+        <div class="mhead"><h2>Indkøb</h2><div class="mbtns"><button class="bdark" data-shop-add>+ Opret</button><button class="x" data-close aria-label="Luk">×</button></div></div>
         <div class="eyebrow">Mangler · ${open.length}</div>
         <div class="slist">${open.length ? open.map(row).join("") : '<div class="empty pad">Intet mangler.</div>'}${done.map(row).join("")}</div>
         ${done.length ? `<div class="right"><button class="link" data-clear-done>Ryd afkrydsede</button></div>` : ""}
@@ -308,7 +310,7 @@ class Familietavle extends HTMLElement {
         <div class="mhead"><h2>Tilføj til indkøb</h2><button class="x" data-close-add aria-label="Tilbage">×</button></div>
         <div class="addrow"><input id="shopinput" type="text" placeholder="Vælg nedenfor eller skriv her" autocomplete="off"><button class="soft" data-draft-clear>Ryd</button></div>
         ${grid}
-        <div class="addbtns"><button class="dark big" data-submit="need">Vi mangler</button><button class="soft big" data-submit="wish">Jeg ønsker</button></div>
+        <div class="addbtns"><button class="bdark big" data-submit="need">Vi mangler</button><button class="soft big" data-submit="wish">Jeg ønsker</button></div>
         <div class="foot">Mangler = vi er løbet tør. Ønsker = noget, du har lyst til – ${esc(this._config.wish_decider || "de voksne")} bestemmer.</div>`;
     return `<div class="overlay" data-close-overlay>
       <div class="modal ${this._shopView === "add" ? "addm" : ""}" role="dialog" aria-label="Indkøb">${this._shopView === "add" ? add : list}</div>
@@ -590,6 +592,197 @@ class Familietavle extends HTMLElement {
     if (byUser) this._openPage(byUser.key, true);
   }
 
+  /* ---------- Hjemmet ---------- */
+
+  _houseEntities() {
+    const out = [];
+    for (const sec of (this._config.house && this._config.house.sections) || [])
+      for (const t of sec.tiles || [])
+        for (const k of ["entity", "phase", "time_left", "program", "planned", "status", "state", "battery"]) if (t[k]) out.push(t[k]);
+    return out;
+  }
+
+  _st(id) {
+    return id && this._hass ? this._hass.states[id] : undefined;
+  }
+
+  _act(label, run, confirm, cls) {
+    const i = this._hActions.push({ run, confirm }) - 1;
+    return `<button class="hbtn ${cls || ""}" data-hact="${i}">${esc(label)}</button>`;
+  }
+
+  _svc(domain, service, data) {
+    return this._hass.callService(domain, service, data || {}).catch((e) => console.warn("Familietavle:", domain + "." + service, e));
+  }
+
+  _runEntity(id) {
+    const d = id.split(".")[0];
+    if (d === "script") return this._svc("script", "turn_on", { entity_id: id });
+    if (d === "button" || d === "input_button") return this._svc(d, "press", { entity_id: id });
+    if (d === "scene") return this._svc("scene", "turn_on", { entity_id: id });
+    return this._svc("homeassistant", "toggle", { entity_id: id });
+  }
+
+  _ago(d) {
+    const min = Math.round((Date.now() - d.getTime()) / 60000);
+    if (min < 1) return "lige nu";
+    if (min < 60) return `for ${min} min siden`;
+    const h = Math.round(min / 60);
+    if (h < 24) return `for ${h} ${h === 1 ? "time" : "timer"} siden`;
+    const days = Math.round(h / 24);
+    return days === 1 ? "i går" : `for ${days} dage siden`;
+  }
+
+  _hTile({ icon, name, status, sub, on, off, actions, more }) {
+    return `<div class="htile ${on ? "on" : ""} ${off ? "off" : ""}">
+      <div class="hrow" ${more ? `data-more="${esc(more)}"` : ""}>
+        <span class="hico"><ha-icon icon="${esc(icon)}"></ha-icon></span>
+        <div class="htxt"><div class="hname">${esc(name)}</div><div class="hstat">${esc(status)}</div>${sub ? `<div class="hsub">${esc(sub)}</div>` : ""}</div>
+      </div>
+      ${actions ? `<div class="hacts">${actions}</div>` : ""}
+    </div>`;
+  }
+
+  _tileWasher(t) {
+    const phase = this._st(t.phase);
+    const p = phase ? phase.state : "unavailable";
+    const running = p && !["unavailable", "unknown"].includes(p.toLowerCase());
+    const planned = this._st(t.planned)?.state === "on";
+    const status = this._st(t.status);
+    const left = parseInt(this._st(t.time_left)?.state, 10) || 0;
+    const PH = { Wash: "Vasker", Rinse: "Skyller", Spin: "Centrifugerer", Drain: "Tømmer", Dry: "Tørrer", Steam: "Damper", Cooling: "Køler ned" };
+    const base = { icon: t.icon || "mdi:washing-machine", name: t.name || "Vaskemaskine", more: t.phase };
+    if (planned)
+      return this._hTile({ ...base, icon: "mdi:washing-machine-alert", on: true, status: "Planlagt", sub: status ? status.state : "",
+        actions: t.cancel_script ? this._act("Annullér", () => this._runEntity(t.cancel_script), t.cancel_confirm || "Annullér den planlagte vask?") : "" });
+    if (running) {
+      const end = new Date(Date.now() + left * 60000);
+      return this._hTile({ ...base, on: true, status: PH[p] || p, sub: left ? `Færdig ca. ${hm(end)} · ${left} min tilbage` : "" });
+    }
+    const recent = status && Date.now() - new Date(status.last_changed).getTime() < 15 * 60000 && !/^(ingen|planlagt vask annulleret)/i.test(status.state);
+    const prog = this._st(t.program)?.state;
+    return this._hTile({ ...base, off: true, status: "Slukket / ikke i gang", sub: recent ? status.state : prog && !["unknown", "unavailable"].includes(prog) ? "Program: " + prog.replace(" Pr ", " · ") : "",
+      actions: t.plan_script ? this._act(t.plan_label || "Vask billigt", () => this._runEntity(t.plan_script), t.plan_confirm || "Start vasken, når strømmen er billigst?", "go") : "" });
+  }
+
+  _tileDishwasher(t) {
+    const s = this._st(t.state)?.state || "unavailable";
+    const MAP = { inactive: "Slukket", ready: "Klar", delayedstart: "Udskudt start", run: "Kører", pause: "Pause", actionrequired: "Kræver handling", finished: "Færdig", error: "Fejl", aborting: "Afbryder", unavailable: "Slukket / ikke forbundet", unknown: "Ukendt" };
+    const status = this._st(t.status);
+    const base = { icon: t.icon || "mdi:dishwasher", name: t.name || "Opvaskemaskine", more: t.state, status: MAP[s] || s };
+    if (s === "delayedstart")
+      return this._hTile({ ...base, icon: "mdi:dishwasher-alert", on: true, sub: status && !/^ingen/i.test(status.state) ? status.state : "Udskudt start er sat på maskinen",
+        actions: t.cancel_button ? this._act("Annullér", () => this._runEntity(t.cancel_button), t.cancel_confirm || "Annullér den udskudte start på opvaskeren?") : "" });
+    if (s === "run" || s === "finished") return this._hTile({ ...base, on: true });
+    const recent = status && Date.now() - new Date(status.last_changed).getTime() < 15 * 60000 && !/^ingen/i.test(status.state);
+    const canPlan = s === "ready" || s === "inactive";
+    return this._hTile({ ...base, off: s === "unavailable" || s === "inactive", sub: recent ? status.state : canPlan ? t.plan_hint || "" : s === "unavailable" ? "Tænd maskinen for at planlægge" : "",
+      actions: t.plan_script && canPlan ? this._act(t.plan_label || "Opvask billigt", () => this._runEntity(t.plan_script), t.plan_confirm || "Start opvasken, når strømmen er billigst?", "go") : "" });
+  }
+
+  _tileEntity(t) {
+    const id = t.entity;
+    const st = this._st(id);
+    const d = id.split(".")[0];
+    const name = t.name || st?.attributes?.friendly_name || id;
+    if (!st) return this._hTile({ icon: t.icon || "mdi:help-circle-outline", name, status: "Findes ikke", off: true });
+    const s = st.state;
+    const unav = s === "unavailable" || s === "unknown";
+    const bat = st.attributes.battery_level ?? (t.battery ? this._st(t.battery)?.state : undefined);
+    const batTxt = bat !== undefined && bat !== null && bat !== "unavailable" ? ` · ${Math.round(bat)} %` : "";
+    if (["switch", "light", "input_boolean", "fan"].includes(d)) {
+      const on = s === "on";
+      const i = this._hActions.push({ run: () => this._svc("homeassistant", "toggle", { entity_id: id }), confirm: t.confirm }) - 1;
+      return `<button class="htile toggle ${on ? "on" : ""} ${unav ? "off" : ""}" data-hact="${i}" ${unav ? "disabled" : ""}>
+        <div class="hrow"><span class="hico"><ha-icon icon="${esc(t.icon || (d === "light" ? (on ? "mdi:lightbulb-on" : "mdi:lightbulb-outline") : on ? "mdi:toggle-switch" : "mdi:toggle-switch-off-outline"))}"></ha-icon></span>
+        <div class="htxt"><div class="hname">${esc(name)}</div><div class="hstat">${unav ? "Ikke tilgængelig" : on ? "Tændt" : "Slukket"}</div></div>
+        <span class="sw ${on ? "on" : ""}"></span></div></button>`;
+    }
+    if (d === "vacuum") {
+      const MAP = { cleaning: "Støvsuger", docked: "I dock", returning: "Kører hjem", idle: "Klar", paused: "Pause", error: "Fejl", unavailable: "Ikke tilgængelig" };
+      const busy = s === "cleaning";
+      const acts = unav ? "" : [
+        busy ? this._act("Pause", () => this._svc("vacuum", "pause", { entity_id: id })) : this._act("Start", () => this._svc("vacuum", "start", { entity_id: id }), t.confirm || `Start ${name.toLowerCase()}?`, "go"),
+        s !== "docked" ? this._act("Hjem", () => this._svc("vacuum", "return_to_base", { entity_id: id })) : "",
+        this._act("Find", () => this._svc("vacuum", "locate", { entity_id: id })),
+      ].join("");
+      return this._hTile({ icon: t.icon || "mdi:robot-vacuum", name, status: (MAP[s] || s) + batTxt, on: busy || s === "returning", off: unav, more: id, actions: acts });
+    }
+    if (d === "lawn_mower") {
+      const MAP = { mowing: "Slår græs", docked: "I dock", returning: "Kører hjem", paused: "Pause", error: "Fejl", unavailable: "Ikke tilgængelig" };
+      const busy = s === "mowing";
+      const acts = unav ? "" : [
+        busy ? this._act("Pause", () => this._svc("lawn_mower", "pause", { entity_id: id })) : this._act("Start", () => this._svc("lawn_mower", "start_mowing", { entity_id: id }), t.confirm || `Start ${name.toLowerCase()}?`, "go"),
+        s !== "docked" ? this._act("Dock", () => this._svc("lawn_mower", "dock", { entity_id: id })) : "",
+      ].join("");
+      return this._hTile({ icon: t.icon || "mdi:robot-mower", name, status: (MAP[s] || s) + batTxt, sub: unav ? t.unavailable_text || "Ingen forbindelse (fx vinterpause)" : "", on: busy, off: unav, more: id, actions: acts });
+    }
+    if (st.attributes.device_class === "timestamp" && !unav) {
+      const dt = new Date(s);
+      return this._hTile({ icon: t.icon || "mdi:clock-outline", name, status: cap(this._ago(dt)), sub: `${DAY_LONG[dt.getDay()]} ${dt.getDate()}. ${MONTH_SHORT[dt.getMonth()]} kl. ${hm(dt)}`, more: id });
+    }
+    if (["script", "scene", "button", "input_button"].includes(d))
+      return this._hTile({ icon: t.icon || "mdi:play-circle-outline", name, status: t.text || "", more: id, actions: this._act(t.label || "Kør", () => this._runEntity(id), t.confirm, "go") });
+    const unit = st.attributes.unit_of_measurement ? " " + st.attributes.unit_of_measurement : "";
+    return this._hTile({ icon: t.icon || st.attributes.icon || "mdi:information-outline", name, status: unav ? "Ikke tilgængelig" : s + unit, off: unav, more: id });
+  }
+
+  _renderHouse() {
+    this._hActions = [];
+    const h = this._config.house;
+    if (!h || !(h.sections || []).length) return `<div class="card"><div class="empty">Ingen Hjemmet-side sat op endnu (house: i dashboardets YAML).</div></div>`;
+    return h.sections
+      .map((sec) => `<section class="hsec card">
+        <div class="chead"><h2>${esc(sec.title || "")}</h2></div>
+        <div class="hgrid">${(sec.tiles || []).map((t) => (t.type === "washer" ? this._tileWasher(t) : t.type === "dishwasher" ? this._tileDishwasher(t) : this._tileEntity(t))).join("")}</div>
+      </section>`)
+      .join("");
+  }
+
+  _bindHouse() {
+    const root = this.shadowRoot;
+    root.querySelectorAll("[data-hact]").forEach((b) =>
+      b.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const a = this._hActions[Number(b.getAttribute("data-hact"))];
+        if (!a) return;
+        if (a.confirm) {
+          this._confirm = a;
+          this._render();
+        } else a.run();
+      })
+    );
+    root.querySelectorAll("[data-more]").forEach((b) =>
+      b.addEventListener("click", () => {
+        this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: b.getAttribute("data-more") }, bubbles: true, composed: true }));
+      })
+    );
+  }
+
+  _renderConfirm() {
+    return `<div class="overlay" data-cfx><div class="modal cmodal">
+      <div class="ctext">${esc(this._confirm.confirm)}</div>
+      <div class="addbtns"><button class="soft big" data-cfno>Nej</button><button class="bdark big" data-cfyes>Ja</button></div>
+    </div></div>`;
+  }
+
+  _bindConfirm() {
+    const root = this.shadowRoot;
+    const close = () => {
+      this._confirm = null;
+      this._render();
+    };
+    root.querySelector("[data-cfno]").addEventListener("click", close);
+    root.querySelector("[data-cfx]").addEventListener("click", (e) => {
+      if (e.target === e.currentTarget) close();
+    });
+    root.querySelector("[data-cfyes]").addEventListener("click", () => {
+      const a = this._confirm;
+      close();
+      a.run();
+    });
+  }
+
   _render() {
     if (!this.shadowRoot || !this._config) return;
     const now = new Date();
@@ -619,16 +812,19 @@ class Familietavle extends HTMLElement {
       .join("");
 
     const isCal = this._page === "cal";
+    const isHouse = this._page === "house";
     const cal = isCal ? this._renderCalendar(today) : null;
-    const pageP = this._page && !isCal ? this._person(this._page) : null;
-    const headerLeft = isCal
+    const pageP = this._page && !isCal && !isHouse ? this._person(this._page) : null;
+    const headerLeft = isHouse
+      ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">${esc(this._config.house?.title || "Hjemmet")}</h1>`
+      : isCal
       ? `<button class="back" data-calback><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">Kalender</h1>`
       : pageP
       ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Hjem</button>
          <div class="date"><span class="hello" style="color:${pageP.color}">Hej ${esc(pageP.name)}!</span><span>${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]} · uge ${isoWeek(now)}</span></div>`
       : `<div id="clock" class="clock">${hm(now).replace(".", ":")}</div>
          <div class="date">${cap(DAY_LONG[now.getDay()])} ${now.getDate()}. ${MONTHS[now.getMonth()]}<span>uge ${isoWeek(now)} · ${now.getFullYear()}</span></div>`;
-    const headerRight = isCal ? `<div class="pills">${cal.pills}</div>` : pageP ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : `<div class="tbtns">${buttons}</div>`;
+    const headerRight = isHouse ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : isCal ? `<div class="pills">${cal.pills}</div>` : pageP ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : `<div class="tbtns">${buttons}</div>`;
 
     const mainHome = `
           <section class="col">
@@ -697,14 +893,15 @@ class Familietavle extends HTMLElement {
       <div class="wrap ${dark ? "dark" : "light"}">
         <header>
           ${headerLeft}
-          ${isCal ? "" : banner}
+          ${isCal || isHouse ? "" : banner}
           ${headerRight}
         </header>
-        <main class="${isCal ? "calmain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
-          ${isCal ? cal.grid : `${pageP ? mainPerson : mainHome}
+        <main class="${isCal ? "calmain" : isHouse ? "housemain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
+          ${isCal ? cal.grid : isHouse ? this._renderHouse() : `${pageP ? mainPerson : mainHome}
           <nav class="rail">${rail}</nav>`}
         </main>
         ${this._shopOpen ? this._renderShopping() : ""}
+        ${this._confirm ? this._renderConfirm() : ""}
       </div>`;
 
     this.shadowRoot.querySelectorAll("[data-person]").forEach((b) =>
@@ -742,12 +939,15 @@ class Familietavle extends HTMLElement {
           if (inp && !matchMedia("(pointer: coarse)").matches) inp.focus();
           return;
         }
+        if (btn.page) return this._openPage(btn.page);
         if (!btn.path) return;
         history.pushState(null, "", btn.path);
         window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
       })
     );
     if (this._shopOpen) this._bindShopping(keepVal, keepFocus);
+    if (isHouse) this._bindHouse();
+    if (this._confirm) this._bindConfirm();
   }
 
   _bindShopping(keepVal, keepFocus) {
@@ -903,7 +1103,7 @@ main.calmain { display:block; }
 @media (max-width: 1100px) { .cgrid { grid-template-columns:repeat(2, 1fr); } }
 @media (max-width: 700px) { .cgrid { grid-template-columns:1fr; } }
 .mbtns { display:flex; gap:8px; align-items:center; }
-.dark { font:600 15px var(--bfont); padding:10px 16px; border-radius:12px; border:0; background:var(--text); color:var(--card); cursor:pointer; }
+.bdark { font:600 15px var(--bfont); padding:10px 16px; border-radius:12px; border:0; background:var(--text); color:var(--card); cursor:pointer; }
 .soft { font:600 15px var(--bfont); padding:10px 16px; border-radius:12px; border:1px solid var(--line); background:var(--soft); color:var(--text); cursor:pointer; }
 .addrow .soft { background:var(--soft); color:var(--text); border:1px solid var(--line); }
 .big { flex:1; padding:16px; font-size:17px; }
@@ -996,9 +1196,32 @@ h2 { font-family:var(--hfont); font-weight:700; font-size:24px; margin:0; }
   header { flex-wrap:wrap; }
   .clock { font-size:44px; }
 }
+main.housemain { display:block; overflow:auto; }
+.hsec { margin-bottom:16px; }
+.hgrid { display:grid; grid-template-columns:repeat(3, 1fr); gap:12px; }
+.htile { display:flex; flex-direction:column; gap:12px; background:var(--soft); border:1px solid var(--line); border-radius:16px; padding:14px 16px; text-align:left; color:var(--text); font:inherit; }
+.htile.toggle { cursor:pointer; }
+.hrow { display:flex; align-items:center; gap:14px; cursor:pointer; }
+.hico { width:48px; height:48px; flex:0 0 48px; border-radius:50%; background:var(--card); border:1px solid var(--line); display:flex; align-items:center; justify-content:center; --mdc-icon-size:26px; color:var(--muted); }
+.htile.on .hico { background:var(--accentbg); border-color:var(--accent); color:var(--accent); }
+.htile.on { background:color-mix(in srgb, var(--accent) 10%, var(--card)); border-color:color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.htile.off .hrow { opacity:.6; }
+.htxt { flex:1; min-width:0; }
+.hname { font-family:var(--hfont); font-weight:700; font-size:20px; line-height:1.1; }
+.hstat { font-weight:600; font-size:15px; margin-top:2px; }
+.hsub { color:var(--muted); font-size:13px; margin-top:2px; }
+.hacts { display:flex; gap:8px; flex-wrap:wrap; }
+.hbtn { flex:1; font:600 15px var(--bfont); padding:10px 12px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--text); cursor:pointer; }
+.hbtn.go { background:var(--text); color:var(--card); border-color:var(--text); }
+.sw { width:46px; height:26px; border-radius:13px; background:var(--line); position:relative; flex:0 0 46px; transition:background .15s; }
+.sw::after { content:""; position:absolute; top:3px; left:3px; width:20px; height:20px; border-radius:50%; background:#fff; transition:left .15s; box-shadow:0 1px 3px rgba(0,0,0,.2); }
+.sw.on { background:#2c9a5a; } .sw.on::after { left:23px; }
+.cmodal { width:min(480px, 92vw); } .ctext { font-size:19px; font-weight:600; line-height:1.35; margin-bottom:16px; }
+@media (max-width: 1100px) { .hgrid { grid-template-columns:repeat(2, 1fr); } }
+@media (max-width: 700px) { .hgrid { grid-template-columns:1fr; } }
 `;
 
-customElements.define("familie-tavle", Familietavle);
+if (!customElements.get("familie-tavle")) customElements.define("familie-tavle", Familietavle);
 window.customCards = window.customCards || [];
 window.customCards.push({ type: "familie-tavle", name: "Familietavle", description: "Familiens forside: i dag, næste 30 dage, vejr." });
 console.info(`%c FAMILIETAVLE %c v${FT_VERSION} `, "background:#2f6fd6;color:#fff", "background:#eee;color:#333");

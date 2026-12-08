@@ -21,5 +21,28 @@ views:
         presence:
           - { titles: [Børn], people: [C] }
         buttons:
-          - { icon: "mdi:lightbulb-outline", label: Lys, path: /lovelace/lys }
+          - { icon: "mdi:home-variant-outline", label: Hjemmet, page: house }
           - { icon: "mdi:basket-outline", label: Indkøb, popup: shopping }
+        house:                # siden bag knappen med page: house
+          title: Hjemmet
+          sections:
+            - title: Vask & opvask
+              tiles:
+                - type: washer          # status + "Vask billigt"/"Annullér" via scripts
+                  phase: sensor.vaskemaskine_fase
+                  time_left: sensor.vaskemaskine_tid_tilbage
+                  planned: input_boolean.vask_planlagt
+                  status: input_text.vask_status
+                  plan_script: script.vask_billigst
+                  cancel_script: script.vask_annuller
+                - type: dishwasher      # Home Connect operation_state
+                  state: sensor.opvaskemaskine_operation_state
+                  plan_script: script.opvask_billigst
+                  cancel_button: button.opvaskemaskine_stop_program
+            - title: Robotter
+              tiles:
+                - { entity: vacuum.stovsuger, name: Støvsuger }
+                - { entity: lawn_mower.plaeneklipper, name: Plæneklipper }
+            - title: Lys
+              tiles:
+                - { entity: switch.lys_udenfor, name: Lys udenfor }
