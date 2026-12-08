@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.9.0";
+const FT_VERSION = "1.10.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -626,7 +626,8 @@ class Familietavle extends HTMLElement {
 
   _energyEntities() {
     const e = this._config.energy || {};
-    return [e.price, ...Object.values(e.car || {}), ...Object.values(e.charger || {})].filter((x) => typeof x === "string" && x.includes("."));
+    const u = e.usage || {};
+    return [e.price, u.day_total, u.year_total, ...Object.values(e.car || {}), ...Object.values(e.charger || {})].filter((x) => typeof x === "string" && x.includes("."));
   }
 
   _num(id) {
@@ -777,8 +778,61 @@ class Familietavle extends HTMLElement {
     </div>`;
   }
 
+  _pricesFor(dateStr) {
+    this._priceHist = this._priceHist || {};
+    if (dateStr in this._priceHist) return this._priceHist[dateStr];
+    this._priceHist[dateStr] = null;
+    const cfg = this._config.energy || {};
+    const [y, m, d] = dateStr.split("-").map(Number);
+    const start = new Date(y, m - 1, d - 1, 12).toISOString();
+    const end = new Date(y, m - 1, d + 1).toISOString();
+    this._hass
+      .callApi("GET", `history/period/${start}?end_time=${encodeURIComponent(end)}&filter_entity_id=${cfg.price}`)
+      .then((res) => {
+        const out = {};
+        for (const st of (res && res[0]) || [])
+          for (const r of [...((st.attributes && st.attributes.raw_today) || []), ...((st.attributes && st.attributes.raw_tomorrow) || [])]) {
+            const t = new Date(r.hour);
+            if (t.getFullYear() === y && t.getMonth() === m - 1 && t.getDate() === d) out[t.getHours()] = Number(r.price);
+          }
+        this._priceHist[dateStr] = Object.keys(out).length ? out : false;
+        this._render();
+      })
+      .catch(() => {
+        this._priceHist[dateStr] = false;
+      });
+    return null;
+  }
+
+  _renderUsage() {
+    const u = (this._config.energy || {}).usage;
+    if (!u) return "";
+    const tot = this._st(u.day_total);
+    if (!tot) return "";
+    const date = tot.attributes.metering_date;
+    const hours = [];
+    for (let h = 0; h < 24; h++) hours.push(this._num(`${u.hourly_prefix}${h}_${h + 1}`));
+    const prices = date ? this._pricesFor(date) : false;
+    let cost = null;
+    if (prices) cost = hours.reduce((sum, kwh, h) => sum + (kwh || 0) * (prices[h] || 0), 0);
+    const max = Math.max(...hours.map((x) => x || 0), 0.1);
+    const d = date ? new Date(date + "T12:00:00") : null;
+    const dayTxt = d ? `${DAY_LONG[d.getDay()]} ${d.getDate()}. ${MONTH_SHORT[d.getMonth()]}` : "";
+    const year = this._num(u.year_total);
+    const bars = hours.map((k, h) => `<div class="bar use"><i style="height:${Math.max(2, ((k || 0) / max) * 100)}%"></i>${h % 6 === 0 ? `<span class="bl">${pad(h)}</span>` : ""}</div>`).join("");
+    return `<div class="card usage">
+      <div class="chead"><h2>Forbrug</h2><span class="sub">Fra Eloverblik, 1–3 døgn forsinket</span></div>
+      <div class="ustats">
+        <div class="pstat"><span>Brugt ${esc(dayTxt)}</span><b>${this._num(u.day_total)?.toFixed(1).replace(".", ",") ?? "–"} kWh</b></div>
+        <div class="pstat"><span>Pris for dagen, ca.</span><b>${cost != null ? `${Math.round(cost).toLocaleString("da-DK")} kr.` : prices === false ? "Ingen prisdata" : "Beregner …"}</b></div>
+        <div class="pstat"><span>I år</span><b>${year != null ? Math.round(year).toLocaleString("da-DK") : "–"} kWh</b></div>
+      </div>
+      <div class="chart usechart">${bars}</div>
+    </div>`;
+  }
+
   _renderEnergy() {
-    return `<section class="col">${this._renderPrice()}</section>
+    return `<section class="col">${this._renderPrice()}${this._renderUsage()}</section>
       <section class="col">${this._renderCar()}${this._renderCharger()}</section>`;
   }
 
@@ -1444,6 +1498,9 @@ main.energymain { grid-template-columns:1.5fr 1fr; }
 .charger { display:flex; align-items:center; gap:14px; }
 .charger.on .hico { background:var(--accentbg); border-color:var(--accent); color:var(--accent); }
 @media (max-width: 900px) { main.energymain { grid-template-columns:1fr; } .ptop { flex-direction:column; align-items:flex-start; } }
+.usage .ustats { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:6px; }
+.chart.usechart { min-height:90px; flex:0 0 110px; padding:8px 0 20px; }
+.bar.use i { background:var(--val); opacity:.85; }
 .cmodal { width:min(480px, 92vw); } .ctext { font-size:19px; font-weight:600; line-height:1.35; margin-bottom:16px; }
 @media (max-width: 1100px) { .hgrid { grid-template-columns:repeat(2, 1fr); } }
 @media (max-width: 700px) { .hgrid { grid-template-columns:1fr; } }
