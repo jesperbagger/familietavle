@@ -16,6 +16,10 @@ Custom Lovelace-kort (`custom:familie-tavle`) til Home Assistant: familiens fors
 - Åbn en bestemt side direkte med `#navn` i adressen, fx `/familie-tavle/forside#anna`.
 - Sæt `user:` på en person til personens HA-brugernavn, så åbner tavlen automatisk deres side, når de logger ind.
 
+## Indkøb
+- En knap med `popup: shopping` åbner indkøbslisten (`shopping:`, standard `todo.indkobsliste`) som popup med hurtigvalg (`shopping_quick`).
+- Tallet på knappen viser, hvor mange varer der mangler.
+
 ## Installation (HACS)
 HACS → ⋮ → Brugerdefinerede repositories → tilføj repoets URL som type *Dashboard* → installér *Familietavle*.
 

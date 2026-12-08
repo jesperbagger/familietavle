@@ -22,3 +22,4 @@ views:
           - { titles: [Børn], people: [C] }
         buttons:
           - { icon: "mdi:lightbulb-outline", label: Lys, path: /lovelace/lys }
+          - { icon: "mdi:basket-outline", label: Indkøb, popup: shopping }

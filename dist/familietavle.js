@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.2.0";
+const FT_VERSION = "1.3.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -18,6 +18,8 @@ const FT_DEFAULTS = {
   message: "input_text.besked_til_alle",
   days_ahead: 30,
   refresh_minutes: 5,
+  shopping: "todo.indkobsliste",
+  shopping_quick: ["Mælk", "Rugbrød", "Franskbrød", "Smør", "Æg", "Ost", "Pålæg", "Yoghurt", "Bananer", "Æbler", "Agurk", "Gulerødder", "Kaffe", "Toiletpapir", "Opvasketabs", "Vaskemiddel"],
   return_after_minutes: 3, // personside -> forside efter så mange minutter uden berøring (0 = aldrig)
   people: [], // sættes i dashboardets YAML (holdes ude af den offentlige /local-fil)
   groups: [],
@@ -123,6 +125,7 @@ class Familietavle extends HTMLElement {
       this._initialPage();
       this._load();
       this._subscribeWeather();
+      this._subscribeShopping();
     }
     if (sig !== this._sig) {
       this._sig = sig;
@@ -135,6 +138,7 @@ class Familietavle extends HTMLElement {
     const ms = (this._config?.refresh_minutes || 5) * 60000;
     this._refresh = setInterval(() => this._load(), ms);
     if (this._hass && !this._unsubWeather) this._subscribeWeather();
+    if (this._hass && !this._unsubShop) this._subscribeShopping();
   }
 
   disconnectedCallback() {
@@ -143,6 +147,10 @@ class Familietavle extends HTMLElement {
     if (this._unsubWeather) {
       this._unsubWeather.then((u) => u && u()).catch(() => {});
       this._unsubWeather = null;
+    }
+    if (this._unsubShop) {
+      this._unsubShop.then((u) => u && u()).catch(() => {});
+      this._unsubShop = null;
     }
   }
 
@@ -205,6 +213,59 @@ class Familietavle extends HTMLElement {
     this._events = results.flat().filter(Boolean).sort((a, b) => a.start - b.start || (b.allDay - a.allDay));
     this._loadedDay = today.getTime();
     this._render();
+  }
+
+  _subscribeShopping() {
+    const t = this._config.shopping;
+    if (!t || !this._hass || !this._hass.states[t] || this._unsubShop) return;
+    try {
+      this._unsubShop = this._hass.connection.subscribeMessage(
+        (msg) => {
+          this._shopItems = msg.items || [];
+          this._render();
+        },
+        { type: "todo/item/subscribe", entity_id: t }
+      );
+      this._unsubShop.catch((e) => console.warn("Familietavle: indkøb", e));
+    } catch (e) {
+      console.warn("Familietavle: indkøb", e);
+    }
+  }
+
+  _shop(service, data) {
+    return this._hass.callService("todo", service, data, { entity_id: this._config.shopping }).catch((e) => console.warn("Familietavle: indkøb", e));
+  }
+
+  _shopAdd(text) {
+    const v = (text || "").trim();
+    if (!v) return;
+    const open = (this._shopItems || []).find((i) => i.status === "needs_action" && i.summary.toLowerCase() === v.toLowerCase());
+    if (open) return;
+    const done = (this._shopItems || []).find((i) => i.status === "completed" && i.summary.toLowerCase() === v.toLowerCase());
+    if (done) return this._shop("update_item", { item: done.uid, status: "needs_action" });
+    return this._shop("add_item", { item: v });
+  }
+
+  _renderShopping() {
+    const items = this._shopItems || [];
+    const open = items.filter((i) => i.status === "needs_action");
+    const done = items.filter((i) => i.status === "completed").slice(0, 12);
+    const openNames = new Set(open.map((i) => i.summary.toLowerCase()));
+    const quick = (this._config.shopping_quick || [])
+      .map((q) => `<button class="qchip ${openNames.has(q.toLowerCase()) ? "on" : ""}" data-quick="${esc(q)}">${openNames.has(q.toLowerCase()) ? "✓ " : "+ "}${esc(q)}</button>`)
+      .join("");
+    const row = (i) => `<label class="sitem ${i.status === "completed" ? "done" : ""}">
+        <input type="checkbox" data-uid="${esc(i.uid)}" ${i.status === "completed" ? "checked" : ""}><span>${esc(i.summary)}</span></label>`;
+    return `<div class="overlay" data-close-overlay>
+      <div class="modal" role="dialog" aria-label="Indkøb">
+        <div class="mhead"><h2>Indkøb</h2><button class="x" data-close aria-label="Luk">×</button></div>
+        <form class="addrow" data-addform><input id="shopinput" type="text" placeholder="Skriv en vare…" autocomplete="off"><button type="submit">Tilføj</button></form>
+        <div class="quick">${quick}</div>
+        <div class="eyebrow">Mangler · ${open.length}</div>
+        <div class="slist">${open.length ? open.map(row).join("") : '<div class="empty">Listen er tom.</div>'}</div>
+        ${done.length ? `<div class="eyebrow donehead">Købt <button class="link" data-clear-done>Ryd købte</button></div><div class="slist">${done.map(row).join("")}</div>` : ""}
+      </div>
+    </div>`;
   }
 
   _subscribeWeather() {
@@ -447,8 +508,12 @@ class Familietavle extends HTMLElement {
           <div>${celebrations.map((e) => `<div>${esc(e.title)}</div>`).join("")}</div></div>`
       : `<div class="banner quiet">${esc(this._config.title)}</div>`;
 
+    const shopCount = (this._shopItems || []).filter((i) => i.status === "needs_action").length;
     const buttons = (this._config.buttons || [])
-      .map((b, i) => `<button class="tbtn" data-nav="${i}"><ha-icon icon="${esc(b.icon)}"></ha-icon><span>${esc(b.label)}</span></button>`)
+      .map((b, i) => {
+        const badge = b.popup === "shopping" && shopCount ? `<span class="count">${shopCount}</span>` : "";
+        return `<button class="tbtn" data-nav="${i}"><span class="tico"><ha-icon icon="${esc(b.icon)}"></ha-icon>${badge}</span><span>${esc(b.label)}</span></button>`;
+      })
       .join("");
 
     const rail = this._config.people
@@ -524,6 +589,10 @@ class Familietavle extends HTMLElement {
           </section>`
       : "";
 
+    const prevInput = this.shadowRoot.getElementById("shopinput");
+    const keepVal = prevInput ? prevInput.value : "";
+    const keepFocus = prevInput && this.shadowRoot.activeElement === prevInput;
+
     this.shadowRoot.innerHTML = `
       <style>${STYLE}</style>
       <div class="wrap ${dark ? "dark" : "light"}">
@@ -536,6 +605,7 @@ class Familietavle extends HTMLElement {
           ${pageP ? mainPerson : mainHome}
           <nav class="rail">${rail}</nav>
         </main>
+        ${this._shopOpen ? this._renderShopping() : ""}
       </div>`;
 
     this.shadowRoot.querySelectorAll("[data-person]").forEach((b) =>
@@ -551,11 +621,58 @@ class Familietavle extends HTMLElement {
     this.shadowRoot.querySelectorAll("[data-nav]").forEach((b) =>
       b.addEventListener("click", () => {
         const btn = this._config.buttons[Number(b.getAttribute("data-nav"))];
-        if (!btn || !btn.path) return;
+        if (!btn) return;
+        if (btn.popup === "shopping") {
+          this._shopOpen = true;
+          this._render();
+          const inp = this.shadowRoot.getElementById("shopinput");
+          if (inp && !matchMedia("(pointer: coarse)").matches) inp.focus();
+          return;
+        }
+        if (!btn.path) return;
         history.pushState(null, "", btn.path);
         window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
       })
     );
+    if (this._shopOpen) this._bindShopping(keepVal, keepFocus);
+  }
+
+  _bindShopping(keepVal, keepFocus) {
+    const root = this.shadowRoot;
+    const close = () => {
+      this._shopOpen = false;
+      this._render();
+    };
+    const inp = root.getElementById("shopinput");
+    if (inp) {
+      inp.value = keepVal || "";
+      if (keepFocus) inp.focus();
+    }
+    root.querySelector("[data-close]").addEventListener("click", close);
+    root.querySelector("[data-close-overlay]").addEventListener("click", (ev) => {
+      if (ev.target === ev.currentTarget) close();
+    });
+    root.querySelector("[data-addform]").addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const v = inp.value;
+      inp.value = "";
+      this._shopAdd(v);
+    });
+    root.querySelectorAll("[data-quick]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const q = b.getAttribute("data-quick");
+        const open = (this._shopItems || []).find((i) => i.status === "needs_action" && i.summary.toLowerCase() === q.toLowerCase());
+        if (open) this._shop("update_item", { item: open.uid, status: "completed" });
+        else this._shopAdd(q);
+      })
+    );
+    root.querySelectorAll("[data-uid]").forEach((cb) =>
+      cb.addEventListener("change", () =>
+        this._shop("update_item", { item: cb.getAttribute("data-uid"), status: cb.checked ? "completed" : "needs_action" })
+      )
+    );
+    const clr = root.querySelector("[data-clear-done]");
+    if (clr) clr.addEventListener("click", () => this._shop("remove_completed_items", {}));
   }
 }
 
@@ -588,6 +705,24 @@ header { display:flex; align-items:center; gap:22px; }
 .mytime { font-weight:600; }
 .tbtns { display:flex; gap:12px; }
 .tbtn { display:flex; flex-direction:column; align-items:center; gap:4px; background:none; border:0; color:var(--text); font:500 12px var(--bfont); cursor:pointer; }
+.tico { position:relative; display:block; }
+.count { position:absolute; top:-4px; right:-4px; min-width:20px; height:20px; border-radius:10px; padding:0 5px; background:#d43c3c; color:#fff; font:700 12px var(--bfont); display:flex; align-items:center; justify-content:center; }
+.overlay { position:fixed; inset:0; background:rgba(0,0,0,.35); display:flex; align-items:center; justify-content:center; z-index:10; }
+.modal { width:min(620px, 92vw); max-height:86vh; overflow:auto; background:var(--card); color:var(--text); border-radius:20px; padding:20px 22px; box-shadow:0 20px 60px rgba(0,0,0,.25); }
+.mhead { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; }
+.x { width:40px; height:40px; border-radius:50%; border:1px solid var(--line); background:var(--soft); color:var(--text); font-size:24px; line-height:1; cursor:pointer; }
+.addrow { display:flex; gap:8px; margin-bottom:12px; }
+.addrow input { flex:1; font:500 17px var(--bfont); padding:12px 14px; border-radius:12px; border:1px solid var(--line); background:var(--soft); color:var(--text); }
+.addrow button { font:600 16px var(--bfont); padding:0 18px; border-radius:12px; border:0; background:var(--text); color:var(--card); cursor:pointer; }
+.quick { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:14px; }
+.qchip { font:500 14px var(--bfont); padding:7px 12px; border-radius:999px; border:1px solid var(--line); background:var(--card); color:var(--text); cursor:pointer; }
+.qchip.on { background:var(--accentbg); border-color:var(--accent); }
+.slist { display:flex; flex-direction:column; margin:6px 0 12px; }
+.sitem { display:flex; align-items:center; gap:12px; padding:9px 4px; border-bottom:1px solid var(--line); font-size:17px; cursor:pointer; }
+.sitem input { width:22px; height:22px; accent-color:#2c9a5a; }
+.sitem.done span { text-decoration:line-through; color:var(--muted); }
+.donehead { display:flex; justify-content:space-between; align-items:center; }
+.link { background:none; border:0; color:var(--muted); font:600 12px var(--bfont); text-decoration:underline; cursor:pointer; text-transform:none; letter-spacing:0; }
 .tbtn ha-icon { width:52px; height:52px; border-radius:50%; background:var(--card); border:1px solid var(--line); display:flex; align-items:center; justify-content:center; --mdc-icon-size:24px; }
 main { flex:1; min-height:0; display:grid; grid-template-columns:1.15fr 1fr 1fr 72px; gap:16px; }
 .col { display:flex; flex-direction:column; gap:16px; min-height:0; }
