@@ -52,6 +52,9 @@ En knap med `page: music` åbner siden "Musik", sat op under `music:`: `config_e
 ## Tjek ind
 `checkin:` med `tasks` (id, name, icon, points, evt. `people: [S]`), `week_goal`, `goal_text` og `people` pr. nøgle med `points` (en `counter`) og `done` (en `input_text`, max 255, gemmer dagens afkrydsninger som `ÅÅÅÅ-MM-DD|id,id`). Personsiden viser en Tjek ind-knap (én gang om dagen, `checkin_points` point, standard 1, med dage i træk; slå fra med `daily_checkin: false`) og opgaverne. `done` gemmer `dato|opgaver|stribe|sidste tjek ind|klokkeslæt`. Et tryk giver point, og et tryk mere fortryder. Ugens point (fra mandag, beregnet ud fra tællerens historik) vises på personsiden og som stjerne ved navnet på forsiden.
 
+## Opgaver (Donetick)
+`chores:` med `all` (fx `todo.all_tasks` fra Donetick-integrationen), `people` pr. nøgle med personens todo-liste (fx `J: todo.navn_s_tasks`), `days_ahead` (standard 7) og `title`. Forsiden viser dagens og forsinkede fællesopgaver med farveprik for hvem, der har dem. Personsiden viser "Mine opgaver". Et tryk markerer opgaven som udført via `todo.update_item`, og Donetick flytter gentagne opgaver til næste gang.
+
 ## Affald
 `waste:` med `days_before` og `types` (name, icon, color, dates som "ÅÅÅÅ-MM-DD"). Tømninger vises i kalendersiden og øverst på forsiden fra `days_before` dage før. `image:` (fx en data-URL) bruges i stedet for ikonet, hvis den er sat.
 

@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.18.0";
+const FT_VERSION = "1.19.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -25,6 +25,7 @@ const FT_DEFAULTS = {
   calendar_weeks: 6,
   energy: null, // Energi-side: { title, price, car: {...}, charger: {...} } – sættes i dashboardets YAML
   waste: null, // affald: { days_before: 2, types: [{ name, icon, color, dates: ["2027-01-06", ...] }] }
+  chores: null, // opgaver fra Donetick: { all: "todo.all_tasks", people: { J: "todo.x_s_tasks" }, days_ahead: 7, title: "Opgaver i dag" }
   house: null, // Hjemmet-side: { title, sections: [{ title, tiles: [...] }] } – sættes i dashboardets YAML
   return_after_minutes: 3, // personside -> forside efter så mange minutter uden berøring (0 = aldrig)
   people: [], // sættes i dashboardets YAML (holdes ude af den offentlige /local-fil)
@@ -135,6 +136,7 @@ class Familietavle extends HTMLElement {
       this._subscribeWeather();
       this._subscribeShopping();
     }
+    this._subscribeChores();
     if (sig !== this._sig && !this._mDrag) {
       this._sig = sig;
       this._render();
@@ -160,6 +162,8 @@ class Familietavle extends HTMLElement {
       this._unsubShop.then((u) => u && u()).catch(() => {});
       this._unsubShop = null;
     }
+    for (const u of Object.values(this._chUnsub || {})) u.then((f) => f && f()).catch(() => {});
+    this._chUnsub = {};
   }
 
   getCardSize() {
@@ -239,6 +243,134 @@ class Familietavle extends HTMLElement {
     } catch (e) {
       console.warn("Familietavle: indkøb", e);
     }
+  }
+
+  /* ---------- Opgaver (Donetick via todo) ---------- */
+
+  _chCfg() {
+    return this._config.chores || null;
+  }
+
+  _chLists() {
+    const c = this._chCfg();
+    if (!c) return [];
+    return [c.all, ...Object.values(c.people || {})].filter(Boolean);
+  }
+
+  _subscribeChores() {
+    if (!this._hass || !this.isConnected) return;
+    this._chUnsub = this._chUnsub || {};
+    this._chItems = this._chItems || {};
+    for (const t of this._chLists()) {
+      if (this._chUnsub[t] || !this._hass.states[t]) continue;
+      try {
+        this._chUnsub[t] = this._hass.connection.subscribeMessage(
+          (msg) => {
+            this._chItems[t] = msg.items || [];
+            this._render();
+          },
+          { type: "todo/item/subscribe", entity_id: t }
+        );
+        this._chUnsub[t].catch((e) => {
+          console.warn("Familietavle: opgaver", e);
+          delete this._chUnsub[t];
+        });
+      } catch (e) {
+        console.warn("Familietavle: opgaver", e);
+      }
+    }
+  }
+
+  _chId(uid) {
+    return String(uid || "").split("--")[0];
+  }
+
+  _chOwners(uid) {
+    const c = this._chCfg() || {};
+    const id = this._chId(uid);
+    return Object.entries(c.people || {})
+      .filter(([, t]) => (this._chItems?.[t] || []).some((i) => this._chId(i.uid) === id))
+      .map(([k]) => k);
+  }
+
+  _chOpen(list, horizon) {
+    const today = startOfDay(new Date());
+    const end = addDays(today, horizon + 1);
+    return (this._chItems?.[list] || [])
+      .filter((i) => i.status === "needs_action")
+      .map((i) => {
+        const d = i.due ? parseWhen(i.due) : null;
+        return { ...i, when: d ? d.d : null, allDay: d ? d.allDay : true };
+      })
+      .filter((i) => !i.when || i.when < end)
+      .sort((a, b) => (a.when ? a.when.getTime() : 9e15) - (b.when ? b.when.getTime() : 9e15) || a.summary.localeCompare(b.summary, "da"));
+  }
+
+  _chDue(i) {
+    if (!i.when) return { txt: "", cls: "" };
+    const today = startOfDay(new Date());
+    const day = startOfDay(i.when);
+    const diff = Math.round((day - today) / 86400000);
+    const t = i.allDay ? "" : ` kl. ${i.when.toLocaleTimeString("da-DK", { hour: "2-digit", minute: "2-digit" })}`;
+    if (diff < 0) return { txt: diff === -1 ? "Siden i går" : `${-diff} dage over`, cls: "late" };
+    if (diff === 0) return { txt: `I dag${t}`, cls: "now" };
+    if (diff === 1) return { txt: `I morgen${t}`, cls: "" };
+    return { txt: cap(i.when.toLocaleDateString("da-DK", { weekday: "short", day: "numeric", month: "short" })), cls: "" };
+  }
+
+  _chRow(i, list, showWho) {
+    const due = this._chDue(i);
+    const who = showWho
+      ? this._chOwners(i.uid)
+          .map((k) => this._config.people.find((p) => p.key === k))
+          .filter(Boolean)
+          .map((p) => `<span class="chwho" style="background:${p.color}" title="${esc(p.name)}">${esc(p.key)}</span>`)
+          .join("")
+      : "";
+    const busy = this._chBusy === i.uid;
+    return `<button class="chtask ${busy ? "busy" : ""}" data-chdone="${esc(i.uid)}" data-chlist="${esc(list)}" title="Markér som udført">
+      <span class="cibox"><ha-icon icon="${busy ? "mdi:check-bold" : "mdi:checkbox-blank-outline"}"></ha-icon></span>
+      <span class="ciname">${esc(i.summary)}${due.txt ? `<small class="${due.cls}">${esc(due.txt)}</small>` : ""}</span>
+      ${who}
+    </button>`;
+  }
+
+  _renderChores(key) {
+    const c = this._chCfg();
+    if (!c || !this._hass) return "";
+    const horizon = Number(c.days_ahead ?? 7);
+    if (key) {
+      const list = (c.people || {})[key];
+      if (!list) return "";
+      if (!this._hass.states[list]) return `<div class="card placeholder"><div class="chead"><h2>Mine opgaver</h2></div><div class="empty">Listen findes ikke endnu.</div></div>`;
+      const items = this._chOpen(list, horizon);
+      return `<div class="card chcard">
+        <div class="chead"><h2>Mine opgaver</h2>${items.length ? `<span class="sub">${items.length}</span>` : ""}</div>
+        ${items.length ? `<div class="chlist">${items.map((i) => this._chRow(i, list, false)).join("")}</div>` : `<div class="empty">Ingen opgaver lige nu.</div>`}
+      </div>`;
+    }
+    const list = c.all;
+    if (!list || !this._hass.states[list]) return "";
+    const items = this._chOpen(list, 0).filter((i) => i.when || c.show_undated);
+    return `<div class="card chcard">
+      <div class="chead"><h2>${esc(c.title || "Opgaver i dag")}</h2>${items.length ? `<span class="sub">${items.length}</span>` : ""}</div>
+      ${items.length ? `<div class="chlist">${items.map((i) => this._chRow(i, list, true)).join("")}</div>` : `<div class="empty">Alt er klaret for i dag.</div>`}
+    </div>`;
+  }
+
+  async _chComplete(list, uid) {
+    if (this._chBusy) return;
+    this._chBusy = uid;
+    this._render();
+    try {
+      await this._hass.callService("todo", "update_item", { item: uid, status: "completed" }, { entity_id: list });
+    } catch (e) {
+      console.warn("Familietavle: opgaver", e);
+    }
+    setTimeout(() => {
+      this._chBusy = null;
+      this._render();
+    }, 900);
   }
 
   _shop(service, data) {
@@ -1546,7 +1678,8 @@ class Familietavle extends HTMLElement {
               <div class="chead"><h2>Vejret</h2></div>
               ${this._renderWeather()}
             </div>
-            ${this._renderPriceMini() || `<div class="card grow placeholder"><div class="chead"><h2>Opgaver</h2></div><div class="empty">Kommer snart.</div></div>`}
+            ${this._renderChores(null)}
+            ${this._renderPriceMini() || (this._chCfg() ? "" : `<div class="card grow placeholder"><div class="chead"><h2>Opgaver</h2></div><div class="empty">Kommer snart.</div></div>`)}
           </section>`;
 
     const mainPerson = pageP
@@ -1570,11 +1703,11 @@ class Familietavle extends HTMLElement {
             </div>
           </section>
           <section class="col">
-            ${this._ciP(pageP.key) ? "" : `<div class="card placeholder">
+            ${this._renderChores(pageP.key) || (this._ciP(pageP.key) ? "" : `<div class="card placeholder">
               <div class="chead"><h2>Mine opgaver</h2></div>
               <div class="empty">Kommer, når Donetick er sat op.</div>
-            </div>`}
-            ${this._renderCheckin(pageP.key)}
+            </div>`)}
+            ${this._ciP(pageP.key) || !(this._chCfg()?.people || {})[pageP.key] ? this._renderCheckin(pageP.key) : ""}
           </section>`
       : "";
 
@@ -1647,6 +1780,7 @@ class Familietavle extends HTMLElement {
     const cinb = pageP && this.shadowRoot.querySelector("[data-cin]");
     if (cinb) cinb.addEventListener("click", () => this._ciCheckIn(pageP.key));
     if (pageP) this.shadowRoot.querySelectorAll("[data-ci]").forEach((b) => b.addEventListener("click", () => this._ciToggle(pageP.key, b.getAttribute("data-ci"))));
+    this.shadowRoot.querySelectorAll("[data-chdone]").forEach((b) => b.addEventListener("click", () => this._chComplete(b.getAttribute("data-chlist"), b.getAttribute("data-chdone"))));
     if (this._confirm) this._bindConfirm();
   }
 
@@ -2085,6 +2219,19 @@ main.musicmain { grid-template-columns:1.25fr 1fr; }
 .star { display:inline-flex; align-items:center; gap:2px; margin-left:6px; padding:1px 7px 1px 4px; border-radius:999px; background:var(--accentbg); color:var(--text); font:700 14px var(--bfont); vertical-align:2px; --mdc-icon-size:15px; }
 .star ha-icon { color:var(--accent); }
 .cicard { min-height:0; }
+.chcard { flex:1 1 0; min-height:150px; display:flex; flex-direction:column; }
+.col > .mini-price { flex-shrink:0; }
+.col > .cicard { flex:1 1 0; }
+.chlist { display:flex; flex-direction:column; gap:8px; overflow:auto; min-height:0; }
+.chtask { display:flex; align-items:center; gap:12px; padding:8px 12px; border-radius:14px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:600 17px var(--bfont); text-align:left; cursor:pointer; }
+.chtask small { display:block; font-weight:500; font-size:13px; color:var(--muted); }
+.chtask small.now { color:var(--accent); font-weight:700; }
+.chtask small.late { color:#d64545; font-weight:700; }
+.chtask.busy .cibox { background:var(--accent); border-color:var(--accent); color:#fff; animation:cipop .5s ease-out; }
+.chtask.busy .ciname { text-decoration:line-through; opacity:.6; }
+.chtask:focus-visible { outline:3px solid var(--val); outline-offset:2px; }
+.chwho { width:26px; height:26px; flex:0 0 26px; border-radius:50%; color:#fff; font:700 13px var(--bfont); display:flex; align-items:center; justify-content:center; }
+@media (prefers-reduced-motion: reduce) { .chtask.busy .cibox { animation:none; } }
 .cilist { display:flex; flex-direction:column; gap:8px; overflow:auto; }
 .citask { display:flex; align-items:center; gap:12px; padding:8px 12px; border-radius:14px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:600 17px var(--bfont); text-align:left; cursor:pointer; }
 .cibox { width:36px; height:36px; flex:0 0 36px; box-sizing:border-box; border-radius:10px; border:2px solid var(--line); background:var(--card); display:flex; align-items:center; justify-content:center; color:var(--muted); --mdc-icon-size:22px; }
