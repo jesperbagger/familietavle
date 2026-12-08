@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.19.0";
+const FT_VERSION = "1.20.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -1363,6 +1363,122 @@ class Familietavle extends HTMLElement {
     </div>`;
   }
 
+  /* ---------- Årshjul ---------- */
+
+  _yCfg() {
+    return this._config.year || {};
+  }
+
+  _yTasks() {
+    // [{ name, months:[1..12], who:[keys], suggestion }]
+    return (this._yCfg().tasks || []).map((t) => ({ ...t, months: (t.months || []).map(Number), who: [].concat(t.who || []) }));
+  }
+
+  _ySeasons() {
+    return (this._yCfg().seasons || []).map((t) => ({ ...t, from: Number(t.from), to: Number(t.to) }));
+  }
+
+  _yRhythm() {
+    return (this._yCfg().rhythm || []).map((t) => ({ ...t, who: [].concat(t.who || []) }));
+  }
+
+  _yInSeason(t, m) {
+    if (!t.from || !t.to) return true;
+    return t.from <= t.to ? m >= t.from && m <= t.to : m >= t.from || m <= t.to;
+  }
+
+  _yWho(who) {
+    const ps = (who || []).map((k) => this._config.people.find((p) => p.key === k)).filter(Boolean);
+    if (!ps.length) return `<span class="ywho all">alle</span>`;
+    return ps.map((p) => `<span class="ywho" style="background:${p.color}" title="${esc(p.name)}">${esc(p.key)}</span>`).join("");
+  }
+
+  _yWheel(now) {
+    const C = 500, R1 = 490, R0 = 245;
+    const cur = now.getMonth();
+    const tasks = this._yTasks();
+    const pt = (r, a) => [C + r * Math.sin(a), C - r * Math.cos(a)];
+    const seg = (r0, r1, a0, a1) => {
+      const [x0, y0] = pt(r1, a0), [x1, y1] = pt(r1, a1), [x2, y2] = pt(r0, a1), [x3, y3] = pt(r0, a0);
+      const lg = a1 - a0 > Math.PI ? 1 : 0;
+      return `M${x0} ${y0}A${r1} ${r1} 0 ${lg} 1 ${x1} ${y1}L${x2} ${y2}A${r0} ${r0} 0 ${lg} 0 ${x3} ${y3}Z`;
+    };
+    const step = (Math.PI * 2) / 12;
+    let out = "";
+    for (let m = 0; m < 12; m++) {
+      const a0 = m * step, a1 = (m + 1) * step, am = a0 + step / 2;
+      out += `<path d="${seg(R0, R1, a0, a1)}" class="yseg ${m === cur ? "cur" : m % 2 ? "alt" : ""}"/>`;
+      const [lx, ly] = pt(R1 - 24, am);
+      out += `<text x="${lx}" y="${ly}" class="ymon" text-anchor="middle" dominant-baseline="middle">${MONTHS[m].slice(0, 3).toUpperCase()}</text>`;
+      const list = tasks.filter((t) => t.months.includes(m + 1));
+      const shown = list.slice(0, 4);
+      const lines = shown.map((t) => `${t.suggestion ? "○" : "•"} ${t.name.length > 19 ? t.name.slice(0, 18) + "…" : t.name}`);
+      if (list.length > shown.length) lines.push(`+${list.length - shown.length} mere`);
+      const [tx, ty] = pt(348, am);
+      const lh = 27;
+      lines.forEach((l, i) => {
+        out += `<text x="${tx}" y="${ty + (i - (lines.length - 1) / 2) * lh}" class="yitem ${l.startsWith("○") ? "sug" : ""} ${l.startsWith("+") ? "more" : ""}" text-anchor="middle" dominant-baseline="middle">${esc(l)}</text>`;
+      });
+    }
+    // sæsonbuer
+    const seasons = this._ySeasons();
+    seasons.slice(0, 4).forEach((t, i) => {
+      const r = 222 - i * 30;
+      const a0 = (t.from - 1) * step + 0.04;
+      let a1 = t.to * step - 0.04;
+      if (a1 <= a0) a1 += Math.PI * 2;
+      const [x0, y0] = pt(r, a0), [x1, y1] = pt(r, a1);
+      const lg = a1 - a0 > Math.PI ? 1 : 0;
+      const on = this._yInSeason(t, cur + 1);
+      const id = `ys${i}`;
+      out += `<path id="${id}" d="M${x0} ${y0}A${r} ${r} 0 ${lg} 1 ${x1} ${y1}" class="yarc ${on ? "on" : ""} ${t.suggestion ? "sug" : ""}" style="${t.color ? `stroke:${t.color}` : ""}"/>`;
+      const mid = (((a0 + a1) / 2) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+      if (mid > Math.PI / 2 && mid < (Math.PI * 3) / 2) out += `<path id="${id}r" d="M${x1} ${y1}A${r} ${r} 0 ${lg} 0 ${x0} ${y0}" fill="none"/>`;
+      const tid = mid > Math.PI / 2 && mid < (Math.PI * 3) / 2 ? `${id}r` : id;
+      out += `<text class="yarct ${on ? "" : "off"}" dy="6"><textPath href="#${tid}" startOffset="50%" text-anchor="middle">${esc(t.name)}</textPath></text>`;
+    });
+    // nål for i dag
+    const dim = new Date(now.getFullYear(), cur + 1, 0).getDate();
+    const an = (cur + (now.getDate() - 0.5) / dim) * step;
+    const [nx0, ny0] = pt(R0 - 8, an), [nx1, ny1] = pt(R1 + 6, an);
+    out += `<line x1="${nx0}" y1="${ny0}" x2="${nx1}" y2="${ny1}" class="yneedle"/><circle cx="${nx1}" cy="${ny1}" r="9" class="ydot"/>`;
+    out += `<circle cx="${C}" cy="${C}" r="${seasons.length ? 222 - Math.min(seasons.length, 4) * 30 + 4 : R0 - 10}" class="ycore"/>`;
+    out += `<text x="${C}" y="${C - 6}" class="ycm" text-anchor="middle">${cap(MONTHS[cur])}</text><text x="${C}" y="${C + 34}" class="ycw" text-anchor="middle">Uge ${isoWeek(now)}</text>`;
+    return `<svg viewBox="-10 -10 1020 1020" class="ywheel" role="img" aria-label="Årshjul">${out}</svg>`;
+  }
+
+  _yMonthList(m) {
+    const list = this._yTasks().filter((t) => t.months.includes(m + 1));
+    if (!list.length) return `<div class="empty">Ingen faste opgaver.</div>`;
+    return `<div class="ylist">${list
+      .map((t) => `<div class="yrow ${t.suggestion ? "sug" : ""}"><span class="yname">${esc(t.name)}</span><span class="ywhos">${this._yWho(t.who)}</span></div>`)
+      .join("")}</div>`;
+  }
+
+  _renderYear() {
+    const now = new Date();
+    const m = now.getMonth(), n = (m + 1) % 12;
+    const rh = this._yRhythm();
+    const rows = rh
+      .map((t) => {
+        const off = !this._yInSeason(t, m + 1);
+        return `<div class="yrow ${t.suggestion ? "sug" : ""} ${off ? "off" : ""}"><span class="ywhos">${this._yWho(t.who)}</span><span class="yname">${esc(t.name)}</span><span class="yfreq">${esc(t.text || "")}</span></div>`;
+      })
+      .join("");
+    return `
+      <section class="col ywrap"><div class="card grow ycard">${this._yWheel(now)}</div></section>
+      <section class="col">
+        <div class="card grow"><div class="chead"><h2>Denne måned · ${MONTHS[m]}</h2></div>${this._yMonthList(m)}</div>
+        <div class="card grow"><div class="chead"><h2>Næste måned · ${MONTHS[n]}</h2></div>${this._yMonthList(n)}</div>
+      </section>
+      <section class="col">
+        <div class="card grow"><div class="chead"><h2>Fast rytme</h2></div>
+          ${rows ? `<div class="ylist">${rows}</div>` : `<div class="empty">Ingen faste opgaver endnu.</div>`}
+          <div class="ylegend">○ / stiplet = forslag, ikke slået til endnu · Gråt = uden for sæson</div>
+        </div>
+      </section>`;
+  }
+
   _renderMusic() {
     const t = this._musicTarget();
     if (!t) return `<div class="card"><div class="empty">Ingen Musik-side sat op endnu (music: i dashboardets YAML).</div></div>`;
@@ -1644,11 +1760,12 @@ class Familietavle extends HTMLElement {
     const isHouse = this._page === "house";
     const isEnergy = this._page === "energy";
     const isMusic = this._page === "music";
-    const isSub = isHouse || isEnergy || isMusic;
+    const isYear = this._page === "year";
+    const isSub = isHouse || isEnergy || isMusic || isYear;
     const cal = isCal ? this._renderCalendar(today) : null;
     const pageP = this._page && !isCal && !isSub ? this._person(this._page) : null;
     const headerLeft = isSub
-      ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">${esc(isMusic ? this._config.music?.title || "Musik" : isEnergy ? this._config.energy?.title || "Energi" : this._config.house?.title || "Hjemmet")}</h1>`
+      ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">${esc(isYear ? this._yCfg().title || "Årshjul" : isMusic ? this._config.music?.title || "Musik" : isEnergy ? this._config.energy?.title || "Energi" : this._config.house?.title || "Hjemmet")}</h1>`
       : isCal
       ? `<button class="back" data-calback><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">Kalender</h1>`
       : pageP
@@ -1723,8 +1840,8 @@ class Familietavle extends HTMLElement {
           ${isCal || isSub ? "" : pageP ? banner : `<div class="bannerrow">${banner}${wasteB}</div>`}
           ${headerRight}
         </header>
-        <main class="${isCal ? "calmain" : isHouse ? "housemain" : isEnergy ? "energymain" : isMusic ? "musicmain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
-          ${isCal ? cal.grid : isHouse ? this._renderHouse() : isEnergy ? this._renderEnergy() : isMusic ? this._renderMusic() : `${pageP ? mainPerson : mainHome}
+        <main class="${isCal ? "calmain" : isHouse ? "housemain" : isEnergy ? "energymain" : isMusic ? "musicmain" : isYear ? "yearmain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
+          ${isCal ? cal.grid : isHouse ? this._renderHouse() : isEnergy ? this._renderEnergy() : isMusic ? this._renderMusic() : isYear ? this._renderYear() : `${pageP ? mainPerson : mainHome}
           <nav class="rail">${rail}</nav>`}
         </main>
         ${!isCal && !isSub ? `<nav class="dock">${buttons}</nav>` : ""}
@@ -2175,6 +2292,37 @@ header.top .date { padding-left:18px; border-left:1px solid var(--line); }
 @media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
 /* Musik */
 main.musicmain { grid-template-columns:1.25fr 1fr; }
+main.yearmain { grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr); }
+.ycard { align-items:center; justify-content:center; padding:10px; }
+.ywheel { width:100%; height:100%; max-height:100%; display:block; }
+.yseg { fill:var(--card); stroke:var(--line); stroke-width:2; }
+.yseg.alt { fill:var(--soft); }
+.yseg.cur { fill:var(--accentbg); }
+.ymon { font:700 26px var(--bfont); fill:var(--muted); letter-spacing:1px; }
+.yitem { font:600 22px var(--bfont); fill:var(--text); }
+.yitem.sug { fill:var(--muted); }
+.yitem.more { fill:var(--muted); font-weight:500; }
+.yarc { fill:none; stroke:#7fae6a; stroke-width:22; stroke-linecap:round; opacity:.45; }
+.yarc.on { opacity:1; }
+.yarc.sug { stroke-dasharray:10 8; }
+.yarct { font:700 17px var(--bfont); fill:#fff; }
+.yarct.off { fill:var(--muted); }
+.yneedle { stroke:var(--text); stroke-width:4; }
+.ydot { fill:var(--text); }
+.ycore { fill:var(--card); stroke:var(--line); stroke-width:2; }
+.ycm { font:800 52px var(--hfont); fill:var(--text); }
+.ycw { font:500 22px var(--bfont); fill:var(--muted); }
+.ylist { display:flex; flex-direction:column; overflow:auto; min-height:0; }
+.yrow { display:flex; align-items:center; gap:10px; padding:8px 2px; border-bottom:1px solid var(--line); font-weight:600; }
+.yrow .yname { flex:1; min-width:0; }
+.yrow .yfreq { color:var(--muted); font-size:14px; font-weight:500; text-align:right; }
+.yrow.sug .ywho { background:transparent !important; color:var(--muted); border:1.5px dashed var(--muted); }
+.yrow.off { opacity:.45; }
+.ywhos { display:flex; gap:3px; }
+.ywho { min-width:24px; height:24px; padding:0 4px; box-sizing:border-box; border-radius:12px; color:#fff; font:700 12px var(--bfont); display:inline-flex; align-items:center; justify-content:center; }
+.ywho.all { background:var(--soft); color:var(--muted); border:1px solid var(--line); }
+.ylegend { margin-top:auto; padding-top:10px; font-size:13px; color:var(--muted); }
+@media (max-width: 900px) { main.yearmain { grid-template-columns:minmax(0,1fr); } main.yearmain .col { overflow:visible; } main.yearmain .card.grow { flex:none; } }
 .nowcard .now { display:flex; gap:22px; align-items:center; }
 .cover { width:168px; height:168px; flex:0 0 168px; border-radius:18px; object-fit:cover; background:var(--soft); border:1px solid var(--line); }
 .noimg { display:flex; align-items:center; justify-content:center; color:var(--muted); --mdc-icon-size:56px; }

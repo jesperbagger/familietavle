@@ -55,6 +55,9 @@ En knap med `page: music` åbner siden "Musik", sat op under `music:`: `config_e
 ## Opgaver (Donetick)
 `chores:` med `all` (fx `todo.all_tasks` fra Donetick-integrationen), `people` pr. nøgle med personens todo-liste (fx `J: todo.navn_s_tasks`), `days_ahead` (standard 7) og `title`. Forsiden viser dagens og forsinkede fællesopgaver med farveprik for hvem, der har dem. Personsiden viser "Mine opgaver". Et tryk markerer opgaven som udført via `todo.update_item`, og Donetick flytter gentagne opgaver til næste gang.
 
+## Årshjul
+Knap med `page: year`. `year:` med `tasks` (name, months [1-12], who [nøgler], suggestion), `seasons` (name, from, to, suggestion, color) som buer inderst og `rhythm` (name, text, who, suggestion, from/to) til listen "Fast rytme". Nålen viser dagens dato.
+
 ## Affald
 `waste:` med `days_before` og `types` (name, icon, color, dates som "ÅÅÅÅ-MM-DD"). Tømninger vises i kalendersiden og øverst på forsiden fra `days_before` dage før. `image:` (fx en data-URL) bruges i stedet for ikonet, hvis den er sat.
 
