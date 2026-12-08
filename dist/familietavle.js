@@ -733,9 +733,10 @@ class Familietavle extends HTMLElement {
 
   _carChipOne(c, i) {
     const soc = this._num(c.battery);
-    if (soc == null && i > 0) return "";
     const range = this._num(c.range);
     const charging = this._isCharging(c);
+    if (soc == null && c.status && /waiting/i.test(this._st(c.status)?.state || ""))
+      return `<button class="qchip-top" data-page="energy"><ha-icon icon="mdi:car-side"></ha-icon><div><b>–</b><span>${esc(c.name || "Bil")} · venter på data</span></div></button>`;
     return `<button class="qchip-top" data-page="energy"><ha-icon icon="${charging ? "mdi:car-electric" : "mdi:car-side"}"></ha-icon>
       <div><b>${soc ?? "–"} %</b><span>${esc(c.name || "Bil")}${range != null ? ` · ${Math.round(range)} km` : ""}${charging ? " · lader" : ""}</span></div></button>`;
   }
