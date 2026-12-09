@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.40.1";
+const FT_VERSION = "1.41.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -2597,7 +2597,9 @@ class Familietavle extends HTMLElement {
       // v1.40: to rækker: "Senest spillet" (Music Assistants egen historik) og "Favoritter" (+ faste playlister fra config).
       const limit = m.playlist_limit || 8;
       const rlimit = m.recent_limit ?? 6;
-      const [fav, recent] = await Promise.all([call({ favorite: true, limit }), rlimit ? call({ order_by: "last_played_desc", limit: rlimit }) : []]);
+      const [fav, maRecent, spRecent] = await Promise.all([call({ favorite: true, limit }), rlimit ? call({ order_by: "last_played_desc", limit: rlimit }) : [], rlimit ? this._mSpotifyRecent(m, rlimit) : []]);
+      const rseen = new Set();
+      const recent = [...spRecent, ...maRecent].filter((i) => i && i.uri && !rseen.has(i.uri) && !rseen.has("n:" + i.name) && rseen.add(i.uri) && rseen.add("n:" + i.name));
       const pinned = (m.playlists || []).map((x) => (typeof x === "string" ? { uri: x } : x));
       const all = [...recent, ...fav];
       const rec = recent.slice(0, rlimit);
@@ -2610,6 +2612,41 @@ class Familietavle extends HTMLElement {
       this._mLoading = false;
     }
     if (this._page === "music") this._render();
+  }
+
+  // v1.41: playlister spillet i Spotify-appen (telefon, pc) læses fra Spotify-integrationens historik (attribut media_playlist)
+  // og slås op i Music Assistant ved navn, så de kan startes på højttalerne.
+  async _mSpotifyRecent(m, max) {
+    const ent = m.spotify;
+    if (!ent) return [];
+    try {
+      const days = m.spotify_days || 30;
+      const r = await this._hass.connection.sendMessagePromise({ type: "history/history_during_period", start_time: new Date(Date.now() - days * 86400000).toISOString(), entity_ids: [ent], minimal_response: false, no_attributes: false, significant_changes_only: false });
+      const rows = (r && r[ent]) || [];
+      const last = new Map();
+      for (const x of rows) {
+        const a = x.a || x.attributes || {};
+        const name = a.media_playlist;
+        const t = Number(x.lu || x.lc || 0) || Date.parse(x.last_updated || x.last_changed || 0) / 1000;
+        if (name && (!last.has(name) || last.get(name) < t)) last.set(name, t);
+      }
+      const names = [...last.entries()].sort((a, b) => b[1] - a[1]).slice(0, max).map((e) => e[0]);
+      const found = await Promise.all(
+        names.map((name) =>
+          this._hass.connection
+            .sendMessagePromise({ type: "call_service", domain: "music_assistant", service: "search", service_data: { config_entry_id: m.config_entry_id, name, media_type: ["playlist"], limit: 5 }, return_response: true })
+            .then((x) => {
+              const pl = (x && x.response && x.response.playlists) || [];
+              return pl.find((i) => i.name === name) || pl.find((i) => i.name.toLowerCase() === name.toLowerCase()) || null;
+            })
+            .catch(() => null)
+        )
+      );
+      return found.filter(Boolean);
+    } catch (e) {
+      console.warn("Familietavle: Spotify-historik", e);
+      return [];
+    }
   }
 
   _mImg(src, cls) {
