@@ -1511,14 +1511,67 @@ class Familietavle extends HTMLElement {
     return `<div class="quote"><ha-icon icon="mdi:format-quote-open"></ha-icon><div><div class="eyebrow">${esc(this._quoteCfg().title || "Dagens citat")}</div><div class="qtxt">${esc(txt)}</div></div></div>`;
   }
 
-  _renderMessage() {
+  _msgText() {
     const s = this._hass && this._hass.states[this._config.message];
-    const txt = s && !["", "unknown", "unavailable"].includes(s.state) ? s.state : "";
-    if (!txt) return "";
-    return `<div class="card msg">
+    return s && !["", "unknown", "unavailable"].includes(s.state) ? s.state : "";
+  }
+
+  _renderMessage(editable) {
+    if (!this._hass || !this._hass.states[this._config.message]) return "";
+    const txt = this._msgText();
+    if (!txt) return editable ? `<button class="msgadd" data-msgedit><ha-icon icon="mdi:pencil-outline"></ha-icon>Skriv en besked til alle</button>` : "";
+    return `<div class="card msg ${editable ? "msgedit" : ""}" ${editable ? `data-msgedit role="button" tabindex="0" aria-label="Ret besked til alle"` : ""}>
       <ha-icon icon="mdi:heart-outline"></ha-icon>
       <div><div class="eyebrow">Besked til alle</div><div class="msgtxt">${esc(txt)}</div></div>
     </div>`;
+  }
+
+  _renderMsgEdit() {
+    const max = Number((this._hass.states[this._config.message]?.attributes || {}).max || 255);
+    const v = this._msgDraft ?? this._msgText();
+    return `<div class="overlay" data-msgclose><div class="modal msgmodal" role="dialog" aria-modal="true" aria-label="Besked til alle">
+      <h2>Besked til alle</h2>
+      <textarea id="msginput" maxlength="${max}" rows="3" placeholder="Fx: Vi spiser hos farmor i aften kl. 18.">${esc(v)}</textarea>
+      <div class="msgcount"><span data-msgcount>${v.length}</span> / ${max}</div>
+      <div class="msgbtns">
+        ${this._msgText() ? `<button class="soft big" data-msgclear>Slet besked</button>` : ""}
+        <span></span>
+        <button class="soft big" data-msgcancel>Annullér</button>
+        <button class="bdark big" data-msgsave>Gem</button>
+      </div>
+    </div></div>`;
+  }
+
+  async _msgSet(value) {
+    try {
+      await this._hass.callService("input_text", "set_value", { entity_id: this._config.message, value });
+    } catch (e) {
+      console.warn("Familietavle: besked", e);
+    }
+    this._msgOpen = false;
+    this._msgDraft = null;
+    this._render();
+  }
+
+  _bindMsg(focus) {
+    const root = this.shadowRoot;
+    root.querySelectorAll("[data-msgedit]").forEach((b) => {
+      const go = () => { this._msgOpen = true; this._msgDraft = null; this._render(); const t = this.shadowRoot.getElementById("msginput"); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); } };
+      b.addEventListener("click", go);
+      b.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+    });
+    if (!this._msgOpen) return;
+    const ov = root.querySelector("[data-msgclose]");
+    const t = root.getElementById("msginput");
+    const close = () => { this._msgOpen = false; this._msgDraft = null; this._render(); };
+    ov.addEventListener("click", (e) => { if (e.target === ov) close(); });
+    root.querySelector("[data-msgcancel]").addEventListener("click", close);
+    root.querySelector("[data-msgsave]").addEventListener("click", () => this._msgSet(t.value.replace(/\s+/g, " ").trim()));
+    const clr = root.querySelector("[data-msgclear]");
+    if (clr) clr.addEventListener("click", () => this._msgSet(""));
+    t.addEventListener("input", () => { this._msgDraft = t.value; root.querySelector("[data-msgcount]").textContent = t.value.length; });
+    t.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); this._msgSet(t.value.replace(/\s+/g, " ").trim()); } if (e.key === "Escape") close(); });
+    if (focus) { t.focus(); t.setSelectionRange(focus[0], focus[1]); }
   }
 
   _openPage(key, auto) {
@@ -3118,7 +3171,7 @@ class Familietavle extends HTMLElement {
             <div class="card grow">
               <div class="chead"><h2>I dag</h2><span class="kgchips">${this._renderKgChips()}</span><span class="sub">${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTH_SHORT[now.getMonth()]}</span></div>
               ${this._renderPresence(now)}
-              ${this._renderMessage()}
+              ${this._renderMessage(true)}
               <div class="people">${this._renderToday(today)}</div>
             </div>
             ${this._renderWork(today)}
@@ -3140,6 +3193,9 @@ class Familietavle extends HTMLElement {
 
     const mainPerson = pageP ? this._renderPersonMain(pageP, today, now) : "";
 
+    const prevMsg = this.shadowRoot.getElementById("msginput");
+    if (prevMsg) this._msgDraft = prevMsg.value;
+    const msgFocus = prevMsg && this.shadowRoot.activeElement === prevMsg ? [prevMsg.selectionStart, prevMsg.selectionEnd] : null;
     const prevInput = this.shadowRoot.getElementById("shopinput");
     const keepVal = prevInput ? prevInput.value : "";
     const keepFocus = prevInput && this.shadowRoot.activeElement === prevInput;
@@ -3158,6 +3214,7 @@ class Familietavle extends HTMLElement {
         </main>
         ${!isCal && !isSub ? `<nav class="dock">${buttons}</nav>` : ""}
         ${this._shopOpen ? this._renderShopping() : ""}
+        ${this._msgOpen ? this._renderMsgEdit() : ""}
         ${this._chPick ? this._renderChPick() : ""}
         ${pageP && this._rwOpen === pageP.key ? `<div class="overlay" data-rwclose style="--pc:${pageP.color}"><div class="modal rwmodal" role="dialog" aria-modal="true">${this._renderRewards(pageP.key)}<button class="mini" data-rwclosebtn>Luk</button></div></div>` : ""}
         ${this._ciw ? this._renderCiWizard() : ""}
@@ -3211,6 +3268,7 @@ class Familietavle extends HTMLElement {
       })
     );
     if (this._shopOpen) this._bindShopping(keepVal, keepFocus);
+    this._bindMsg(msgFocus);
     this.shadowRoot.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => this._openPage(b.getAttribute("data-page"))));
     if (isHouse) this._bindHouse();
     if (isMusic) this._bindMusic();
@@ -3469,6 +3527,15 @@ h2 { font-family:var(--hfont); font-weight:700; font-size:24px; margin:0; }
 .msg ha-icon { color:var(--accent); }
 .eyebrow { font-size:11px; font-weight:600; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); }
 .msgtxt { font-size:17px; font-weight:600; }
+.msgedit { cursor:pointer; }
+.msgadd { display:flex; align-items:center; gap:8px; width:100%; margin-bottom:12px; padding:10px 14px; border-radius:14px; border:1.5px dashed var(--line); background:transparent; color:var(--muted); font:600 15px var(--bfont); cursor:pointer; }
+.msgadd ha-icon { --mdc-icon-size:18px; }
+.msgmodal { width:min(640px, 92vw); }
+.msgmodal textarea { width:100%; box-sizing:border-box; font:600 20px var(--bfont); padding:14px; border-radius:14px; border:1px solid var(--line); background:var(--soft); color:var(--text); resize:none; }
+.msgcount { text-align:right; color:var(--muted); font-size:13px; margin:4px 2px 12px; }
+.msgbtns { display:flex; gap:10px; align-items:center; }
+.msgbtns > span { flex:1; }
+
 .people { display:flex; flex-direction:column; gap:8px; overflow:auto; }
 .prow { display:grid; grid-template-columns:96px 1fr; gap:10px; align-items:start; padding:8px 10px; border-radius:12px;
   background:color-mix(in srgb, var(--pc) 10%, var(--card)); border-left:5px solid var(--pc); }
