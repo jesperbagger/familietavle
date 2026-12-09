@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.46.1";
+const FT_VERSION = "1.47.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -2636,6 +2636,25 @@ class Familietavle extends HTMLElement {
     if (this._page === "music") this._render();
   }
 
+  async _mDoSearch(q) {
+    const m = this._config.music || {};
+    q = q.trim();
+    if (q.length < 2) return;
+    this._mRes = { q, loading: true, items: [] };
+    this._render();
+    let items = [];
+    try {
+      const x = await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "music_assistant", service: "search", service_data: { config_entry_id: m.config_entry_id, name: q, media_type: ["playlist"], limit: m.search_limit || 24 }, return_response: true });
+      const seen = new Set();
+      items = ((x && x.response && x.response.playlists) || []).filter((i) => i && i.uri && !seen.has(i.uri) && seen.add(i.uri));
+    } catch (e) {
+      console.warn("Familietavle: music_assistant.search", e);
+    }
+    if ((this._mQ || "").trim() !== q) return; // brugeren har skrevet videre
+    this._mRes = { q, loading: false, items };
+    if (this._page === "music") this._render();
+  }
+
   // v1.41: playlister spillet i Spotify-appen (telefon, pc) læses fra Spotify-integrationens historik (attribut media_playlist)
   // og slås op i Music Assistant ved navn, så de kan startes på højttalerne.
   async _mSpotifyRecent(m, max) {
@@ -2781,9 +2800,22 @@ class Familietavle extends HTMLElement {
           return (sp ? `<div class="plsub">Senest spillet</div>${grid(0, sp)}` : "") + (lists.length > sp ? `${sp ? '<div class="plsub">Favoritter</div>' : ""}${grid(sp, lists.length)}` : "");
         })()
       : `<div class="empty">Ingen playlister fundet i Music Assistant.</div>`;
+    // v1.47: søg i Music Assistant (bibliotek + Spotify + SoundCloud).
+    const q = this._mQ || "";
+    const box = `<div class="msearch"><ha-icon icon="mdi:magnify"></ha-icon><input id="msearch" type="search" enterkeyhint="search" placeholder="Søg playlister på Spotify og SoundCloud" value="${esc(q)}" autocomplete="off">${q ? '<button class="msclear" data-msclear aria-label="Ryd søgning"><ha-icon icon="mdi:close"></ha-icon></button>' : ""}</div>`;
+    let body = pl;
+    if (q.trim().length >= 2) {
+      const r = this._mRes;
+      body = !r || r.q !== q.trim() || r.loading
+        ? `<div class="empty">Søger …</div>`
+        : r.items.length
+        ? `<div class="plsub">Søgeresultater</div><div class="plgrid">${r.items.map((i, k) => `<button class="pl ${this._mSource(i)}" data-msplay="${k}"><b class="plbox">${this._mImg(i.image, "plimg")}${this._mBadge(i)}</b><span>${esc(i.name)}</span></button>`).join("")}</div>`
+        : `<div class="empty">Ingen playlister fundet for "${esc(q.trim())}".</div>`;
+    }
     return `<div class="card grow">
       <div class="chead"><h2>Playlister</h2><span class="sub">Spiller i ${esc(this._mName(t))}${this._mGroup(t).length > 1 ? " + gruppe" : ""}</span></div>
-      ${pl}
+      ${box}
+      ${body}
     </div>`;
   }
 
@@ -3034,6 +3066,32 @@ class Familietavle extends HTMLElement {
         this._mSvc("music_assistant", "play_media", { entity_id: lead.entity, media_id: i.uri, media_type: i.media_type || "playlist", enqueue: "replace" });
       })
     );
+    root.querySelectorAll("[data-msplay]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const i = ((this._mRes && this._mRes.items) || [])[Number(b.getAttribute("data-msplay"))];
+        if (!i) return;
+        this._mSvc("music_assistant", "play_media", { entity_id: lead.entity, media_id: i.uri, media_type: i.media_type || "playlist", enqueue: "replace" });
+      })
+    );
+    const msi = root.getElementById("msearch");
+    if (msi) {
+      msi.addEventListener("input", () => {
+        this._mQ = msi.value;
+        clearTimeout(this._mQT);
+        if (msi.value.trim().length < 2) {
+          this._mRes = null;
+          this._mQT = setTimeout(() => this._render(), 300);
+          return;
+        }
+        this._mQT = setTimeout(() => this._mDoSearch(msi.value), 500);
+      });
+      msi.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { clearTimeout(this._mQT); this._mDoSearch(msi.value); msi.blur(); }
+        if (e.key === "Escape") { this._mQ = ""; this._mRes = null; this._render(); }
+      });
+    }
+    const msc = root.querySelector("[data-msclear]");
+    if (msc) msc.addEventListener("click", () => { clearTimeout(this._mQT); this._mQ = ""; this._mRes = null; this._render(); });
     root.querySelectorAll("[data-mradio]").forEach((b) =>
       b.addEventListener("click", () => {
         const src = lead.radio_entity ? this._st(lead.radio_entity)?.attributes.source_list || [] : [];
@@ -3348,6 +3406,8 @@ class Familietavle extends HTMLElement {
 
     const prevMsg = this.shadowRoot.getElementById("msginput");
     if (prevMsg) this._msgDraft = prevMsg.value;
+    const prevMs = this.shadowRoot.getElementById("msearch");
+    const msFocus = prevMs && this.shadowRoot.activeElement === prevMs ? [prevMs.selectionStart, prevMs.selectionEnd] : null;
     const msgFocus = prevMsg && this.shadowRoot.activeElement === prevMsg ? [prevMsg.selectionStart, prevMsg.selectionEnd] : null;
     const prevInput = this.shadowRoot.getElementById("shopinput");
     const keepVal = prevInput ? prevInput.value : "";
@@ -3434,6 +3494,10 @@ class Familietavle extends HTMLElement {
     );
     if (this._shopOpen) this._bindShopping(keepVal, keepFocus);
     this._bindMsg(msgFocus);
+    if (msFocus) {
+      const ms = this.shadowRoot.getElementById("msearch");
+      if (ms) { ms.focus(); try { ms.setSelectionRange(msFocus[0], msFocus[1]); } catch (e) {} }
+    }
     if (samePage) {
       if (kept.length) {
         const idx = new Map();
@@ -4121,6 +4185,13 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .spktag { font-size:13px; font-weight:600; color:var(--val); padding:9px 0 3px; }
 .hbtn.grp.on { background:color-mix(in srgb, var(--val) 12%, var(--card)); border-color:var(--val); color:var(--val); }
 .plgrid { display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; }
+.msearch { display:flex; align-items:center; gap:8px; background:var(--soft); border:1px solid var(--line); border-radius:14px; padding:0 8px 0 12px; margin-bottom:14px; }
+.msearch:focus-within { border-color:var(--val); }
+.msearch ha-icon { color:var(--muted); --mdc-icon-size:22px; flex:0 0 auto; }
+.msearch input { flex:1; min-width:0; background:none; border:0; outline:0; color:var(--text); font:500 17px/1.2 var(--bfont); padding:12px 0; }
+.msearch input::-webkit-search-cancel-button { display:none; }
+.msclear { background:none; border:0; padding:6px; cursor:pointer; display:flex; border-radius:10px; }
+.msclear:hover { background:var(--line); }
 .pl { display:flex; flex-direction:column; gap:6px; background:none; border:0; padding:0; color:var(--text); font:600 14px/1.2 var(--bfont); text-align:left; cursor:pointer; min-width:0; }
 .pl span { overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
 .plimg { width:100%; aspect-ratio:1; border-radius:12px; object-fit:cover; background:var(--soft); border:1px solid var(--line); }
