@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.21.0";
+const FT_VERSION = "1.22.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -1402,10 +1402,12 @@ class Familietavle extends HTMLElement {
         const u = unit[it] || ["gang", "gange"];
         text = f === 1 ? `Hver ${u[0]}` : `Hver ${f}. ${u[0]}`;
       } else {
-        text = { daily: "Hver dag", weekly: "Hver uge", monthly: "Hver måned", days_of_the_week: "Faste ugedage", day_of_the_month: "Fast dato hver måned", adaptive: "Efter behov", once: due ? `Én gang · ${due.getDate()}. ${MONTHS[due.getMonth()].slice(0, 3)}` : "Én gang" }[ft] || ft;
+        const wd = due ? DAY_LONG[due.getDay()] : "";
+        text = { daily: "Hver dag", weekly: "Hver uge", monthly: "Hver måned", days_of_the_week: wd ? `Hver ${wd}` : "Faste ugedage", day_of_the_month: due ? `Den ${due.getDate()}. i måneden` : "Fast dato hver måned", adaptive: "Efter behov", once: due ? `Én gang · ${due.getDate()}. ${MONTHS[due.getMonth()].slice(0, 3)}` : "Én gang" }[ft] || ft;
       }
       if (ft === "once") continue;
-      out.push({ name, who: keyOf(a), months, text, labels: a.labels || [] });
+      const ov = (this._yCfg().overrides || {})[name] || {};
+      out.push({ name, who: keyOf(a), months, text, labels: a.labels || [], ...ov });
     }
     return out.sort((x, y) => x.name.localeCompare(y.name, "da"));
   }
