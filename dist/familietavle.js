@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.25.0";
+const FT_VERSION = "1.26.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -43,6 +43,9 @@ const MONTHS = ["januar", "februar", "marts", "april", "maj", "juni", "juli", "a
 const MONTH_SHORT = ["jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
 
 // Dagens citat: skrevet til børn (selvtillid, vedholdenhed, venlighed). Skifter én gang i døgnet, samme på alle skærme.
+// Dannebrog til fødselsdagsbanneret (37:28, korset forskudt mod stangen).
+const FLAG = `<svg class="dkflag" viewBox="0 0 37 28" aria-hidden="true"><rect width="37" height="28" fill="#c8102e"/><rect x="12" width="4" height="28" fill="#fff"/><rect y="12" width="37" height="4" fill="#fff"/></svg>`;
+
 const QUOTES = [
   "Du behøver ikke være den bedste. Du skal bare være lidt bedre end i går.",
   "Det er okay ikke at kunne det endnu. \"Endnu\" er det vigtigste ord.",
@@ -316,7 +319,28 @@ class Familietavle extends HTMLElement {
         if (m[2]) title = cap(m[2].trim());
       }
     }
+    const w = c.work && c.work.people;
+    if (kind === "event" && w && people.some((k) => w[k])) {
+      const rx = people.map((k) => w[k]).filter(Boolean).flatMap((x) => x.match || ["vagt"]);
+      if (rx.some((m) => title.toLowerCase().includes(String(m).toLowerCase()))) kind = "work";
+    }
     return { title, people, kind, start: s.d, end: e.d, allDay: s.allDay, source };
+  }
+
+  // Fødselsdage fra config (med årstal, så alderen kan vises). Navne står kun i dashboardets config.
+  _birthdayEvents(from, to) {
+    const out = [];
+    for (const b of this._config.birthdays || []) {
+      const m = String(b.date || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (!m) continue;
+      for (let y = from.getFullYear(); y <= to.getFullYear(); y++) {
+        const d = new Date(y, Number(m[2]) - 1, Number(m[3]));
+        if (d < from || d >= to) continue;
+        const age = y - Number(m[1]);
+        out.push({ title: `${b.name} fylder ${age}`, name: b.name, age, people: b.key ? [b.key] : [], kind: "birthday", own: true, start: d, end: addDays(d, 1), allDay: true, source: "config" });
+      }
+    }
+    return out;
   }
 
   async _load() {
@@ -328,7 +352,7 @@ class Familietavle extends HTMLElement {
     const end = addDays(today, Math.max((c.days_ahead || 30) + 1, (c.calendar_weeks || 6) * 7 + 1));
     const sources = [c.family_calendar, c.birthday_calendar, c.holiday_calendar, ...c.people.map((p) => p.calendar).filter(Boolean)];
     const results = await Promise.all(sources.map((src) => this._fetch(src, monday, end).then((list) => list.map((r) => this._classify(r, src)))));
-    this._events = results.flat().filter(Boolean).sort((a, b) => a.start - b.start || (b.allDay - a.allDay));
+    this._events = [...results.flat().filter(Boolean), ...this._birthdayEvents(monday, end)].sort((a, b) => a.start - b.start || (b.allDay - a.allDay));
     this._loadedDay = today.getTime();
     this._render();
   }
@@ -802,7 +826,7 @@ class Familietavle extends HTMLElement {
   }
 
   _renderToday(today) {
-    const evs = this._onDay(today).filter((e) => e.kind === "event");
+    const evs = this._onDay(today).filter((e) => e.kind === "event" || e.kind === "work");
     const rows = [{ key: null, name: "Fælles", color: "var(--muted)" }, ...this._config.people];
     return rows
       .map((p) => {
@@ -831,10 +855,43 @@ class Familietavle extends HTMLElement {
       .join("");
   }
 
+  _renderWork(today) {
+    const w = this._config.work;
+    if (!w || !w.people) return "";
+    const keys = Object.keys(w.people);
+    const ppl = this._config.people.filter((p) => keys.includes(p.key));
+    if (!ppl.length) return "";
+    const n = w.days || 7;
+    const days = Array.from({ length: n }, (_, i) => addDays(today, i));
+    const kindOf = (e) => (/nat/i.test(e.title) ? "night" : /aften/i.test(e.title) ? "eve" : "day");
+    const icon = { day: "mdi:white-balance-sunny", eve: "mdi:weather-sunset-down", night: "mdi:weather-night" };
+    const short = (d) => (d.getMinutes() ? `${d.getHours()}.${String(d.getMinutes()).padStart(2, "0")}` : String(d.getHours()));
+    const head = days.map((d, i) => `<div class="wkh ${i === 0 ? "cur" : ""}">${i === 0 ? "I dag" : DAY_SHORT[d.getDay()]}</div>`).join("");
+    const rows = ppl
+      .map((p) => {
+        const cells = days
+          .map((d, i) => {
+            const shifts = this._events.filter((e) => e.kind === "work" && e.people.includes(p.key) && sameDay(e.start, d));
+            if (!shifts.length) return `<div class="wkc off ${i === 0 ? "cur" : ""}">Fri</div>`;
+            return `<div class="wkc ${kindOf(shifts[0])} ${i === 0 ? "cur" : ""}" title="${esc(shifts.map((e) => e.title).join(", "))}">${shifts
+              .map((e) => `<ha-icon icon="${icon[kindOf(e)]}"></ha-icon>${e.allDay ? "<small>Hele dagen</small>" : `<small>${short(e.start)}</small><small>–${short(e.end)}</small>`}`)
+              .join("")}</div>`;
+          })
+          .join("");
+        return `<div class="wkname" style="color:${p.color}">${esc(p.name)}</div>${cells}`;
+      })
+      .join("");
+    return `<div class="card workcard">
+        <div class="chead"><h2>${esc(w.title || "Arbejde")}</h2></div>
+        <div class="wkgrid" style="--n:${n}"><div></div>${head}${rows}</div>
+      </div>`;
+  }
+
   _renderUpcoming(today, person) {
     const from = addDays(today, 1);
     const to = addDays(today, (this._config.days_ahead || 30) + 1);
-    let list = this._events.filter((e) => e.kind !== "presence" && e.start >= from && e.start < to);
+    const hideWork = this._config.work && this._config.work.hide_in_lists !== false;
+    let list = this._events.filter((e) => e.kind !== "presence" && !(hideWork && e.kind === "work" && !person) && e.start >= from && e.start < to);
     if (person) list = list.filter((e) => e.people.includes(person) || e.kind !== "event" || e.people.length === 0);
     if (!list.length) return `<div class="empty">Ingen aftaler de næste ${this._config.days_ahead} dage.</div>`;
     let html = "";
@@ -2225,7 +2282,11 @@ class Familietavle extends HTMLElement {
     const dark = this._dark();
     const todays = this._onDay(today);
     const celebrations = todays.filter((e) => e.kind === "birthday" || e.kind === "holiday");
-    const banner = celebrations.length
+    const own = celebrations.filter((e) => e.own);
+    const banner = own.length
+      ? `<div class="banner bday">${FLAG}<ha-icon icon="mdi:cake-variant"></ha-icon>
+          <div>${own.map((e) => `<div>${esc(e.name)} fylder ${e.age} år<span class="bage">Tillykke med fødselsdagen!</span></div>`).join("")}</div>${FLAG}</div>`
+      : celebrations.length
       ? `<div class="banner"><ha-icon icon="${celebrations[0].kind === "birthday" ? "mdi:cake-variant" : "mdi:flag-variant"}"></ha-icon>
           <div>${celebrations.map((e) => `<div>${esc(e.title)}</div>`).join("")}</div></div>`
       : this._quoteCfg() && this._quoteOf(today)
@@ -2283,6 +2344,7 @@ class Familietavle extends HTMLElement {
               <div class="chead"><h2>Næste ${this._config.days_ahead} dage</h2><button class="mini" data-opencal>Kalender ›</button></div>
               <div class="upcoming">${this._renderUpcoming(today)}</div>
             </div>
+            ${this._renderWork(today)}
             ${this._chCfg() ? this._renderPriceMini() : ""}
           </section>
           <section class="col">
@@ -2810,6 +2872,23 @@ main.yearmain { grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr
 .qtxt { font-family:var(--hfont); font-size:19px; font-weight:500; line-height:1.25; }
 .banner.bquote { font-size:20px; line-height:1.2; color:var(--text); font-weight:500; text-align:left; gap:10px; }
 .banner.bquote ha-icon { color:var(--muted); flex:none; }
+/* Fødselsdag */
+.banner.bday { gap:12px; }
+.banner.bday .bage { display:block; font-family:var(--bfont); font-size:14px; font-weight:600; color:var(--muted); }
+.dkflag { width:34px; height:26px; border-radius:3px; flex:none; box-shadow:0 1px 3px rgba(0,0,0,.2); }
+/* Arbejde */
+.workcard { flex:none; padding:12px 14px; }
+.workcard .chead { margin-bottom:6px; }
+.wkgrid { display:grid; grid-template-columns:auto repeat(var(--n), minmax(0,1fr)); gap:4px; align-items:stretch; }
+.wkh { text-align:center; font-size:12px; font-weight:600; color:var(--muted); }
+.wkh.cur { color:var(--text); }
+.wkname { font-family:var(--hfont); font-weight:600; font-size:17px; align-self:center; padding-right:6px; }
+.wkc { border-radius:8px; background:var(--soft); display:flex; flex-direction:column; align-items:center; justify-content:center; padding:4px 1px; min-height:52px; font-size:11px; line-height:1.15; }
+.wkc ha-icon { --mdc-icon-size:18px; }
+.wkc small { font-size:10.5px; font-weight:600; white-space:nowrap; }
+.wkc.off { color:var(--muted); font-size:11px; }
+.wkc.day ha-icon { color:#e0a21b; } .wkc.eve ha-icon { color:#e0662b; } .wkc.night { background:color-mix(in srgb, #3b4a8c 18%, var(--soft)); } .wkc.night ha-icon { color:#5b6fd0; }
+.wkc.cur { outline:2px solid var(--line); }
 /* Vejr */
 main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .wclick { cursor:pointer; }

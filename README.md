@@ -64,6 +64,12 @@ Tryk på vejr-kortet for at åbne en underside med "føles som" (beregnet vindaf
 ## Dagens citat
 `quote: true` viser et opløftende citat i børnehøjde. Det står i toppen af forsiden, når der ikke er en mærkedag, og på personsiderne. Citatet skifter én gang i døgnet. Egne citater: `quote: {extra: ["…"]}`, og `replace: true` bruger kun dine egne.
 
+## Fødselsdage
+`birthdays: [{name, key, date: "ÅÅÅÅ-MM-DD"}]` giver et banner med flag og alder på dagen, og "X fylder N" i listen over kommende dage. Fødselsdagskalenderen virker stadig ved siden af.
+
+## Arbejde
+`work: {people: {<key>: {match: ["vagt"]}}, days: 7}` finder aftaler for personen, hvis titel indeholder et af ordene (fx "KT Dagvagt 6:45-19"), og viser en uge med dag-, aften- og nattevagter. Vagterne skjules i "Næste 30 dage" (`hide_in_lists: false` viser dem).
+
 ## Affald
 `waste:` med `days_before` og `types` (name, icon, color, dates som "ÅÅÅÅ-MM-DD"). Tømninger vises i kalendersiden og øverst på forsiden fra `days_before` dage før. `image:` (fx en data-URL) bruges i stedet for ikonet, hvis den er sat.
 
