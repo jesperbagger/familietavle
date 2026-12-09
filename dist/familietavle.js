@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.45.0";
+const FT_VERSION = "1.45.1";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -2658,8 +2658,11 @@ class Familietavle extends HTMLElement {
           this._hass.connection
             .sendMessagePromise({ type: "call_service", domain: "music_assistant", service: "search", service_data: { config_entry_id: m.config_entry_id, name, media_type: ["playlist"], limit: 5 }, return_response: true })
             .then((x) => {
-              const pl = (x && x.response && x.response.playlists) || [];
-              return pl.find((i) => i.name === name) || pl.find((i) => i.name.toLowerCase() === name.toLowerCase()) || null;
+              // v1.45.1: SoundCloud kan have kopier med samme navn. Kun Spotify-hits (spotify-uri eller Spotify-billede) tæller.
+              const norm = (t) => String(t || "").toLowerCase().replace(/\s+/g, " ").trim();
+              const pl = ((x && x.response && x.response.playlists) || []).filter((i) => this._mSource(i) === "spotify");
+              const hit = pl.find((i) => i.name === name) || pl.find((i) => norm(i.name) === norm(name)) || null;
+              return hit ? { ...hit, _src: "spotify" } : null;
             })
             .catch(() => null)
         )
@@ -2674,6 +2677,10 @@ class Familietavle extends HTMLElement {
   // v1.45: kilde ud fra billedadressen (MA's bibliotek oplyser ikke udbyderen til HA).
   // Spotify-playlister har altid et Spotify-billede; SoundCloud har sndcdn.com eller intet billede.
   _mSource(i) {
+    if (i._src) return i._src;
+    const uri = String(i.uri || "");
+    if (/^spotify/.test(uri)) return "spotify";
+    if (/^soundcloud/.test(uri)) return "soundcloud";
     const img = String(i.image || "");
     if (/scdn\.co|spotifycdn\.com/.test(img)) return "spotify";
     if (/sndcdn\.com/.test(img) || !img) return "soundcloud";
@@ -2687,6 +2694,14 @@ class Familietavle extends HTMLElement {
   }
 
   _mImg(src, cls) {
+    // v1.45.1: billeder fra en lokal adresse (fx Music Assistant på http://192.168.x.x) udløser Chromes
+    // "Tilgå enheder på dit lokale netværk" og kan ikke hentes via Nabu Casa. Vis musiknoden i stedet.
+    try {
+      if (src && /^https?:/i.test(src)) {
+        const u = new URL(src);
+        if (u.host !== location.host && /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|localhost$|.*\.local$)/.test(u.hostname)) src = "";
+      }
+    } catch (e) {}
     return src ? `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:this.className+' noimg'}))">` : `<span class="${cls} noimg"><ha-icon icon="mdi:music"></ha-icon></span>`;
   }
 
@@ -2702,7 +2717,7 @@ class Familietavle extends HTMLElement {
     return `<div class="card nowcard">
       <div class="chead"><h2>Spiller nu</h2><span class="sub">${esc(where)}</span></div>
       <div class="now">
-        ${this._mImg(hasMedia ? a.entity_picture : "", "cover")}
+        ${this._mImg(hasMedia ? a.entity_picture_local || a.entity_picture : "", "cover")}
         <div class="nowtxt">
           <div class="ntitle">${esc(hasMedia ? a.media_title || "Ukendt nummer" : input && playing ? this._mStatus(st) : "Ingen musik")}</div>
           <div class="nartist">${esc(hasMedia ? [a.media_artist, a.media_album_name].filter(Boolean).join(" · ") : input && playing ? "Højttaleren spiller fra en indgang" : "Vælg en playliste eller radio til højre")}</div>
