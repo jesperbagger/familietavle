@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.23.0";
+const FT_VERSION = "1.24.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -125,7 +125,7 @@ class Familietavle extends HTMLElement {
     const first = !this._hass;
     this._hass = hass;
     const c = this._config;
-    const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : []), ...this._energyEntities(), ...this._musicEntities(), ...this._ciEntities()];
+    const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : []), ...this._energyEntities(), ...this._musicEntities(), ...this._ciEntities(), ...this._chLists()];
     const sig = watch.map((e) => {
       const s = hass.states[e];
       return s ? s.state + "|" + s.last_updated : "";
@@ -217,6 +217,7 @@ class Familietavle extends HTMLElement {
 
   async _load() {
     if (!this._hass) return;
+    this._chLoadHelp().then(() => this._render()).catch(() => {});
     const c = this._config;
     const today = startOfDay(new Date());
     const monday = addDays(today, -((today.getDay() + 6) % 7));
@@ -293,84 +294,236 @@ class Familietavle extends HTMLElement {
       .map(([k]) => k);
   }
 
-  _chOpen(list, horizon) {
-    const today = startOfDay(new Date());
-    const end = addDays(today, horizon + 1);
-    return (this._chItems?.[list] || [])
-      .filter((i) => i.status === "needs_action")
-      .map((i) => {
-        const d = i.due ? parseWhen(i.due) : null;
-        return { ...i, when: d ? d.d : null, allDay: d ? d.allDay : true };
-      })
-      .filter((i) => !i.when || i.when < end)
-      .sort((a, b) => (a.when ? a.when.getTime() : 9e15) - (b.when ? b.when.getTime() : 9e15) || a.summary.localeCompare(b.summary, "da"));
+  /* Donetick-data fra All Tasks-listens attributter */
+  _chAttr() {
+    const c = this._chCfg();
+    return (c && c.all && this._hass?.states[c.all]?.attributes) || {};
   }
 
-  _chDue(i) {
-    if (!i.when) return { txt: "", cls: "" };
-    const today = startOfDay(new Date());
-    const day = startOfDay(i.when);
-    const diff = Math.round((day - today) / 86400000);
-    const t = i.allDay ? "" : ` kl. ${i.when.toLocaleTimeString("da-DK", { hour: "2-digit", minute: "2-digit" })}`;
-    if (diff < 0) return { txt: diff === -1 ? "Siden i går" : `${-diff} dage over`, cls: "late" };
-    if (diff === 0) return { txt: `I dag${t}`, cls: "now" };
-    if (diff === 1) return { txt: `I morgen${t}`, cls: "" };
-    return { txt: cap(i.when.toLocaleDateString("da-DK", { weekday: "short", day: "numeric", month: "short" })), cls: "" };
+  _chUsers() {
+    const c = this._chCfg() || {};
+    const map = {};
+    for (const [id, k] of Object.entries(c.users || {})) map[String(id)] = k;
+    for (const m of this._chAttr().circle_members || []) {
+      if (map[String(m.user_id)]) continue;
+      const p = this._config.people.find((x) => x.name.toLowerCase() === String(m.display_name || "").toLowerCase());
+      if (p) map[String(m.user_id)] = p.key;
+    }
+    return map;
   }
 
-  _chRow(i, list, showWho) {
-    const due = this._chDue(i);
-    const who = showWho
-      ? this._chOwners(i.uid)
-          .map((k) => this._config.people.find((p) => p.key === k))
-          .filter(Boolean)
-          .map((p) => `<span class="chwho" style="background:${p.color}" title="${esc(p.name)}">${esc(p.key)}</span>`)
-          .join("")
-      : "";
-    const busy = this._chBusy === i.uid;
-    return `<button class="chtask ${busy ? "busy" : ""}" data-chdone="${esc(i.uid)}" data-chlist="${esc(list)}" title="Markér som udført">
-      <span class="cibox"><ha-icon icon="${busy ? "mdi:check-bold" : "mdi:checkbox-blank-outline"}"></ha-icon></span>
-      <span class="ciname">${esc(i.summary)}${due.txt ? `<small class="${due.cls}">${esc(due.txt)}</small>` : ""}</span>
-      ${who}
-    </button>`;
+  _chIdOf(key) {
+    const u = this._chUsers();
+    const id = Object.keys(u).find((k) => u[k] === key);
+    return id ? Number(id) : null;
+  }
+
+  _chTasks() {
+    const u = this._chUsers();
+    return (this._chAttr().tasks || []).map((t) => {
+      const ids = (t.assignee_ids && t.assignee_ids.length ? t.assignee_ids : t.assigned_to != null ? [t.assigned_to] : []).map(String);
+      return { id: t.task_id, name: t.name, desc: t.description || "", due: t.next_due_date ? new Date(t.next_due_date) : null, who: ids.map((x) => u[x]).filter(Boolean), raw: t };
+    });
+  }
+
+  _chDoneToday() {
+    const u = this._chUsers();
+    const members = this._chAttr().circle_members || [];
+    const today = startOfDay(new Date());
+    const out = (this._chAttr().completed_tasks || []).map((d) => {
+      const byId = d.completed_by ?? d.completed_by_id ?? d.user_id ?? d.performed_by;
+      let key = byId != null ? u[String(byId)] : null;
+      if (!key && (d.completed_by_name || d.completed_by_display_name)) {
+        const nm = String(d.completed_by_name || d.completed_by_display_name).toLowerCase();
+        const m = members.find((x) => String(x.display_name).toLowerCase() === nm);
+        key = m ? u[String(m.user_id)] : null;
+      }
+      const at = d.completed_at || d.performed_at || d.completed_date || d.updated_at;
+      return { id: d.task_id ?? d.chore_id, name: d.name || d.summary || d.task_name || "", key, at: at ? new Date(at) : null };
+    }).filter((d) => !d.at || d.at >= today);
+    for (const [id, l] of Object.entries(this._chLocal || {})) if (l.at >= today && !out.some((d) => String(d.id) === id)) out.push(l);
+    return out;
+  }
+
+  _chIcon(name) {
+    const n = String(name).toLowerCase();
+    const map = [[/støvsug/, "mdi:vacuum-outline"], [/seng/, "mdi:bed-outline"], [/skrald|affald|pap/, "mdi:trash-can-outline"], [/tøj|vasketøj/, "mdi:hanger"], [/opvask/, "mdi:dishwasher"], [/blomst|plante|vande /, "mdi:watering-can-outline"], [/toilet|bad|bruser|kalk/, "mdi:shower-head"], [/vindue/, "mdi:window-closed-variant"], [/ovn/, "mdi:stove"], [/afløb/, "mdi:pipe-leak"], [/dyne/, "mdi:bed-king-outline"], [/madras/, "mdi:bed-empty"], [/hæk|græs|have|ukrudt/, "mdi:grass"], [/tagrende|tag/, "mdi:home-roof"], [/røgalarm/, "mdi:smoke-detector-variant"], [/hpfi|relæ|el/, "mdi:flash-alert-outline"], [/emhætte/, "mdi:fan"], [/plæneklipper|robot/, "mdi:robot-mower-outline"], [/bord|mad/, "mdi:silverware-fork-knife"]];
+    const f = map.find(([r]) => r.test(n));
+    return f ? f[1] : "mdi:checkbox-blank-circle-outline";
+  }
+
+  _chBadges(keys) {
+    if (!keys.length) return "";
+    return keys
+      .map((k) => this._config.people.find((p) => p.key === k))
+      .filter(Boolean)
+      .map((p) => `<span class="chwho" style="background:${p.color}" title="${esc(p.name)}">${esc(p.key)}</span>`)
+      .join("");
+  }
+
+  _chLate(t) {
+    if (!t.due) return 0;
+    return Math.floor((startOfDay(new Date()) - startOfDay(t.due)) / 86400000);
+  }
+
+  _chRow(t, key) {
+    const late = this._chLate(t);
+    const busy = this._chBusy === t.id;
+    const takeBtn = !key && !t.who.length ? `<button class="chtake" data-chtake="${t.id}">Tag den</button>` : "";
+    return `<div class="chrow ${late > 0 ? "late" : ""} ${busy ? "busy" : ""}">
+      <span class="chico"><ha-icon icon="${this._chIcon(t.name)}"></ha-icon>${late > 0 ? `<span class="chlate" title="${late} dage over">${late}</span><ha-icon class="chfire" icon="mdi:fire"></ha-icon>` : ""}</span>
+      <span class="chname"><b>${esc(t.name)}</b>${t.desc ? `<small>${esc(t.desc.split("\n")[0].slice(0, 70))}</small>` : ""}</span>
+      ${this._chBadges(t.who)}
+      ${takeBtn}
+      <button class="chok" data-chok="${t.id}" title="Markér som udført" aria-label="Udført: ${esc(t.name)}"><ha-icon icon="mdi:check-bold"></ha-icon></button>
+    </div>`;
+  }
+
+  _chHelpers() {
+    const h = this._chHelp || {};
+    const ks = Object.keys(h).filter((k) => h[k] > 0);
+    return ks;
+  }
+
+  async _chLoadHelp() {
+    const c = this._chCfg();
+    if (!c || !this._hass) return;
+    const cal = c.activity || Object.keys(this._hass.states).find((e) => e.startsWith("calendar.") && /donetick.*activity_log$/.test(e));
+    if (!cal) return;
+    const end = new Date();
+    const start = addDays(startOfDay(end), -6);
+    const evs = await this._fetch(cal, start, addDays(end, 1));
+    const members = this._chAttr().circle_members || [];
+    const u = this._chUsers();
+    const h = {};
+    for (const e of evs) {
+      const txt = `${e.summary || ""}\n${e.description || ""}`.toLowerCase();
+      for (const m of members) {
+        const nm = String(m.display_name || "").toLowerCase();
+        if (nm && new RegExp(`(^|[^a-zæøå])${nm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-zæøå]|$)`).test(txt)) {
+          const k = u[String(m.user_id)];
+          if (k) h[k] = (h[k] || 0) + 1;
+        }
+      }
+    }
+    this._chHelp = h;
   }
 
   _renderChores(key) {
     const c = this._chCfg();
     if (!c || !this._hass) return "";
+    if (!c.all || !this._hass.states[c.all]) return "";
     const horizon = Number(c.days_ahead ?? 7);
+    const now = new Date();
+    const eod = addDays(startOfDay(now), 1);
+    const done = this._chDoneToday();
+    const doneIds = new Set(done.map((d) => String(d.id)));
+    const all = this._chTasks().filter((t) => !doneIds.has(String(t.id)) || (t.due && t.due >= eod));
     if (key) {
-      const list = (c.people || {})[key];
-      if (!list) return "";
-      if (!this._hass.states[list]) return `<div class="card placeholder"><div class="chead"><h2>Mine opgaver</h2></div><div class="empty">Listen findes ikke endnu.</div></div>`;
-      const items = this._chOpen(list, horizon);
+      const mine = all.filter((t) => t.who.includes(key) && (!t.due || t.due < addDays(eod, horizon)));
+      const myDone = done.filter((d) => d.key === key);
       return `<div class="card chcard">
-        <div class="chead"><h2>Mine opgaver</h2>${items.length ? `<span class="sub">${items.length}</span>` : ""}</div>
-        ${items.length ? `<div class="chlist">${items.map((i) => this._chRow(i, list, false)).join("")}</div>` : `<div class="empty">Ingen opgaver lige nu.</div>`}
+        <div class="chead"><h2>Mine opgaver</h2>${myDone.length ? `<span class="sub">${myDone.length} klaret i dag</span>` : ""}</div>
+        ${mine.length ? `<div class="chlist">${mine.map((t) => this._chRow(t, key)).join("")}</div>` : `<div class="empty">Ingen opgaver lige nu.</div>`}
       </div>`;
     }
-    const list = c.all;
-    if (!list || !this._hass.states[list]) return "";
-    const items = this._chOpen(list, 0).filter((i) => i.when || c.show_undated);
+    const todayList = all.filter((t) => t.due && t.due < eod).sort((a, b) => a.due - b.due);
+    const next = all.filter((t) => t.due && t.due >= eod && t.due < addDays(eod, 3)).sort((a, b) => a.due - b.due);
+    const total = todayList.length + done.length;
+    const segs = done.map((d) => {
+      const p = this._config.people.find((x) => x.key === d.key);
+      return `<i style="background:${p ? p.color : "var(--muted)"}"></i>`;
+    }).join("") + todayList.map(() => `<i class="rest"></i>`).join("");
+    const helpers = this._chHelpers();
+    const nPeople = Object.keys(this._chUsers()).length || this._config.people.length;
+    const helpPanel = this._chHelpOpen
+      ? `<div class="chhelp">${this._config.people.map((p) => `<span><span class="chwho" style="background:${p.color}">${esc(p.key)}</span>${esc(p.name)} <b>${(this._chHelp || {})[p.key] || 0}</b></span>`).join("")}</div>`
+      : "";
+    const doneRows = done
+      .map((d) => {
+        const p = this._config.people.find((x) => x.key === d.key);
+        return `<div class="chrow done"><span class="chico"><ha-icon icon="mdi:check"></ha-icon></span><span class="chname"><s>${esc(d.name)}</s></span><span class="chby" style="color:${p ? p.color : "var(--muted)"}">${esc(p ? p.name : "")}${d.at ? ` · ${hm(d.at)}` : ""}</span></div>`;
+      })
+      .join("");
+    const nextRows = next
+      .map((t) => `<div class="chrow soon"><span class="chico"><ha-icon icon="${this._chIcon(t.name)}"></ha-icon></span><span class="chname">${esc(t.name)}</span>${this._chBadges(t.who)}<span class="chday">${DAY_LONG[t.due.getDay()]}</span></div>`)
+      .join("");
     return `<div class="card chcard">
-      <div class="chead"><h2>${esc(c.title || "Opgaver i dag")}</h2>${items.length ? `<span class="sub">${items.length}</span>` : ""}</div>
-      ${items.length ? `<div class="chlist">${items.map((i) => this._chRow(i, list, true)).join("")}</div>` : `<div class="empty">Alt er klaret for i dag.</div>`}
+      <div class="chead"><h2>${esc(c.title || "Fælles opgaver")}</h2><span class="sub">${total ? `${done.length} af ${total} klaret` : ""}</span></div>
+      ${total ? `<div class="chbar">${segs}</div>` : ""}
+      <button class="chhelpbtn" data-chhelp>${helpers.length} af ${nPeople} har hjulpet de sidste 7 dage ${this._chHelpOpen ? "‹" : "›"}</button>
+      ${helpPanel}
+      <div class="chlist">
+        ${todayList.map((t) => this._chRow(t, null)).join("")}
+        ${doneRows}
+        ${!todayList.length && !done.length ? `<div class="empty">Ingen fælles opgaver i dag.</div>` : ""}
+        ${nextRows ? `<div class="chsub">De næste dage</div>${nextRows}` : ""}
+      </div>
     </div>`;
   }
 
-  async _chComplete(list, uid) {
-    if (this._chBusy) return;
-    this._chBusy = uid;
+  _renderChPick() {
+    const pk = this._chPick;
+    const t = this._chTasks().find((x) => x.id === pk.id);
+    const q = pk.mode === "take" ? `Hvem tager «${esc(t ? t.name : "")}»?` : `Hvem lavede «${esc(t ? t.name : "")}»?`;
+    const ppl = this._config.people.filter((p) => this._chIdOf(p.key) != null);
+    return `<div class="overlay" data-chpickclose><div class="modal chpick" role="dialog" aria-modal="true">
+      <h2>${q}</h2>
+      <div class="chpeople">${ppl.map((p) => `<button data-chpickp="${esc(p.key)}" style="--pc:${p.color}"><span class="chwho big" style="background:${p.color}">${esc(p.key)}</span>${esc(p.name)}</button>`).join("")}</div>
+      <button class="mini" data-chpickcancel>Annullér</button>
+    </div></div>`;
+  }
+
+  async _chAct(mode, id, key) {
+    const uid = this._chIdOf(key);
+    if (uid == null) return;
+    this._chPick = null;
+    this._chBusy = id;
     this._render();
     try {
-      await this._hass.callService("todo", "update_item", { item: uid, status: "completed" }, { entity_id: list });
+      if (mode === "take") {
+        await this._hass.callService("donetick", "update_task", { task_id: id, assigned_to: uid });
+      } else {
+        await this._hass.callService("donetick", "complete_task", { task_id: id, completed_by: uid });
+        const t = this._chTasks().find((x) => x.id === id);
+        this._chLocal = { ...(this._chLocal || {}), [String(id)]: { id, name: t ? t.name : "", key, at: new Date() } };
+        this._chHelp = { ...(this._chHelp || {}), [key]: ((this._chHelp || {})[key] || 0) + 1 };
+      }
+      const c = this._chCfg();
+      this._hass.callService("homeassistant", "update_entity", { entity_id: [c.all, ...Object.values(c.people || {})].filter(Boolean) }).catch(() => {});
     } catch (e) {
       console.warn("Familietavle: opgaver", e);
     }
     setTimeout(() => {
       this._chBusy = null;
       this._render();
-    }, 900);
+    }, 700);
+  }
+
+  _bindChores(pageKey) {
+    const q = (sel) => this.shadowRoot.querySelectorAll(sel);
+    q("[data-chok]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const id = Number(b.getAttribute("data-chok"));
+        if (pageKey) return this._chAct("done", id, pageKey);
+        this._chPick = { mode: "done", id };
+        this._render();
+      })
+    );
+    q("[data-chtake]").forEach((b) =>
+      b.addEventListener("click", () => {
+        this._chPick = { mode: "take", id: Number(b.getAttribute("data-chtake")) };
+        this._render();
+      })
+    );
+    const h = this.shadowRoot.querySelector("[data-chhelp]");
+    if (h) h.addEventListener("click", () => { this._chHelpOpen = !this._chHelpOpen; this._render(); });
+    if (this._chPick) {
+      const ov = this.shadowRoot.querySelector("[data-chpickclose]");
+      ov.addEventListener("click", (e) => { if (e.target === ov) { this._chPick = null; this._render(); } });
+      this.shadowRoot.querySelector("[data-chpickcancel]").addEventListener("click", () => { this._chPick = null; this._render(); });
+      q("[data-chpickp]").forEach((b) => b.addEventListener("click", () => this._chAct(this._chPick.mode, this._chPick.id, b.getAttribute("data-chpickp"))));
+    }
   }
 
   _shop(service, data) {
@@ -1407,7 +1560,7 @@ class Familietavle extends HTMLElement {
       }
       if (ft === "once") continue;
       const ov = (this._yCfg().overrides || {})[name] || {};
-      out.push({ name, who: keyOf(a), months, text, labels: a.labels || [], ...ov });
+      out.push({ name, who: keyOf(a), months, text, day: due ? due.getDate() : null, labels: a.labels || [], ...ov });
     }
     return out.sort((x, y) => x.name.localeCompare(y.name, "da"));
   }
@@ -1453,13 +1606,21 @@ class Familietavle extends HTMLElement {
     const sel = this._ySel ?? cur;
     for (let m = 0; m < 12; m++) {
       const a0 = m * step, a1 = (m + 1) * step, am = a0 + step / 2;
-      const n = tasks.filter((t) => t.months.includes(m + 1)).length;
-      const [lx, ly] = pt(R1 - 34, am);
-      const [cx, cy] = pt(352, am);
+      const list = tasks.filter((t) => t.months.includes(m + 1));
+      const n = list.length;
+      const [lx, ly] = pt(R1 - 26, am);
+      const shown = list.slice(0, n > 5 ? 4 : 5);
+      const lines = shown.map((t) => ({ t: `${t.suggestion ? "○" : "•"} ${t.name.length > 18 ? t.name.slice(0, 17).trimEnd() + "…" : t.name}`, sug: t.suggestion }));
+      if (n > shown.length) lines.push({ t: `+${n - shown.length} mere`, more: true });
+      const [tx, ty] = pt(352, am);
+      const lh = 21;
+      const txt = lines
+        .map((l, k) => `<text x="${tx}" y="${ty + (k - (lines.length - 1) / 2) * lh}" class="yitem ${l.sug ? "sug" : ""} ${l.more ? "more" : ""}" text-anchor="middle" dominant-baseline="middle">${esc(l.t)}</text>`)
+        .join("");
       out += `<g class="ymg ${m === cur ? "cur" : ""} ${m === sel ? "sel" : ""}" data-ymonth="${m}" role="button" tabindex="0" aria-label="${cap(MONTHS[m])}: ${n} opgaver">
         <path d="${seg(R0, R1, a0, a1)}" class="yseg ${m % 2 ? "alt" : ""}"/>
         <text x="${lx}" y="${ly}" class="ymon" text-anchor="middle" dominant-baseline="middle">${MONTHS[m].slice(0, 3).toUpperCase()}</text>
-        ${n ? `<circle cx="${cx}" cy="${cy}" r="34" class="ycnt"/><text x="${cx}" y="${cy + 2}" class="ycntt" text-anchor="middle" dominant-baseline="middle">${n}</text>` : `<text x="${cx}" y="${cy}" class="ynone" text-anchor="middle" dominant-baseline="middle">–</text>`}
+        ${txt}
       </g>`;
     }
     // sæsonbuer
@@ -1490,10 +1651,10 @@ class Familietavle extends HTMLElement {
   }
 
   _yMonthList(m) {
-    const list = this._yTasks().filter((t) => t.months.includes(m + 1));
+    const list = this._yTasks().filter((t) => t.months.includes(m + 1)).sort((a, b) => (a.day || 99) - (b.day || 99));
     if (!list.length) return `<div class="empty">Ingen faste opgaver.</div>`;
     return `<div class="ylist">${list
-      .map((t) => `<div class="yrow ${t.suggestion ? "sug" : ""}"><span class="yname">${esc(t.name)}</span><span class="ywhos">${this._yWho(t.who)}</span></div>`)
+      .map((t) => `<div class="yrow ${t.suggestion ? "sug" : ""}"><span class="ydate">${t.day ? `${t.day}. ${MONTHS[m].slice(0, 3)}` : ""}</span><span class="yname">${esc(t.name)}</span><span class="ywhos">${this._yWho(t.who)}</span></div>`)
       .join("")}</div>`;
   }
 
@@ -1832,6 +1993,7 @@ class Familietavle extends HTMLElement {
               <div class="chead"><h2>Næste ${this._config.days_ahead} dage</h2><button class="mini" data-opencal>Kalender ›</button></div>
               <div class="upcoming">${this._renderUpcoming(today)}</div>
             </div>
+            ${this._chCfg() ? this._renderPriceMini() : ""}
           </section>
           <section class="col">
             <div class="card">
@@ -1839,7 +2001,7 @@ class Familietavle extends HTMLElement {
               ${this._renderWeather()}
             </div>
             ${this._renderChores(null)}
-            ${this._renderPriceMini() || (this._chCfg() ? "" : `<div class="card grow placeholder"><div class="chead"><h2>Opgaver</h2></div><div class="empty">Kommer snart.</div></div>`)}
+            ${this._chCfg() ? "" : this._renderPriceMini() || `<div class="card grow placeholder"><div class="chead"><h2>Opgaver</h2></div><div class="empty">Kommer snart.</div></div>`}
           </section>`;
 
     const mainPerson = pageP
@@ -1890,6 +2052,7 @@ class Familietavle extends HTMLElement {
         ${!isCal && !isSub ? `<nav class="dock">${buttons}</nav>` : ""}
         ${this._shopOpen ? this._renderShopping() : ""}
         ${this._confirm ? this._renderConfirm() : ""}
+        ${this._chPick ? this._renderChPick() : ""}
       </div>`;
 
     this.shadowRoot.querySelectorAll("[data-person]").forEach((b) =>
@@ -1949,7 +2112,7 @@ class Familietavle extends HTMLElement {
     const cinb = pageP && this.shadowRoot.querySelector("[data-cin]");
     if (cinb) cinb.addEventListener("click", () => this._ciCheckIn(pageP.key));
     if (pageP) this.shadowRoot.querySelectorAll("[data-ci]").forEach((b) => b.addEventListener("click", () => this._ciToggle(pageP.key, b.getAttribute("data-ci"))));
-    this.shadowRoot.querySelectorAll("[data-chdone]").forEach((b) => b.addEventListener("click", () => this._chComplete(b.getAttribute("data-chlist"), b.getAttribute("data-chdone"))));
+    this._bindChores(pageP ? pageP.key : null);
     if (this._confirm) this._bindConfirm();
   }
 
@@ -2359,8 +2522,8 @@ main.yearmain { grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr
 .ycntt { font:800 40px var(--hfont); fill:var(--text); pointer-events:none; }
 .ymg.sel .ycntt { fill:#fff; }
 .ynone { font:600 34px var(--bfont); fill:var(--muted); }
-.ymon { font:700 26px var(--bfont); fill:var(--muted); letter-spacing:1px; }
-.yitem { font:600 22px var(--bfont); fill:var(--text); }
+.ymon { font:700 20px var(--bfont); fill:var(--muted); letter-spacing:1px; }
+.yitem { font:600 16px var(--bfont); fill:var(--text); pointer-events:none; }
 .yitem.sug { fill:var(--muted); }
 .yitem.more { fill:var(--muted); font-weight:500; }
 .yarc { fill:none; stroke:#7fae6a; stroke-width:22; stroke-linecap:round; opacity:.45; }
@@ -2373,6 +2536,7 @@ main.yearmain { grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr
 .ycore { fill:var(--card); stroke:var(--line); stroke-width:2; }
 .ycm { font:800 52px var(--hfont); fill:var(--text); }
 .ycw { font:500 22px var(--bfont); fill:var(--muted); }
+.ydate { width:58px; flex:0 0 58px; font-weight:700; font-size:14px; }
 .ylist { display:flex; flex-direction:column; overflow:auto; min-height:0; }
 .yrow { display:flex; align-items:center; gap:10px; padding:8px 2px; border-bottom:1px solid var(--line); font-weight:600; }
 .yrow .yname { flex:1; min-width:0; }
@@ -2430,6 +2594,34 @@ main.yearmain { grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr
 .cicard { min-height:0; }
 .chcard { flex:1 1 0; min-height:150px; display:flex; flex-direction:column; }
 .col > .mini-price { flex-shrink:0; }
+.chrow { display:flex; align-items:center; gap:10px; padding:6px 4px; border-bottom:1px solid var(--line); }
+.chrow.late { background:repeating-linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, transparent) 0 10px, transparent 10px 20px); border-radius:10px; }
+.chrow.busy { opacity:.5; }
+.chico { position:relative; width:40px; height:40px; flex:0 0 40px; border-radius:50%; background:var(--soft); border:1px solid var(--line); display:flex; align-items:center; justify-content:center; color:var(--text); --mdc-icon-size:22px; }
+.chlate { position:absolute; top:-4px; right:-4px; min-width:18px; height:18px; border-radius:9px; background:var(--text); color:var(--card); font:700 11px var(--bfont); display:flex; align-items:center; justify-content:center; }
+.chfire { position:absolute; bottom:-4px; right:-6px; color:#e0662b; --mdc-icon-size:16px; }
+.chname { flex:1; min-width:0; display:flex; flex-direction:column; }
+.chname b { font-weight:700; font-size:17px; }
+.chname small { color:var(--muted); font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.chrow.done .chname s { color:var(--muted); font-size:16px; }
+.chrow.done .chico { background:transparent; border:none; color:#2c9a5a; }
+.chby { font-weight:700; font-size:14px; }
+.chrow.soon .chname { color:var(--muted); font-weight:600; }
+.chday { color:var(--muted); font-size:14px; }
+.chok { width:44px; height:44px; flex:0 0 44px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--text); display:flex; align-items:center; justify-content:center; cursor:pointer; --mdc-icon-size:22px; }
+.chok:hover { background:var(--accentbg); }
+.chtake { height:44px; padding:0 12px; border-radius:12px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:700 14px var(--bfont); cursor:pointer; white-space:nowrap; }
+.chbar { display:flex; gap:3px; height:6px; margin:2px 0 6px; }
+.chbar i { flex:1; border-radius:3px; }
+.chbar i.rest { background:var(--line); }
+.chhelpbtn { align-self:flex-start; background:none; border:none; padding:0 0 6px; color:var(--text); font:600 14px var(--bfont); cursor:pointer; }
+.chhelp { display:flex; flex-wrap:wrap; gap:6px 14px; padding:6px 0 8px; font-size:14px; }
+.chhelp > span { display:inline-flex; align-items:center; gap:6px; }
+.chsub { margin-top:10px; padding:4px 2px; font:700 12px var(--bfont); color:var(--muted); letter-spacing:.5px; }
+.chpick h2 { margin:0 0 14px; font:800 26px var(--hfont); }
+.chpeople { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:10px; margin-bottom:14px; }
+.chpeople button { display:flex; align-items:center; gap:10px; padding:12px; border-radius:14px; border:2px solid var(--pc); background:color-mix(in srgb, var(--pc) 10%, var(--card)); color:var(--text); font:700 18px var(--bfont); cursor:pointer; }
+.chwho.big { width:36px; height:36px; flex-basis:36px; font-size:16px; }
 .col > .cicard { flex:1 1 0; }
 .chlist { display:flex; flex-direction:column; gap:8px; overflow:auto; min-height:0; }
 .chtask { display:flex; align-items:center; gap:12px; padding:8px 12px; border-radius:14px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:600 17px var(--bfont); text-align:left; cursor:pointer; }
