@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.44.0";
+const FT_VERSION = "1.45.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -2671,6 +2671,21 @@ class Familietavle extends HTMLElement {
     }
   }
 
+  // v1.45: kilde ud fra billedadressen (MA's bibliotek oplyser ikke udbyderen til HA).
+  // Spotify-playlister har altid et Spotify-billede; SoundCloud har sndcdn.com eller intet billede.
+  _mSource(i) {
+    const img = String(i.image || "");
+    if (/scdn\.co|spotifycdn\.com/.test(img)) return "spotify";
+    if (/sndcdn\.com/.test(img) || !img) return "soundcloud";
+    return "";
+  }
+
+  _mBadge(i) {
+    const src = this._mSource(i);
+    if (!src) return "";
+    return `<i class="plsrc ${src}" title="${src === "spotify" ? "Spotify" : "SoundCloud"}"><ha-icon icon="mdi:${src}"></ha-icon></i>`;
+  }
+
   _mImg(src, cls) {
     return src ? `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:this.className+' noimg'}))">` : `<span class="${cls} noimg"><ha-icon icon="mdi:music"></ha-icon></span>`;
   }
@@ -2741,7 +2756,7 @@ class Familietavle extends HTMLElement {
       : lists.length
       ? (() => {
           const sp = this._mSplit || 0;
-          const grid = (from, to) => `<div class="plgrid">${lists.slice(from, to).map((i, k) => `<button class="pl" data-mplay="${from + k}">${this._mImg(i.image, "plimg")}<span>${esc(i.name)}</span></button>`).join("")}</div>`;
+          const grid = (from, to) => `<div class="plgrid">${lists.slice(from, to).map((i, k) => `<button class="pl ${this._mSource(i)}" data-mplay="${from + k}"><b class="plbox">${this._mImg(i.image, "plimg")}${this._mBadge(i)}</b><span>${esc(i.name)}</span></button>`).join("")}</div>`;
           return (sp ? `<div class="plsub">Senest spillet</div>${grid(0, sp)}` : "") + (lists.length > sp ? `${sp ? '<div class="plsub">Favoritter</div>' : ""}${grid(sp, lists.length)}` : "");
         })()
       : `<div class="empty">Ingen playlister fundet i Music Assistant.</div>`;
@@ -4327,6 +4342,13 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
   .mctl.mplay { width:54px; height:54px; flex-basis:54px; --mdc-icon-size:32px; }
   .facts { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
 }
+/* v1.45: Spotify/SoundCloud-mærke på playlister */
+.plbox { position:relative; display:block; }
+.plbox .plimg { display:flex; align-items:center; justify-content:center; }
+.plsrc { position:absolute; right:6px; bottom:6px; width:26px; height:26px; border-radius:50%; display:flex; align-items:center; justify-content:center; color:#fff; --mdc-icon-size:17px; box-shadow:0 2px 6px rgba(0,0,0,.35); }
+.plsrc.spotify { background:#1db954; }
+.plsrc.soundcloud { background:#ff5500; }
+.pl.soundcloud .plimg.noimg { background:linear-gradient(160deg, color-mix(in srgb, #ff5500 30%, var(--soft)), var(--soft)); color:#ff8a4c; }
 `;
 
 if (!customElements.get("familie-tavle")) customElements.define("familie-tavle", Familietavle);
