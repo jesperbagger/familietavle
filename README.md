@@ -87,6 +87,12 @@ Scriptet spørger om HA-adressen og et langtidsholdbart adgangstoken (gemmes kun
 ### Komme/gå
 Samme script sender også dagens komme/gå-status som `sensor.kommegaa_<navn>` (Kommet, Gået, Syg, Fri …, med tjek ind-/ud-tid og planlagt hentetid). Hvilke børn styres af `KOMMEGAA_BOERN` i `/etc/aula-skema/skema.env` (samme format som `SKEMA_BOERN`). Opdateres hvert 10. minut mellem 6 og 18, ellers hver time. I kortet: `kommegaa: {<key>: sensor.kommegaa_<navn>}`. Vises kun på barnets egen side, øverst i "Mine aftaler i dag".
 
+## Godt at vide, humør og billed-tjek ind
+`facts: true` viser kortet "Godt at vide" på personsiderne: tre korte fakta i børnehøjde om dagen (tryk for den næste). I i dag-boksen viser "Sådan har jeg det" barnets humør fra tjek ind. `checkin.people.<key>.pictures: true` giver et tjek ind med store billeder og næsten ingen tekst til børn, der ikke kan læse endnu. En pligt kan begrænses til bestemte børn med `people: [<key>]`.
+
+## Årshjul: Klaret
+Opgaver fra Donetick har en "Klaret"-knap i månedslisterne, når de forfalder i den måned (eller før). Ellers står næste dato. Knappen spørger, hvem der lavede den, og kalder `donetick.complete_task`.
+
 ## Affald
 `waste:` med `days_before` og `types` (name, icon, color, dates som "ÅÅÅÅ-MM-DD"). Tømninger vises i kalendersiden og øverst på forsiden fra `days_before` dage før. `image:` (fx en data-URL) bruges i stedet for ikonet, hvis den er sat.
 

@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.30.0";
+const FT_VERSION = "1.31.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -46,6 +46,65 @@ const MONTH_SHORT = ["jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "se
 // Dannebrog til fødselsdagsbanneret (37:28, korset forskudt mod stangen).
 const FLAG = `<svg class="dkflag" viewBox="0 0 37 28" aria-hidden="true"><rect width="37" height="28" fill="#c8102e"/><rect x="12" width="4" height="28" fill="#fff"/><rect y="12" width="37" height="4" fill="#fff"/></svg>`;
 
+const FACTS = [
+  ["Krop og søvn", "Mens du sover, gemmer hjernen det, du har lært i løbet af dagen."],
+  ["Dyr", "En blæksprutte har tre hjerter."],
+  ["Rummet", "Solen er en stjerne. Den er bare meget tættere på os end de andre."],
+  ["Krop og søvn", "Dit hjerte slår cirka 100.000 gange hver eneste dag."],
+  ["Dyr", "En giraf har syv knogler i halsen. Det har du også."],
+  ["Naturen", "Et lyn er varmere end overfladen på Solen."],
+  ["Hjernen", "Når du øver dig på noget svært, laver hjernen nye forbindelser. Derfor bliver du bedre."],
+  ["Dyr", "Pingviner kan ikke flyve, men de er rigtig gode til at svømme."],
+  ["Rummet", "Lyset fra Solen er cirka 8 minutter om at nå ned til Jorden."],
+  ["Krop og søvn", "En voksen har 206 knogler. En baby har flere, fordi nogle af dem vokser sammen senere."],
+  ["Dyr", "En søstjerne har ingen hjerne."],
+  ["Mad", "Popcorn popper, fordi der er en lille smule vand inde i kornet, som bliver til damp."],
+  ["Rummet", "Månen lyser ikke selv. Den sender Solens lys tilbage til os."],
+  ["Krop og søvn", "Du er en lille smule højere om morgenen end om aftenen."],
+  ["Dyr", "Sommerfugle smager med fødderne."],
+  ["Naturen", "Når du hører torden, kan du tælle sekunder. 3 sekunder betyder, at lynet er cirka 1 kilometer væk."],
+  ["Hjernen", "Du kan ikke kilde dig selv, fordi hjernen ved, hvad der kommer."],
+  ["Dyr", "Hajer har ingen knogler. Deres skelet er lavet af brusk, ligesom dine ører."],
+  ["Rummet", "Jupiter er den største planet i vores solsystem."],
+  ["Krop og søvn", "Huden er det største organ, du har."],
+  ["Dyr", "En kolibri kan flyve baglæns."],
+  ["Naturen", "En regnbue kommer, når sollys skinner gennem regndråber."],
+  ["Danmark", "LEGO kommer fra Billund i Danmark."],
+  ["Dyr", "Delfiner sover med den ene halvdel af hjernen ad gangen."],
+  ["Rummet", "Der er ingen vind på Månen, så astronauternes fodspor kan blive der i rigtig mange år."],
+  ["Krop og søvn", "Dine negle vokser hurtigere på hænderne end på fødderne."],
+  ["Dyr", "Egern glemmer nogle gange, hvor de har gemt deres nødder. Så vokser der nye træer op."],
+  ["Mad", "Jordbær har frøene uden på."],
+  ["Hjernen", "Fejl er en del af at lære. Hjernen lærer ofte mest, når noget er svært."],
+  ["Dyr", "Myrer kan løfte mange gange deres egen vægt."],
+  ["Rummet", "Jorden drejer én gang rundt om sig selv på et døgn. Det er derfor, vi har nat og dag."],
+  ["Naturen", "Alle snefnug har seks takker."],
+  ["Krop og søvn", "Skolebørn har brug for 9 til 12 timers søvn hver nat."],
+  ["Dyr", "Koalaer kan sove op til 20 timer i døgnet."],
+  ["Naturen", "Bier laver honning af nektar fra blomster."],
+  ["Rummet", "På Mars er jorden rød, fordi der er rust i den."],
+  ["Dyr", "En snegl har tusindvis af bittesmå tænder."],
+  ["Mad", "Kartoflen kommer oprindeligt fra Sydamerika."],
+  ["Krop og søvn", "Din tunge kan smage sødt, surt, salt, bittert og umami."],
+  ["Dyr", "Isbjørne har sort hud under den hvide pels."],
+  ["Naturen", "Planter laver den ilt, som vi trækker vejret i."],
+  ["Danmark", "Den lille havfrue i København er mere end 100 år gammel."],
+  ["Dyr", "En ugle kan dreje hovedet næsten hele vejen rundt."],
+  ["Rummet", "Det tager Jorden et helt år at komme én gang rundt om Solen."],
+  ["Krop og søvn", "Du blinker over 10.000 gange om dagen uden at tænke over det."],
+  ["Dyr", "En nyfødt kænguru er ikke større end en bønne."],
+  ["Naturen", "Havet dækker mere end to tredjedele af Jorden."],
+  ["Mad", "Honning kan holde sig i rigtig mange år, hvis låget er på."],
+  ["Rummet", "Astronauter bliver lidt højere, når de er ude i rummet."],
+  ["Dyr", "Elefanter kan ikke hoppe."],
+  ["Danmark", "Danmark har mere end 400 øer, men der bor kun mennesker på omkring 70 af dem."],
+  ["Naturen", "Nogle træer kan blive flere tusind år gamle."],
+  ["Verden", "Lyd bevæger sig hurtigere i vand end i luft."],
+  ["Dyr", "Blæksprutter kan skifte farve på et splitsekund."],
+  ["Mad", "Mange af de første gulerødder var lilla eller gule, ikke orange."],
+  ["Verden", "Verdens højeste bjerg hedder Mount Everest."],
+  ["Danmark", "Dannebrog er et af verdens ældste flag."],
+];
 const QUOTES = [
   "Du behøver ikke være den bedste. Du skal bare være lidt bedre end i går.",
   "Det er okay ikke at kunne det endnu. \"Endnu\" er det vigtigste ord.",
@@ -594,7 +653,7 @@ class Familietavle extends HTMLElement {
 
   _renderChPick() {
     const pk = this._chPick;
-    const t = this._chTasks().find((x) => x.id === pk.id);
+    const t = this._chTasks().find((x) => x.id === pk.id) || (pk.name ? { name: pk.name } : null);
     const q = pk.mode === "take" ? `Hvem tager «${esc(t ? t.name : "")}»?` : `Hvem lavede «${esc(t ? t.name : "")}»?`;
     const ppl = this._config.people.filter((p) => this._chIdOf(p.key) != null);
     return `<div class="overlay" data-chpickclose><div class="modal chpick" role="dialog" aria-modal="true">
@@ -615,12 +674,13 @@ class Familietavle extends HTMLElement {
         await this._hass.callService("donetick", "update_task", { task_id: id, assigned_to: uid });
       } else {
         await this._hass.callService("donetick", "complete_task", { task_id: id, completed_by: uid });
-        const t = this._chTasks().find((x) => x.id === id);
-        this._chLocal = { ...(this._chLocal || {}), [String(id)]: { id, name: t ? t.name : "", key, at: new Date() } };
+        const t = this._chTasks().find((x) => x.id === id) || (this._chPickName ? { name: this._chPickName } : null);
+        this._chLocal = { ...(this._chLocal || {}), [String(id)]: { id, name: t ? t.name : "", key, at: new Date(), year: !!this._chPickEnt } };
         this._chHelp = { ...(this._chHelp || {}), [key]: ((this._chHelp || {})[key] || 0) + 1 };
       }
       const c = this._chCfg();
-      this._hass.callService("homeassistant", "update_entity", { entity_id: [c.all, ...Object.values(c.people || {})].filter(Boolean) }).catch(() => {});
+      this._hass.callService("homeassistant", "update_entity", { entity_id: [c.all, ...Object.values(c.people || {}), this._chPickEnt].filter(Boolean) }).catch(() => {});
+      this._chPickEnt = this._chPickName = null;
     } catch (e) {
       console.warn("Familietavle: opgaver", e);
     }
@@ -643,6 +703,16 @@ class Familietavle extends HTMLElement {
     q("[data-chtake]").forEach((b) =>
       b.addEventListener("click", () => {
         this._chPick = { mode: "take", id: Number(b.getAttribute("data-chtake")) };
+        this._render();
+      })
+    );
+    q("[data-ychok]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const id = Number(b.getAttribute("data-ychok"));
+        const t = this._yDonetick().find((x) => x.id === id);
+        this._chPickName = t ? t.name : null;
+        this._chPickEnt = t ? t.ent : null;
+        this._chPick = { mode: "done", id, name: this._chPickName };
         this._render();
       })
     );
@@ -978,7 +1048,7 @@ class Familietavle extends HTMLElement {
   // I dag-boksen øverst i "Mine næste 30 dage".
   _renderTodayBox(today, key, now) {
     return `<div class="tbox"><div class="tbhead">I dag · ${DAY_LONG[now.getDay()]}</div>
-      ${this._renderKommeGaa(key)}${this._renderPresence(now, key)}
+      ${this._renderKommeGaa(key)}${this._renderPresence(now, key)}${this._renderMoodBtn(key)}
       <div class="mylist">${this._renderMyToday(today, key)}</div></div>`;
   }
 
@@ -1041,13 +1111,48 @@ class Familietavle extends HTMLElement {
       : ci
       ? `${weather}${this._renderRewards(key)}`
       : `${weather}<div class="card grow"><div class="chead"><h2>Mine aftaler i dag</h2></div>${this._renderTodayBox(today, key, now)}</div>`;
-    const mid = upcoming;
+    const mid = `${upcoming}${this._renderFacts()}`;
     const mine = this._renderChores(key) || `<div class="card placeholder"><div class="chead"><h2>Mine opgaver</h2></div><div class="empty">Kommer, når Donetick er sat op.</div></div>`;
     const ciOld = ci && (this._ciCfg() || {}).wizard === false ? this._renderCheckin(key) : "";
     return `
           <section class="col">${left}</section>
           <section class="col">${mid}</section>
           <section class="col pright">${mine}${this._renderChores(null)}${ciOld}</section>`;
+  }
+
+  _factsOn() {
+    return !!this._config.facts;
+  }
+
+  _factsToday() {
+    const n = Math.floor((startOfDay(new Date()) - new Date(2026, 0, 1)) / 86400000);
+    const len = FACTS.length;
+    return [0, 1, 2].map((k) => FACTS[(((n * 3 + k) * 7) % len + len) % len]);
+  }
+
+  _renderFacts() {
+    if (!this._factsOn()) return "";
+    const fs = this._factsToday();
+    const i = (this._factI || 0) % fs.length;
+    const [cat, txt] = fs[i];
+    return `<div class="card fcard" data-factnext role="button" tabindex="0" aria-label="Næste fakta">
+      <div class="chead"><h2>Godt at vide</h2><span class="sub">3 nye hver dag</span></div>
+      <div class="fbody"><span class="fico"><ha-icon icon="mdi:lightbulb-on-outline"></ha-icon></span><div><div class="fcat">${esc(cat)}</div><div class="ftxt">${esc(txt)}</div></div></div>
+      <div class="fdots">${fs.map((_, k) => `<i class="${k === i ? "on" : ""}"></i>`).join("")}</div>
+    </div>`;
+  }
+
+  _renderMoodBtn(key) {
+    if (!this._ciP(key) || (this._ciCfg() || {}).wizard === false) return "";
+    const r = this._ciRaw(key);
+    const m = this._ciMoodParse(r.mood);
+    const qs = this._ciMoodQs();
+    if (r.last === ymd(new Date()) && m.set && !m.hide && m.v.some((x) => x)) {
+      const face = m.v[0] ? qs[0].opts[m.v[0] - 1] : null;
+      const parts = m.v.map((v, k) => (v ? qs[k].opts[v - 1][1] : null)).filter(Boolean);
+      return `<button class="moodbtn set" data-cimood><ha-icon icon="${face ? face[0] : "mdi:emoticon-outline"}"></ha-icon><span><small>Sådan har jeg det</small>${esc(parts.join(" · "))}</span></button>`;
+    }
+    return `<button class="moodbtn" data-cimood><ha-icon icon="mdi:emoticon-outline"></ha-icon><span>Sådan har jeg det</span></button>`;
   }
 
   _renderMyToday(today, key) {
@@ -2006,7 +2111,26 @@ class Familietavle extends HTMLElement {
     return { right: y, opts: order };
   }
 
+  _ciPic(key) {
+    return !!(this._ciP(key) || {}).pictures;
+  }
+
+  // Billede til aftaler i billed-tjek ind.
+  _ciPicIcon(name) {
+    const n = String(name).toLowerCase();
+    const map = [[/gymnastik|idræt|turn/, "mdi:gymnastics"], [/fodbold/, "mdi:soccer"], [/svøm/, "mdi:swim"], [/klaver|musik|sang/, "mdi:piano"], [/fødselsdag|fest/, "mdi:cake-variant"], [/jul|nisse/, "mdi:pine-tree"], [/læge|tandlæge/, "mdi:tooth-outline"], [/spis|mad|middag/, "mdi:silverware-fork-knife"], [/tur|skov/, "mdi:pine-tree-variant-outline"], [/farmor|mormor|farfar|morfar|bedste/, "mdi:human-cane"], [/legeaftale|leg/, "mdi:human-child"], [/frisør/, "mdi:content-cut"], [/bad/, "mdi:bathtub-outline"]];
+    const f = map.find(([r]) => r.test(n));
+    return f ? f[1] : "mdi:calendar-star";
+  }
+
   _ciSteps(key) {
+    if (this._ciPic(key)) {
+      const st = ["mood"];
+      if (this._ciTodayItems(key).length) st.push("tasks");
+      if (this._ciTasks(key).length) st.push("chores");
+      st.push("done");
+      return st;
+    }
     const msg = this._st(this._config.message)?.state;
     const hasMsg = msg && !["", "unknown", "unavailable"].includes(msg);
     const steps = ["mood"];
@@ -2059,7 +2183,40 @@ class Familietavle extends HTMLElement {
     const dots = steps.map((s, i) => `<i class="${i < w.i ? "past" : i === w.i ? "cur" : ""}"></i>`).join("");
     let body = "";
     let next = `<button class="bdark big" data-ciwnext>Næste</button>`;
-    if (step === "mood") {
+    const pic = this._ciPic(key);
+    const arrow = `<button class="bdark big parrow" data-ciwnext aria-label="Næste"><ha-icon icon="mdi:arrow-right-bold"></ha-icon></button>`;
+    if (pic && step === "mood") {
+      const q0 = this._ciMoodQs()[0];
+      body = `<h2 class="ph">Hvordan har du det, ${esc(pp ? pp.name : "")}?</h2><div class="pfaces">${q0.opts
+        .map(([ic, t], i) => `<button class="pface ${w.mood.v[0] === i + 1 ? "on" : ""}" data-ciwmood="0:${i + 1}" aria-label="${t}" aria-pressed="${w.mood.v[0] === i + 1}"><ha-icon icon="${ic}"></ha-icon></button>`)
+        .join("")}</div>`;
+      next = `<button class="bdark big parrow" data-ciwmoodok aria-label="Næste"><ha-icon icon="mdi:arrow-right-bold"></ha-icon></button>`;
+    } else if (pic && step === "tasks") {
+      const items = this._ciTodayItems(key);
+      body = `<h2 class="ph">I dag skal du</h2><div class="pgrid">${items
+        .map((it) => {
+          const a = r.ans[it.h];
+          return `<button class="ptile ${a === "s" ? "on" : ""}" data-ciwans="${it.h}.s" aria-pressed="${a === "s"}"><ha-icon icon="${esc(it.icon === "mdi:calendar-outline" ? this._ciPicIcon(it.name) : it.icon)}"></ha-icon><span>${esc(it.name)}</span><small>${esc(it.sub || "")}</small>${a === "s" ? `<i class="pcheck"><ha-icon icon="mdi:eye-check"></ha-icon></i>` : ""}</button>`;
+        })
+        .join("")}</div><div class="phint"><ha-icon icon="mdi:gesture-tap"></ha-icon><ha-icon icon="mdi:eye-check"></ha-icon></div>`;
+      next = arrow;
+    } else if (pic && step === "chores") {
+      const done = this._ciDone(key);
+      body = `<h2 class="ph">Det har jeg gjort</h2><div class="pgrid">${this._ciTasks(key)
+        .map((t) => {
+          const on = done.has(t.id);
+          const pts = Number(t.points ?? 1);
+          return `<button class="ptile ${on ? "on" : ""}" data-ci="${esc(t.id)}" aria-pressed="${on}" aria-label="${esc(t.name)}"><ha-icon icon="${esc(t.icon || "mdi:star-outline")}"></ha-icon><span>${esc(t.name)}</span><b class="pstars">${'<ha-icon icon="mdi:star"></ha-icon>'.repeat(Math.min(pts, 5))}</b>${on ? `<i class="pcheck"><ha-icon icon="mdi:check-bold"></ha-icon></i>` : ""}</button>`;
+        })
+        .join("")}</div>`;
+      next = arrow;
+    } else if (pic && step === "done") {
+      const bal = this._ciPoints(key) || 0;
+      const sk = this._ciStreak(key);
+      body = `<div class="cwdone pdone"><ha-icon icon="mdi:party-popper"></ha-icon><h2>Godt gået, ${esc(pp ? pp.name : "")}!</h2>
+        <div class="pbig"><span><ha-icon icon="mdi:piggy-bank"></ha-icon><b>${bal}</b></span><span><ha-icon icon="mdi:fire"></ha-icon><b>${sk}</b></span></div></div>`;
+      next = `<button class="bdark big parrow" data-ciwclose aria-label="Færdig"><ha-icon icon="mdi:check-bold"></ha-icon></button>`;
+    } else if (step === "mood") {
       body = `<h2>Hvordan har du det, ${esc(pp ? pp.name : "")}?</h2>${this._ciMoodQs()
         .map((q) => `<div class="cwq"><div class="cwql">${q.q}</div><div class="cwopts">${q.opts
           .map(([ic, t], i) => `<button class="cwopt ${w.mood.v[q.id] === i + 1 ? "on" : ""}" data-ciwmood="${q.id}:${i + 1}" aria-pressed="${w.mood.v[q.id] === i + 1}"><ha-icon icon="${ic}"></ha-icon><span>${t}</span></button>`)
@@ -2117,7 +2274,7 @@ class Familietavle extends HTMLElement {
         ${nextRw ? `<div class="cwnext">${nextRw.points - bal} point til «${esc(nextRw.name)}»</div>` : this._ciRewards().length ? `<div class="cwnext">Du kan bruge dine point på en belønning!</div>` : ""}</div>`;
       next = `<button class="bdark big" data-ciwclose>Færdig</button>`;
     }
-    const back = w.i > 0 && step !== "done" ? `<button class="soft big" data-ciwback>Tilbage</button>` : "";
+    const back = w.i > 0 && step !== "done" ? (pic ? `<button class="soft big parrow" data-ciwback aria-label="Tilbage"><ha-icon icon="mdi:arrow-left-bold"></ha-icon></button>` : `<button class="soft big" data-ciwback>Tilbage</button>`) : "";
     return `<div class="overlay" data-ciwov><div class="modal ciwiz" role="dialog" aria-modal="true" aria-label="Tjek ind" style="--pc:${pp ? pp.color : "var(--accent)"}">
       <div class="cwtop"><div class="cwdots">${dots}</div><span>Trin ${w.i + 1} af ${steps.length}</span><button class="cwx" data-ciwclose aria-label="Luk"><ha-icon icon="mdi:close"></ha-icon></button></div>
       <div class="cwbody">${body}</div>
@@ -2421,9 +2578,9 @@ class Familietavle extends HTMLElement {
     };
     const unit = { days: ["dag", "dage"], weeks: ["uge", "uger"], months: ["måned", "måneder"], years: ["år", "år"] };
     const out = [];
-    for (const st of Object.values(this._hass.states)) {
+    for (const [eid, st] of Object.entries(this._hass.states)) {
       const a = st.attributes || {};
-      if (a.task_id == null || !a.frequency_type || a.is_active === false || !st.entity_id.startsWith("sensor.")) continue;
+      if (a.task_id == null || !a.frequency_type || a.is_active === false || !eid.startsWith("sensor.")) continue;
       const name = st.state && st.state !== "unknown" && st.state !== "unavailable" ? st.state : a.friendly_name || "";
       const due = a.next_due_date ? new Date(a.next_due_date) : null;
       const f = Number(a.frequency || 1);
@@ -2447,7 +2604,7 @@ class Familietavle extends HTMLElement {
       }
       if (ft === "once") continue;
       const ov = (this._yCfg().overrides || {})[name] || {};
-      out.push({ name, who: keyOf(a), months, text, day: due ? due.getDate() : null, labels: a.labels || [], ...ov });
+      out.push({ name, who: keyOf(a), months, text, day: due ? due.getDate() : null, labels: a.labels || [], id: a.task_id, due, ent: eid, ...ov });
     }
     return out.sort((x, y) => x.name.localeCompare(y.name, "da"));
   }
@@ -2537,11 +2694,28 @@ class Familietavle extends HTMLElement {
     return `<svg viewBox="-10 -10 1020 1020" class="ywheel" role="img" aria-label="Årshjul">${out}</svg>`;
   }
 
+  // Status/knap for en Donetick-opgave: "Klaret" når den er forfalden før "until", ellers næste dato.
+  _yAct(t, until) {
+    if (t.id == null || !t.due || !(this._chCfg() || {}).all) return "";
+    const today = startOfDay(new Date());
+    const loc = (this._chLocal || {})[String(t.id)];
+    if (loc && loc.at >= today) {
+      const p = this._person(loc.key);
+      return `<span class="ystat ok"><ha-icon icon="mdi:check"></ha-icon>${esc(p ? p.name : "Klaret")}</span>`;
+    }
+    if (this._chBusy === t.id) return `<span class="ystat">…</span>`;
+    if (t.due < until) return `<button class="ydone ${t.due < today ? "late" : ""}" data-ychok="${t.id}">Klaret</button>`;
+    return `<span class="ystat" title="Næste gang"><ha-icon icon="mdi:check"></ha-icon>${t.due.getDate()}. ${MONTHS[t.due.getMonth()].slice(0, 3)}${t.due.getFullYear() !== today.getFullYear() ? ` ${t.due.getFullYear()}` : ""}</span>`;
+  }
+
   _yMonthList(m) {
+    const now = new Date();
+    const y = m >= now.getMonth() ? now.getFullYear() : now.getFullYear() + 1;
+    const until = new Date(y, m + 1, 1);
     const list = this._yTasks().filter((t) => t.months.includes(m + 1)).sort((a, b) => (a.day || 99) - (b.day || 99));
     if (!list.length) return `<div class="empty">Ingen faste opgaver.</div>`;
     return `<div class="ylist">${list
-      .map((t) => `<div class="yrow ${t.suggestion ? "sug" : ""}"><span class="ydate">${t.day ? `${t.day}. ${MONTHS[m].slice(0, 3)}` : ""}</span><span class="yname">${esc(t.name)}</span><span class="ywhos">${this._yWho(t.who)}</span></div>`)
+      .map((t) => `<div class="yrow ${t.suggestion ? "sug" : ""}"><span class="ydate">${t.day ? `${t.day}. ${MONTHS[m].slice(0, 3)}` : ""}</span><span class="yname">${esc(t.name)}</span><span class="ywhos">${this._yWho(t.who)}</span>${this._yAct(t, until)}</div>`)
       .join("")}</div>`;
   }
 
@@ -2553,7 +2727,7 @@ class Familietavle extends HTMLElement {
     const rows = rh
       .map((t) => {
         const off = !this._yInSeason(t, cur + 1);
-        return `<div class="yrow ${t.suggestion ? "sug" : ""} ${off ? "off" : ""}"><span class="ywhos">${this._yWho(t.who)}</span><span class="yname">${esc(t.name)}</span><span class="yfreq">${esc(t.text || "")}</span></div>`;
+        return `<div class="yrow ${t.suggestion ? "sug" : ""} ${off ? "off" : ""}"><span class="ywhos">${this._yWho(t.who)}</span><span class="yname">${esc(t.name)}</span><span class="yfreq">${esc(t.text || "")}</span>${this._yAct(t, addDays(startOfDay(now), 3))}</div>`;
       })
       .join("");
     return `
@@ -2998,6 +3172,12 @@ class Familietavle extends HTMLElement {
         })
       );
     if (pageP) {
+      this.shadowRoot.querySelectorAll("[data-cimood]").forEach((b) => b.addEventListener("click", () => { this._ciOpen(pageP.key); if (this._ciw) { this._ciw.i = 0; this._render(); } }));
+      this.shadowRoot.querySelectorAll("[data-factnext]").forEach((b) => {
+        const go = () => { this._factI = ((this._factI || 0) + 1) % 3; this._render(); };
+        b.addEventListener("click", go);
+        b.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+      });
       this.shadowRoot.querySelectorAll("[data-rwopen]").forEach((b) => b.addEventListener("click", () => { this._rwOpen = pageP.key; this._render(); }));
       const ov = this.shadowRoot.querySelector("[data-rwclose]");
       if (ov) {
@@ -3748,6 +3928,40 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .modal.rwmodal > .mini { align-self:flex-end; }
 .col > .card.grow > .upcoming { flex:1 1 auto; }
 .col > .sk3card { flex:1 1 auto; }
+.ydone { flex:none; padding:5px 12px; border-radius:10px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:600 14px var(--bfont); cursor:pointer; }
+.ydone.late { border-color:#d64545; color:#d64545; }
+.ystat { flex:none; display:inline-flex; align-items:center; gap:3px; font-size:13px; font-weight:600; color:var(--muted); }
+.ystat ha-icon { --mdc-icon-size:15px; } .ystat.ok { color:#2c9a5a; }
+
+/* v1.31 billed-tjek ind, godt at vide, humør */
+.ph { text-align:center; }
+.pfaces { display:flex; justify-content:center; gap:14px; flex-wrap:wrap; margin:18px 0; }
+.pface { width:104px; height:104px; border-radius:50%; border:3px solid var(--line); background:var(--soft); color:var(--muted); cursor:pointer; --mdc-icon-size:72px; display:flex; align-items:center; justify-content:center; }
+.pface.on { border-color:var(--pc); background:color-mix(in srgb, var(--pc) 18%, var(--card)); color:var(--pc); transform:scale(1.06); }
+.pgrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:12px; margin-top:12px; }
+.ptile { position:relative; display:flex; flex-direction:column; align-items:center; gap:6px; padding:16px 8px 12px; border-radius:18px; border:3px solid var(--line); background:var(--soft); color:var(--text); cursor:pointer; font:600 14px var(--bfont); --mdc-icon-size:64px; text-align:center; }
+.ptile > ha-icon { color:var(--muted); }
+.ptile small { color:var(--muted); font-size:12px; font-weight:500; }
+.ptile.on { border-color:var(--pc); background:color-mix(in srgb, var(--pc) 14%, var(--card)); }
+.ptile.on > ha-icon { color:var(--pc); }
+.pstars { display:flex; gap:1px; --mdc-icon-size:18px; color:#e0a81c; }
+.pcheck { position:absolute; top:8px; right:8px; width:34px; height:34px; border-radius:50%; background:var(--pc); color:#fff; display:flex; align-items:center; justify-content:center; --mdc-icon-size:22px; }
+.phint { display:flex; justify-content:center; gap:6px; margin-top:12px; color:var(--muted); --mdc-icon-size:28px; }
+.parrow { min-width:96px; --mdc-icon-size:34px; display:inline-flex; align-items:center; justify-content:center; }
+.pbig { display:flex; justify-content:center; gap:36px; margin-top:10px; }
+.pbig span { display:flex; align-items:center; gap:8px; font:800 44px var(--hfont); --mdc-icon-size:52px; }
+.pbig span:first-child ha-icon { color:#e07aa8; } .pbig span:last-child ha-icon { color:#e0661c; }
+.col > .fcard { flex:0 0 auto; cursor:pointer; }
+.fbody { display:flex; gap:12px; align-items:flex-start; }
+.fico { flex:none; width:44px; height:44px; border-radius:50%; background:color-mix(in srgb, #f2c14e 35%, var(--card)); display:flex; align-items:center; justify-content:center; --mdc-icon-size:24px; color:#a8740a; }
+.fcat { font:700 12px var(--bfont); letter-spacing:.06em; text-transform:uppercase; color:var(--muted); }
+.ftxt { font-size:17px; font-weight:500; line-height:1.35; margin-top:2px; }
+.fdots { display:flex; gap:5px; margin-top:10px; } .fdots i { width:18px; height:5px; border-radius:3px; background:var(--line); } .fdots i.on { background:var(--accent); width:28px; }
+.fcard:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+.moodbtn { display:flex; align-items:center; gap:10px; width:100%; padding:7px 10px; margin-bottom:8px; border-radius:12px; border:1px dashed color-mix(in srgb, var(--pc) 45%, var(--line)); background:var(--card); color:var(--text); font:600 15px var(--bfont); cursor:pointer; text-align:left; --mdc-icon-size:24px; }
+.moodbtn ha-icon { color:var(--muted); }
+.moodbtn.set { border-style:solid; } .moodbtn.set ha-icon { color:var(--pc); }
+.moodbtn small { display:block; font-size:11px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); }
 
 `;
 
