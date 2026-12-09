@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.32.0";
+const FT_VERSION = "1.33.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -1011,6 +1011,30 @@ class Familietavle extends HTMLElement {
   }
 
   // Skema for de næste 3 skoledage, som kolonner.
+  // Små chips til forsidens I dag: S ✓ 7.38 / G ⌂ 14.02
+  _renderKgChips() {
+    const cfg = this._config.kommegaa || {};
+    const today = ymd(new Date());
+    return this._config.people
+      .filter((p) => cfg[p.key])
+      .map((p) => {
+        const st = this._st(cfg[p.key]);
+        if (!st || ["unknown", "unavailable"].includes(st.state)) return "";
+        const a = st.attributes;
+        if (a.updated && a.updated.slice(0, 10) !== today) return "";
+        const c = a.status_code;
+        let icon = "mdi:clock-outline", t = "", cls = "wait";
+        if (c === 3 || c === 5 || c === 7 || c === 4 || c === 6) { icon = "mdi:check-circle"; t = a.check_in ? this._hm2(a.check_in) : ""; cls = "in"; }
+        else if (c === 8) { icon = "mdi:home"; t = a.check_out ? this._hm2(a.check_out) : ""; cls = "out"; }
+        else if (c === 1) { icon = "mdi:thermometer"; t = "Syg"; cls = "sick"; }
+        else if (c === 2) { icon = "mdi:beach"; t = "Fri"; cls = "out"; }
+        else if (a.planned_in) t = this._hm2(a.planned_in);
+        const what = { in: "Kommet", out: "Gået", sick: "Syg", wait: "Ikke kommet" }[cls];
+        return `<span class="kgchip ${cls}" style="--c:${p.color}" title="${esc(p.name)}: ${what}${t && cls !== "sick" ? ` ${t}` : ""}"><b>${esc(p.key)}</b><ha-icon icon="${icon}"></ha-icon>${esc(t)}</span>`;
+      })
+      .join("");
+  }
+
   _renderSchool3(key) {
     const st = this._schoolSt(key);
     if (!st) return "";
@@ -1079,8 +1103,8 @@ class Familietavle extends HTMLElement {
       ? `<div class="rwweek"><span>Ugens point</span><b>${week} <small>/ ${goal}</small></b><div class="cibar"><i style="width:${Math.min(100, Math.round((week / goal) * 100))}%"></i></div></div>`
       : "";
     const txt = ready ? `${ready} ${ready === 1 ? "belønning" : "belønninger"} klar` : next ? `${next.points - bal} point til ${esc(next.name.charAt(0).toLowerCase() + next.name.slice(1))}` : "Se belønninger";
-    return `<div class="card rwmini"><div class="chead"><h2>Belønninger</h2><span class="sub"><ha-icon icon="mdi:piggy-bank-outline"></ha-icon> ${bal} point</span></div>${wk}
-      <button class="rwopen ${ready ? "ok" : ""}" data-rwopen><ha-icon icon="mdi:gift-outline"></ha-icon><span>${txt}</span><ha-icon icon="mdi:chevron-right"></ha-icon></button></div>`;
+    return `<div class="card rwmini wclick" data-rwopen role="button" tabindex="0" aria-label="Se belønninger"><div class="chead"><h2>Belønninger</h2><span class="sub"><ha-icon icon="mdi:piggy-bank-outline"></ha-icon> ${bal} point</span></div>${wk}
+      <div class="rwopen ${ready ? "ok" : ""}"><ha-icon icon="mdi:gift-outline"></ha-icon><span>${txt}</span></div></div>`;
   }
 
   _ciChoresBtn(key) {
@@ -1096,7 +1120,6 @@ class Familietavle extends HTMLElement {
     const ci = !!this._ciP(key);
     const school = !!this._schoolSt(key);
     const weather = `<div class="card wclick wsmall" data-openweather role="button" tabindex="0" aria-label="Åbn vejret">
-              <div class="chead"><h2>Vejret</h2><span class="mini">Mere ›</span></div>
               ${this._renderWeather()}
             </div>`;
     const adult = !school && !ci;
@@ -1252,7 +1275,7 @@ class Familietavle extends HTMLElement {
     }
     const days = (this._forecast || []).slice(1, 4);
     const today = (this._forecast || [])[0];
-    return `<div class="wnow">
+    return `<div class="wrow"><div class="wnow">
         <ha-icon class="wicon" icon="${WEATHER_ICON[s.state] || "mdi:weather-cloudy"}"></ha-icon>
         <div class="wtemp">${a.temperature != null ? Math.round(a.temperature) : "–"}°</div>
         <div class="wdesc">
@@ -1270,7 +1293,7 @@ class Familietavle extends HTMLElement {
             <div class="wdt">${Math.round(f.temperature)}° / ${Math.round(f.templow)}°</div>
           </div>`;
         })
-        .join("")}</div>`;
+        .join("")}</div></div>`;
   }
 
   // Vind i m/s uanset enhed fra integrationen.
@@ -1663,7 +1686,7 @@ class Familietavle extends HTMLElement {
     const cheap = fut.length ? fut.reduce((m, r) => (r.p < m.p ? r : m)) : null;
     const bars = rows.map((r, i) => `<div class="bar ${i < nowIdx ? "past" : ""} ${i === nowIdx ? "now" : ""}"><i style="height:${Math.max(4, (r.p / hi) * 100)}%;background:${this._priceColor(r.p, lo, hi)}"></i></div>`).join("");
     return `<button class="card mini-price" data-page="energy">
-      <div class="chead"><h2>Elpris</h2><span class="sub">Energi ›</span></div>
+      <div class="chead"><h2>Elpris</h2></div>
       <div class="mp-row"><div class="pbig sm" style="color:${this._priceColor(cur, lo, hi)}">${this._kr(cur)}<small>kr./kWh</small></div>
       ${cheap ? `<div class="mp-cheap">Billigst resten af dagen<b>kl. ${hm(cheap.t)} · ${this._kr(cheap.p)} kr.</b></div>` : ""}</div>
       <div class="chart minichart">${this._kLines(hi)}${bars}</div>
@@ -3061,7 +3084,7 @@ class Familietavle extends HTMLElement {
     const mainHome = `
           <section class="col">
             <div class="card grow">
-              <div class="chead"><h2>I dag</h2><span class="sub">${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTH_SHORT[now.getMonth()]}</span></div>
+              <div class="chead"><h2>I dag</h2><span class="kgchips">${this._renderKgChips()}</span><span class="sub">${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTH_SHORT[now.getMonth()]}</span></div>
               ${this._renderPresence(now)}
               ${this._renderMessage()}
               <div class="people">${this._renderToday(today)}</div>
@@ -3077,7 +3100,6 @@ class Familietavle extends HTMLElement {
           </section>
           <section class="col">
             <div class="card wclick" data-openweather role="button" tabindex="0" aria-label="Åbn vejret">
-              <div class="chead"><h2>Vejret</h2><span class="mini">Mere ›</span></div>
               ${this._renderWeather()}
             </div>
             ${this._renderChores(null)}
@@ -3822,7 +3844,7 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .star ha-icon { color:var(--accent); }
 .cicard { min-height:0; }
 .chcard { flex:1 1 0; min-height:150px; display:flex; flex-direction:column; }
-.col > .mini-price { flex:0 0 300px; }
+.col > .mini-price { flex:0 0 230px; }
 .chrow { display:flex; align-items:center; gap:10px; padding:6px 4px; border-bottom:1px solid var(--line); }
 .chrow.late { background:repeating-linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, transparent) 0 10px, transparent 10px 20px); border-radius:10px; }
 .chrow.busy { opacity:.5; }
@@ -3989,6 +4011,23 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .pchart .bar:focus-visible { outline:2px solid var(--accent); }
 .seltag { position:absolute; top:-22px; left:50%; transform:translateX(-50%); font-size:12px; font-weight:600; background:var(--text); color:var(--card); border-radius:7px; padding:2px 7px; white-space:nowrap; z-index:2; }
 .seltag.l { left:0; transform:none; } .seltag.r { left:auto; right:0; transform:none; }
+
+/* v1.33 kompakt vejr, ens klik, komme/gå-chips */
+.wrow { display:flex; align-items:center; gap:16px; }
+.wrow .wnow { flex:none; gap:10px; }
+.wrow .wicon { --mdc-icon-size:46px; }
+.wrow .wtemp { font-size:46px; }
+.wrow .wdays { flex:1; margin-top:0; gap:6px; min-width:0; }
+.wrow .wday { padding:6px 4px; }
+.card.wclick { padding-top:14px; padding-bottom:14px; }
+@media (max-width: 1100px) { .wrow { flex-wrap:wrap; } .wrow .wdays { flex-basis:100%; } }
+.mini-price .chead { margin-bottom:2px; }
+.mini-price .pbig.sm { font-size:44px; }
+.chead:has(.kgchips) { align-items:center; }
+.kgchips { display:flex; gap:6px; margin-left:10px; margin-right:auto; flex-wrap:wrap; }
+.kgchip { display:inline-flex; align-items:center; gap:4px; padding:3px 9px 3px 3px; border-radius:999px; background:color-mix(in srgb, var(--c) 12%, var(--card)); font:700 14px var(--bfont); font-variant-numeric:tabular-nums; color:var(--text); --mdc-icon-size:17px; }
+.kgchip b { width:22px; height:22px; border-radius:50%; background:var(--c); color:#fff; display:inline-flex; align-items:center; justify-content:center; font:800 13px var(--hfont); }
+.kgchip.in ha-icon { color:#2c9a5a; } .kgchip.out ha-icon { color:var(--muted); } .kgchip.sick ha-icon { color:#d64545; } .kgchip.wait ha-icon { color:var(--muted); }
 
 `;
 
