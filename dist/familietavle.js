@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.31.0";
+const FT_VERSION = "1.32.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -1594,6 +1594,14 @@ class Familietavle extends HTMLElement {
     return `hsl(${Math.round(125 * (1 - t))} 62% 46%)`;
   }
 
+  // Vandrette linjer ved hver hele krone (uden tal).
+  _kLines(hi) {
+    if (!(hi > 1)) return "";
+    let out = "";
+    for (let k = 1; k <= Math.floor(hi); k++) out += `<b style="bottom:${(k / hi) * 100}%"></b>`;
+    return `<div class="klines" aria-hidden="true">${out}</div>`;
+  }
+
   _renderPrice() {
     const cfg = this._config.energy || {};
     const st = this._st(cfg.price);
@@ -1614,7 +1622,10 @@ class Familietavle extends HTMLElement {
       .map((r, i) => {
         const h = hi > 0 ? Math.max(3, (r.p / hi) * 100) : 0;
         const lbl = r.t.getMinutes() === 0 && r.t.getHours() % (rows.length > 30 * perHour ? 6 : 3) === 0 ? `<span class="bl">${r.t.getHours() === 0 && i > 0 ? DAY_SHORT[r.t.getDay()] : pad(r.t.getHours())}</span>` : "";
-        return `<div class="bar ${i < nowIdx ? "past" : ""} ${i === nowIdx ? "now" : ""}" title="${hm(r.t)} ${this._kr(r.p)} kr."><i style="height:${h}%;background:${this._priceColor(r.p, lo, hi)}"></i>${i === nowIdx ? '<span class="nowtag">Nu</span>' : ""}${lbl}</div>`;
+        const sel = this._pSel === r.t.getTime();
+        const edge = i < 3 ? "l" : i > rows.length - 4 ? "r" : "";
+        const tag = sel ? `<span class="seltag ${edge}">kl. ${pad(r.t.getHours())}${r.t.getMinutes() ? `.${pad(r.t.getMinutes())}` : ""} · <b>${this._kr(r.p)} kr.</b></span>` : i === nowIdx ? '<span class="nowtag">Nu</span>' : "";
+        return `<div class="bar ${i < nowIdx ? "past" : ""} ${i === nowIdx ? "now" : ""} ${sel ? "sel" : ""}" data-pbar="${r.t.getTime()}" role="button" tabindex="0" aria-label="${DAY_LONG[r.t.getDay()]} kl. ${hm(r.t)}: ${this._kr(r.p)} kr." title="${hm(r.t)} ${this._kr(r.p)} kr."><i style="height:${h}%;background:${this._priceColor(r.p, lo, hi)}"></i>${tag}${lbl}</div>`;
       })
       .join("");
     const mm = (m) => (m && m.price != null ? `${this._kr(Number(m.price) + this._extra())} <small>kl. ${pad(new Date(m.hour).getHours())}</small>` : "–");
@@ -1631,7 +1642,7 @@ class Familietavle extends HTMLElement {
           ${cheapest ? `<div class="pstat good"><span>Billigst herfra</span><b>${dayLbl(cheapest.t)}kl. ${hm(cheapest.t)} · ${this._kr(cheapest.p)}</b></div>` : ""}
         </div>
       </div>
-      <div class="chart">${bars}</div>
+      <div class="chart pchart">${this._kLines(hi)}${bars}</div>
     </div>`;
   }
 
@@ -1655,7 +1666,7 @@ class Familietavle extends HTMLElement {
       <div class="chead"><h2>Elpris</h2><span class="sub">Energi ›</span></div>
       <div class="mp-row"><div class="pbig sm" style="color:${this._priceColor(cur, lo, hi)}">${this._kr(cur)}<small>kr./kWh</small></div>
       ${cheap ? `<div class="mp-cheap">Billigst resten af dagen<b>kl. ${hm(cheap.t)} · ${this._kr(cheap.p)} kr.</b></div>` : ""}</div>
-      <div class="chart minichart">${bars}</div>
+      <div class="chart minichart">${this._kLines(hi)}${bars}</div>
     </button>`;
   }
 
@@ -3158,6 +3169,11 @@ class Familietavle extends HTMLElement {
       const t = this.shadowRoot.querySelector("[data-ytoday]");
       if (t) t.addEventListener("click", () => pick(null));
     }
+    this.shadowRoot.querySelectorAll("[data-pbar]").forEach((b) => {
+      const go = () => { const t = Number(b.getAttribute("data-pbar")); this._pSel = this._pSel === t ? null : t; this._render(); };
+      b.addEventListener("click", go);
+      b.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+    });
     if (pageP)
       this.shadowRoot.querySelectorAll("[data-cin]").forEach((b) =>
         b.addEventListener("click", () => ((this._ciCfg() || {}).wizard === false ? this._ciCheckIn(pageP.key) : this._ciOpen(pageP.key)))
@@ -3962,6 +3978,17 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .moodbtn ha-icon { color:var(--muted); }
 .moodbtn.set { border-style:solid; } .moodbtn.set ha-icon { color:var(--pc); }
 .moodbtn small { display:block; font-size:11px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); }
+
+/* v1.32 elpris: kronelinjer + valgt time */
+.klines { position:absolute; left:0; right:0; top:22px; bottom:22px; pointer-events:none; }
+.minichart .klines { top:10px; bottom:0; }
+.klines b { position:absolute; left:0; right:0; height:0; border-top:1px dashed color-mix(in srgb, var(--muted) 45%, transparent); }
+.chart > .bar { z-index:1; }
+.pchart .bar { cursor:pointer; }
+.pchart .bar.sel i { outline:2px solid var(--accent); outline-offset:1px; }
+.pchart .bar:focus-visible { outline:2px solid var(--accent); }
+.seltag { position:absolute; top:-22px; left:50%; transform:translateX(-50%); font-size:12px; font-weight:600; background:var(--text); color:var(--card); border-radius:7px; padding:2px 7px; white-space:nowrap; z-index:2; }
+.seltag.l { left:0; transform:none; } .seltag.r { left:auto; right:0; transform:none; }
 
 `;
 
