@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.37.0";
+const FT_VERSION = "1.38.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -1203,8 +1203,11 @@ class Familietavle extends HTMLElement {
     const qs = this._ciMoodQs();
     if (r.last === ymd(new Date()) && m.set && !m.hide && m.v.some((x) => x)) {
       const face = m.v[0] ? qs[0].opts[m.v[0] - 1] : null;
-      const parts = m.v.map((v, k) => (v ? qs[k].opts[v - 1][1] : null)).filter(Boolean);
-      return `<button class="moodbtn set" data-cimood><ha-icon icon="${face ? face[0] : "mdi:emoticon-outline"}"></ha-icon><span><small>Sådan har jeg det</small>${esc(parts.join(" · "))}</span></button>`;
+      const lbl = ["Humør", "Travlhed", "Overskud"];
+      const parts = m.v
+        .map((v, k) => (v && qs[k] ? `<span class="moodpart"><ha-icon icon="${qs[k].opts[v - 1][0]}"></ha-icon><span><em>${esc(qs[k].short || lbl[k] || "")}</em>${esc(qs[k].opts[v - 1][1])}</span></span>` : ""))
+        .join("");
+      return `<button class="moodbtn set" data-cimood><span class="moodwrap"><small>Sådan har jeg det</small><span class="moodparts">${parts}</span></span></button>`;
     }
     return `<button class="moodbtn" data-cimood><ha-icon icon="mdi:emoticon-outline"></ha-icon><span>Sådan har jeg det</span></button>`;
   }
@@ -3202,7 +3205,7 @@ class Familietavle extends HTMLElement {
 
     this.shadowRoot.innerHTML = `
       <style>${STYLE}</style>
-      <div class="wrap ${dark ? "dark" : "light"}">
+      <div class="wrap ${dark ? "dark" : "light"} ${this._config.font === "classic" ? "classic" : ""}">
         <header class="${!isCal && !isSub && !pageP ? "top" : ""}"${pageP ? ` style="--pc:${pageP.color}"` : ""}>
           ${headerLeft}
           ${isCal || isSub ? "" : pageP ? banner : `<div class="bannerrow">${banner}${wasteB}</div>`}
@@ -3420,15 +3423,26 @@ class Familietavle extends HTMLElement {
   }
 }
 
+// Skrift med tydelig forskel på I, l og 1 (også i fed). config font: classic giver den gamle Barlow/Saira.
+(() => {
+  if (document.getElementById("ft-font")) return;
+  const l = document.createElement("link");
+  l.id = "ft-font";
+  l.rel = "stylesheet";
+  l.href = "https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;500;600;700;800&display=swap";
+  document.head.appendChild(l);
+})();
+
 const STYLE = `
 :host { display:block; }
 * { box-sizing:border-box; }
 .wrap {
   --bg:#f3efe8; --card:#fffdf9; --line:#e6e0d6; --text:#1d1b18; --muted:#8a8378; --soft:#f6f1e7;
-  --accent:#e7b94c; --accentbg:#fbf0d3; --hfont:'Saira Condensed','Arial Narrow',sans-serif; --bfont:Barlow,system-ui,sans-serif;
+  --accent:#e7b94c; --accentbg:#fbf0d3; --hfont:'Atkinson Hyperlegible Next','Saira Condensed',system-ui,sans-serif; --bfont:'Atkinson Hyperlegible Next',Barlow,system-ui,sans-serif;
   background:var(--bg); color:var(--text); font-family:var(--bfont);
   height:100vh; display:flex; flex-direction:column; padding:18px 18px 18px 22px; gap:16px; overflow:hidden;
 }
+.wrap.classic { --hfont:'Saira Condensed','Arial Narrow',sans-serif; --bfont:Barlow,system-ui,sans-serif; }
 .wrap.dark { --bg:#141311; --card:#1f1d1a; --line:#2e2b27; --text:#efeae2; --muted:#9a9286; --soft:#26231f; --accentbg:#3a321f; }
 header { display:flex; align-items:center; gap:22px; }
 .clock { font-family:var(--hfont); font-weight:800; font-size:64px; line-height:1; letter-spacing:-0.01em; }
@@ -4107,6 +4121,11 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .moodbtn { display:flex; align-items:center; gap:10px; width:100%; padding:7px 10px; margin-bottom:8px; border-radius:12px; border:1px dashed color-mix(in srgb, var(--pc) 45%, var(--line)); background:var(--card); color:var(--text); font:600 15px var(--bfont); cursor:pointer; text-align:left; --mdc-icon-size:24px; }
 .moodbtn ha-icon { color:var(--muted); }
 .moodbtn.set { border-style:solid; } .moodbtn.set ha-icon { color:var(--pc); }
+.moodwrap { display:flex; flex-direction:column; gap:4px; width:100%; }
+.moodparts { display:flex; gap:14px; flex-wrap:wrap; }
+.moodpart { display:flex; align-items:center; gap:6px; --mdc-icon-size:22px; }
+.moodpart > span { display:flex; flex-direction:column; line-height:1.15; font-weight:700; }
+.moodpart em { font-style:normal; font-size:11px; font-weight:600; color:var(--muted); }
 .moodbtn small { display:block; font-size:11px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); }
 
 /* v1.32 elpris: kronelinjer + valgt time */
