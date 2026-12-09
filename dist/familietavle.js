@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.41.0";
+const FT_VERSION = "1.42.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -3257,6 +3257,18 @@ class Familietavle extends HTMLElement {
     const prevInput = this.shadowRoot.getElementById("shopinput");
     const keepVal = prevInput ? prevInput.value : "";
     const keepFocus = prevInput && this.shadowRoot.activeElement === prevInput;
+    // v1.42: bevar scroll-positionen i lister og popups, når kortet tegnes om (fx efter tryk på en opgave på mobilen).
+    const scrollKey = (el) => el.tagName + "." + el.className;
+    const kept = [];
+    const seenK = new Map();
+    this.shadowRoot.querySelectorAll("*").forEach((el) => {
+      const k = scrollKey(el);
+      const n = seenK.get(k) || 0;
+      seenK.set(k, n + 1);
+      if (el.scrollTop > 0 || el.scrollLeft > 0) kept.push([k, n, el.scrollTop, el.scrollLeft]);
+    });
+    const samePage = this._renderedPage === (this._page || null);
+    const winY = window.scrollY;
 
     this.shadowRoot.innerHTML = `
       <style>${STYLE}</style>
@@ -3327,6 +3339,23 @@ class Familietavle extends HTMLElement {
     );
     if (this._shopOpen) this._bindShopping(keepVal, keepFocus);
     this._bindMsg(msgFocus);
+    if (samePage) {
+      if (kept.length) {
+        const idx = new Map();
+        this.shadowRoot.querySelectorAll("*").forEach((el) => {
+          const k = scrollKey(el);
+          const n = idx.get(k) || 0;
+          idx.set(k, n + 1);
+          const hit = kept.find((x) => x[0] === k && x[1] === n);
+          if (hit) {
+            el.scrollTop = hit[2];
+            el.scrollLeft = hit[3];
+          }
+        });
+      }
+      if (Math.abs(window.scrollY - winY) > 2) window.scrollTo(0, winY);
+    }
+    this._renderedPage = this._page || null;
     this.shadowRoot.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => this._openPage(b.getAttribute("data-page"))));
     if (isHouse) this._bindHouse();
     if (isMusic) this._bindMusic();
