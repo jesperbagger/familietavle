@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.20.0";
+const FT_VERSION = "1.21.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -867,7 +867,7 @@ class Familietavle extends HTMLElement {
     const soc = this._num(c.battery);
     const range = this._num(c.range);
     const charging = this._isCharging(c);
-    if (soc == null && c.status && /waiting/i.test(this._st(c.status)?.state || ""))
+    if (soc == null && c.status && /waiting|empty_snapshots/i.test(this._st(c.status)?.state || ""))
       return `<button class="qchip-top" data-page="energy"><ha-icon icon="mdi:car-side"></ha-icon><div><b>–</b><span>${esc(c.name || "Bil")} · venter på data</span></div></button>`;
     return `<button class="qchip-top" data-page="energy"><ha-icon icon="${charging ? "mdi:car-electric" : "mdi:car-side"}"></ha-icon>
       <div><b>${soc ?? "–"} %</b><span>${esc(c.name || "Bil")}${range != null ? ` · ${Math.round(range)} km` : ""}${charging ? " · lader" : ""}</span></div></button>`;
@@ -896,7 +896,7 @@ class Familietavle extends HTMLElement {
     const lockSt = this._st(c.lock);
     const locked = lockSt ? (lockSt.attributes.device_class === "lock" || c.lock_off_is_locked ? lockSt.state === "off" : lockSt.state === "on") : false;
     const stat = c.status ? s(c.status) : null;
-    const waiting = stat && /waiting/i.test(stat) && soc == null;
+    const waiting = stat && /waiting|empty_snapshots/i.test(stat) && soc == null;
     const fact = (icon, label, val, warn) => `<div class="fact ${warn ? "warn" : ""}"><ha-icon icon="${icon}"></ha-icon><div><span>${label}</span><b>${esc(val)}</b></div></div>`;
     if (waiting)
       return `<div class="card">
@@ -1369,9 +1369,51 @@ class Familietavle extends HTMLElement {
     return this._config.year || {};
   }
 
+  _yDonetick() {
+    // opgave-sensorer fra Donetick-integrationen (attributter task_id + frequency_type)
+    if (!this._hass || this._yCfg().donetick === false) return [];
+    const users = (this._chCfg() || {}).users || this._yCfg().users || {};
+    const keyOf = (a) => {
+      const k = users[a.assigned_to_user_id] || users[String(a.assigned_to_user_id)];
+      if (k) return [k];
+      const p = this._config.people.find((x) => a.assigned_to && x.name.toLowerCase() === String(a.assigned_to).toLowerCase());
+      return p ? [p.key] : [];
+    };
+    const unit = { days: ["dag", "dage"], weeks: ["uge", "uger"], months: ["måned", "måneder"], years: ["år", "år"] };
+    const out = [];
+    for (const st of Object.values(this._hass.states)) {
+      const a = st.attributes || {};
+      if (a.task_id == null || !a.frequency_type || a.is_active === false || !st.entity_id.startsWith("sensor.")) continue;
+      const name = st.state && st.state !== "unknown" && st.state !== "unavailable" ? st.state : a.friendly_name || "";
+      const due = a.next_due_date ? new Date(a.next_due_date) : null;
+      const f = Number(a.frequency || 1);
+      const ft = a.frequency_type, it = a.interval_type;
+      let months = null, text = "";
+      if (ft === "yearly" || (ft === "interval" && it === "years")) {
+        if (due) months = [due.getMonth() + 1];
+        text = ft === "yearly" || f === 1 ? "Hvert år" : `Hvert ${f}. år`;
+      } else if (ft === "interval" && it === "months" && f >= 2) {
+        if (due) {
+          months = [];
+          for (let k = 0; k < 12; k += f) months.push(((due.getMonth() + k) % 12) + 1);
+        }
+        text = `Hver ${f}. måned`;
+      } else if (ft === "interval") {
+        const u = unit[it] || ["gang", "gange"];
+        text = f === 1 ? `Hver ${u[0]}` : `Hver ${f}. ${u[0]}`;
+      } else {
+        text = { daily: "Hver dag", weekly: "Hver uge", monthly: "Hver måned", days_of_the_week: "Faste ugedage", day_of_the_month: "Fast dato hver måned", adaptive: "Efter behov", once: due ? `Én gang · ${due.getDate()}. ${MONTHS[due.getMonth()].slice(0, 3)}` : "Én gang" }[ft] || ft;
+      }
+      if (ft === "once") continue;
+      out.push({ name, who: keyOf(a), months, text, labels: a.labels || [] });
+    }
+    return out.sort((x, y) => x.name.localeCompare(y.name, "da"));
+  }
+
   _yTasks() {
     // [{ name, months:[1..12], who:[keys], suggestion }]
-    return (this._yCfg().tasks || []).map((t) => ({ ...t, months: (t.months || []).map(Number), who: [].concat(t.who || []) }));
+    const own = (this._yCfg().tasks || []).map((t) => ({ ...t, months: (t.months || []).map(Number), who: [].concat(t.who || []) }));
+    return [...this._yDonetick().filter((t) => t.months), ...own];
   }
 
   _ySeasons() {
@@ -1379,7 +1421,8 @@ class Familietavle extends HTMLElement {
   }
 
   _yRhythm() {
-    return (this._yCfg().rhythm || []).map((t) => ({ ...t, who: [].concat(t.who || []) }));
+    const own = (this._yCfg().rhythm || []).map((t) => ({ ...t, who: [].concat(t.who || []) }));
+    return [...this._yDonetick().filter((t) => !t.months), ...own];
   }
 
   _yInSeason(t, m) {
