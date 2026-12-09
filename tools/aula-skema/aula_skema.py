@@ -7,9 +7,11 @@ Indstillinger læses fra miljøet (sættes i /etc/aula-skema/skema.env):
   HA_URL        Home Assistant-adressen, fx https://xxxx.ui.nabu.casa
   HA_TOKEN      Langtidsholdbart adgangstoken fra HA (Profil > Sikkerhed)
   AULA_MCP_URL  Standard http://127.0.0.1:7878/mcp
-  SKEMA_BOERN   Valgfri: "navn=profilId,navn=profilId". Uden den tages alle børn med deres fornavn.
+  SKEMA_BOERN     Valgfri: "navn=profilId,navn=profilId". Uden den tages alle børn med deres fornavn.
+  KOMMEGAA_BOERN  Valgfri: børn til komme/gå, samme format. Uden den bruges SKEMA_BOERN.
 
-Hver sensor hedder sensor.skoleskema_<navn> og har attributten lessons med denne og næste uges timer.
+sensor.skoleskema_<navn> har attributten lessons med denne og næste uges timer.
+sensor.kommegaa_<navn> har dagens komme/gå-status (Kommet, Gået, Syg …) og tider.
 """
 import json
 import os
@@ -112,6 +114,58 @@ def publish(name, child_name, state, lessons, status, msg=""):
     ha("POST", f"states/{eid}", {"state": state, "attributes": attrs})
 
 
+STATUS = {0: "Ikke kommet", 1: "Syg", 2: "Fri", 3: "Kommet", 4: "På tur", 5: "Sover", 6: "Fritidsaktivitet", 7: "Kommet", 8: "Gået"}
+
+
+def parse_map(var):
+    out = {}
+    for part in filter(None, (os.environ.get(var) or "").split(",")):
+        k, _, v = part.partition("=")
+        if v.strip().isdigit():
+            out[int(v)] = slug(k)
+    return out
+
+
+def hhmm(t):
+    return t[:5] if t else ""
+
+
+def kommegaa(m, tools, kids):
+    t_pres = next((t for t in tools if re.search(r"presence.?today", t)), None)
+    t_ctx = next((t for t in tools if re.search(r"notifications", t)), None)
+    if not t_pres or not kids:
+        return
+    try:
+        data = m.tool(t_pres, {"childIds": list(kids)})
+    except Exception:
+        # Ældre aula-mcp sætter ikke profilkonteksten før presence-kald (Aula svarer 403).
+        # Et notifikationskald sætter den, og så virker presence bagefter.
+        if not t_ctx:
+            raise
+        m.tool(t_ctx, {})
+        data = m.tool(t_pres, {"childIds": list(kids)})
+    for d in data or []:
+        pid = (d.get("institutionProfile") or {}).get("id")
+        name = kids.get(pid)
+        if not name:
+            continue
+        st = STATUS.get(d.get("status"), "Ukendt")
+        attrs = {
+            "friendly_name": f"Komme/gå {name.capitalize()}",
+            "icon": "mdi:human-child",
+            "status_code": d.get("status"),
+            "check_in": hhmm(d.get("checkInTime")),
+            "check_out": hhmm(d.get("checkOutTime")),
+            "planned_in": "" if d.get("isDefaultEntryTime") else hhmm(d.get("entryTime")),
+            "planned_out": "" if d.get("isDefaultExitTime") else hhmm(d.get("exitTime")),
+            "exit_with": d.get("exitWith") or "",
+            "comment": d.get("comment") or "",
+            "updated": datetime.now(TZ).isoformat(timespec="minutes"),
+        }
+        ha("POST", f"states/sensor.kommegaa_{name}", {"state": st, "attributes": attrs})
+        print(f"{name}: komme/gå {st}")
+
+
 def main():
     if not HA_URL or not HA_TOKEN:
         sys.exit("HA_URL og HA_TOKEN skal være sat (se /etc/aula-skema/skema.env).")
@@ -123,11 +177,8 @@ def main():
     if not t_disc or not t_cal:
         sys.exit(f"Fandt ikke Aula-værktøjerne. Har: {tools}")
 
-    wanted = {}
-    for part in filter(None, (os.environ.get("SKEMA_BOERN") or "").split(",")):
-        k, _, v = part.partition("=")
-        if v.strip().isdigit():
-            wanted[int(v)] = slug(k)
+    wanted = parse_map("SKEMA_BOERN")
+    kg = parse_map("KOMMEGAA_BOERN") or dict(wanted)
 
     try:
         man = m.tool(t_disc, {})
@@ -137,6 +188,12 @@ def main():
         raise
 
     children = [(c["id"], c.get("name", "")) for c in man.get("children", [])]
+    if not kg:
+        kg = {pid: slug(nm) for pid, nm in children}
+    try:
+        kommegaa(m, tools, kg)
+    except Exception as e:
+        print(f"komme/gå: fejl: {e}", file=sys.stderr)
     if wanted:
         children = [(pid, nm) for pid, nm in children if pid in wanted]
     today = datetime.now(TZ).date().isoformat()

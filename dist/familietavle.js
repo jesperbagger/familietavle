@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.28.0";
+const FT_VERSION = "1.29.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -879,6 +879,33 @@ class Familietavle extends HTMLElement {
       else out.push({ ...sl, t: [...sl.t], x: [...sl.x] });
     }
     return out;
+  }
+
+  _renderKommeGaa(key) {
+    const ent = (this._config.kommegaa || {})[key];
+    const st = ent && this._st(ent);
+    if (!st || ["unknown", "unavailable"].includes(st.state)) return "";
+    const a = st.attributes;
+    if (a.updated && a.updated.slice(0, 10) !== ymd(new Date())) return "";
+    const t = (x) => (x ? this._hm2(x) : "");
+    const where = this._schoolSt(key) ? "skole" : "institution";
+    let icon = "mdi:account-clock-outline";
+    let txt = esc(st.state);
+    const code = a.status_code;
+    if (code === 3 || code === 7 || code === 5) {
+      icon = "mdi:account-check-outline";
+      txt = `Kommet${a.check_in ? ` kl. ${t(a.check_in)}` : ""}`;
+    } else if (code === 8) {
+      icon = "mdi:home-account";
+      txt = `Gået${a.check_out ? ` kl. ${t(a.check_out)}` : ""}`;
+    } else if (code === 1) {
+      icon = "mdi:thermometer";
+      txt = "Meldt syg i dag";
+    } else if (code === 0) {
+      txt = `Ikke kommet${a.planned_in ? ` · forventes ${t(a.planned_in)}` : ""}`;
+    } else if (code === 4) icon = "mdi:bus-school";
+    const pick = code !== 8 && code !== 1 && (a.planned_out || a.exit_with) ? ` · hentes${a.planned_out ? ` ${t(a.planned_out)}` : ""}${a.exit_with ? ` af ${esc(a.exit_with)}` : ""}` : "";
+    return `<div class="kgpill k${code}" title="Komme/gå fra Aula (${where})"><ha-icon icon="${icon}"></ha-icon><span>${txt}${pick}</span></div>`;
   }
 
   _renderSchool(key) {
@@ -2765,6 +2792,7 @@ class Familietavle extends HTMLElement {
             </div>`}
             <div class="card grow">
               <div class="chead"><h2>Mine aftaler i dag</h2></div>
+              ${this._renderKommeGaa(pageP.key)}
               ${this._renderPresence(now, pageP.key)}
               ${this._renderMessage()}
               ${this._renderQuote()}
@@ -3366,6 +3394,10 @@ main.yearmain { grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr
 /* Tjek ind-status på forsiden */
 .cist { display:inline-flex; align-items:center; gap:3px; font:600 12px var(--bfont); color:#2c9a5a; margin-left:6px; --mdc-icon-size:16px; }
 .cist.no { color:var(--muted); } .cist.mood { color:var(--text); } .cist.cant { color:#d64545; }
+/* Komme/gå */
+.kgpill { display:flex; align-items:center; gap:10px; padding:9px 12px; border-radius:12px; background:var(--soft); margin-bottom:10px; font-weight:600; }
+.kgpill ha-icon { --mdc-icon-size:22px; color:#2c9a5a; }
+.kgpill.k8 ha-icon { color:var(--muted); } .kgpill.k1 ha-icon { color:#d64545; } .kgpill.k0 ha-icon { color:var(--muted); }
 /* Skema */
 .col > .skcard { flex:0 0 auto; }
 .skrow { display:flex; align-items:center; gap:10px; padding:5px 8px; border-radius:8px; }
