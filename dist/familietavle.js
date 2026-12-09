@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.42.0";
+const FT_VERSION = "1.43.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -427,7 +427,29 @@ class Familietavle extends HTMLElement {
     const end = addDays(today, Math.max((c.days_ahead || 30) + 1, (c.calendar_weeks || 6) * 7 + 1));
     const sources = [c.family_calendar, c.birthday_calendar, c.holiday_calendar, ...c.people.map((p) => p.calendar).filter(Boolean)];
     const results = await Promise.all(sources.map((src) => this._fetch(src, monday, end).then((list) => list.map((r) => this._classify(r, src)))));
-    this._events = [...results.flat().filter(Boolean), ...this._birthdayEvents(monday, end)].sort((a, b) => a.start - b.start || (b.allDay - a.allDay));
+    // v1.43: private kalendere, hvor kun aftaler med bestemte præfikser (fx "JB") kommer med. Resten forbliver private.
+    const filt = await Promise.all(
+      (c.filtered_calendars || []).filter((f) => f && f.entity).map((f) => {
+        const pre = (f.prefixes || []).map((x) => String(x).toLowerCase());
+        return this._fetch(f.entity, monday, end).then((list) =>
+          list
+            .filter((r) => {
+              const m = String(r.summary || "").trim().match(/^([\p{L}]+)/u);
+              return m && pre.includes(m[1].toLowerCase());
+            })
+            .map((r) => this._classify(r, f.entity))
+        );
+      })
+    );
+    const seenEv = new Set();
+    const all = [...results.flat(), ...filt.flat()].filter((e) => {
+      if (!e) return false;
+      const k = e.title.toLowerCase() + "|" + e.start.getTime() + "|" + e.people.join(",");
+      if (seenEv.has(k)) return false;
+      seenEv.add(k);
+      return true;
+    });
+    this._events = [...all, ...this._birthdayEvents(monday, end)].sort((a, b) => a.start - b.start || (b.allDay - a.allDay));
     this._loadedDay = today.getTime();
     this._render();
   }
