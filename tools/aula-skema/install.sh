@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installerer aula-skema på en server, der allerede kører aula-mcp (fx Aula-huskeliste).
-# Henter skoleskemaet hver halve time og sender det til Home Assistant som sensor.skoleskema_<navn>.
+# Henter skoleskema og komme/gå fra Aula og sender dem til Home Assistant (sensor.skoleskema_<navn>, sensor.kommegaa_<navn>).
 #
 # Kør på serveren:
 #   curl -fsSL https://raw.githubusercontent.com/jesperbagger/familietavle/main/tools/aula-skema/install.sh | sudo bash
@@ -91,7 +91,7 @@ systemctl enable --now aula-skema.timer >/dev/null
 echo "==> Første kørsel"
 if systemctl start aula-skema.service; then
   journalctl -u aula-skema -n 5 --no-pager -o cat
-  echo; echo "Færdig. Skemaet opdateres hver halve time. Se status: systemctl status aula-skema.timer"
+  echo; echo "Færdig. Opdateres hvert 10. min kl. 6-18, ellers hver time. Se status: systemctl status aula-skema.timer"
 else
   journalctl -u aula-skema -n 20 --no-pager -o cat
   echo; echo "Første kørsel fejlede. Se fejlen ovenfor."
