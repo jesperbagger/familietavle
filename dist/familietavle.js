@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.40.0";
+const FT_VERSION = "1.40.1";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -4209,14 +4209,11 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .infoic { --mdc-icon-size:1.05em; margin-right:5px; color:var(--val); vertical-align:-2px; }
 .plsub { font:700 14px var(--bfont); color:var(--muted); margin:4px 0 8px; }
 .plgrid + .plsub { margin-top:16px; }
-.pbtn .circle { position:relative; overflow:hidden; border:0;
-  background:radial-gradient(120% 120% at 32% 18%, color-mix(in srgb, #fff 42%, var(--pc)) 0%, var(--pc) 46%, color-mix(in srgb, #000 38%, var(--pc)) 100%);
-  box-shadow:inset 0 -5px 9px rgba(0,0,0,.30), inset 0 3px 5px rgba(255,255,255,.35), 0 7px 16px color-mix(in srgb, var(--pc) 45%, transparent), 0 2px 4px rgba(0,0,0,.35);
-  text-shadow:0 1px 2px rgba(0,0,0,.4); transition:transform .12s, box-shadow .12s; }
-.pbtn .circle::after { content:""; position:absolute; top:5%; left:17%; width:66%; height:42%; border-radius:50%;
-  background:linear-gradient(rgba(255,255,255,.55), rgba(255,255,255,0)); pointer-events:none; }
-.pbtn:active .circle { transform:translateY(2px) scale(.97);
-  box-shadow:inset 0 -2px 6px rgba(0,0,0,.30), inset 0 2px 4px rgba(255,255,255,.30), 0 3px 8px color-mix(in srgb, var(--pc) 40%, transparent), 0 1px 2px rgba(0,0,0,.35); }
+.pbtn .circle { position:relative; border:0;
+  background:linear-gradient(180deg, color-mix(in srgb, #fff 12%, var(--pc)), color-mix(in srgb, #000 12%, var(--pc)));
+  box-shadow:inset 0 -3px 0 color-mix(in srgb, #000 22%, var(--pc)), 0 4px 10px rgba(0,0,0,.28);
+  transition:transform .12s, box-shadow .12s; }
+.pbtn:active .circle { transform:translateY(2px); box-shadow:inset 0 -1px 0 color-mix(in srgb, #000 22%, var(--pc)), 0 2px 4px rgba(0,0,0,.25); }
 .pbtn.on .circle { outline:3px solid var(--text); outline-offset:3px; }
 .chead h2 { white-space:nowrap; }
 @media (max-width: 600px) {
