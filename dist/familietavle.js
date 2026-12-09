@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.24.1";
+const FT_VERSION = "1.25.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -41,6 +41,106 @@ const DAY_SHORT = ["Søn", "Man", "Tir", "Ons", "Tor", "Fre", "Lør"];
 const DAY_LONG = ["søndag", "mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørdag"];
 const MONTHS = ["januar", "februar", "marts", "april", "maj", "juni", "juli", "august", "september", "oktober", "november", "december"];
 const MONTH_SHORT = ["jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
+
+// Dagens citat: skrevet til børn (selvtillid, vedholdenhed, venlighed). Skifter én gang i døgnet, samme på alle skærme.
+const QUOTES = [
+  "Du behøver ikke være den bedste. Du skal bare være lidt bedre end i går.",
+  "Det er okay ikke at kunne det endnu. \"Endnu\" er det vigtigste ord.",
+  "Fejl er ikke det modsatte af at lære. Fejl er en del af at lære.",
+  "Når noget er svært, er det fordi din hjerne vokser.",
+  "Du bestemmer ikke altid, hvad der sker. Men du bestemmer, hvad du gør bagefter.",
+  "Modig er ikke at være uden frygt. Modig er at gøre det alligevel.",
+  "Ingen bliver god til noget første gang. Heller ikke dem, der ser seje ud nu.",
+  "Snak pænt til dig selv. Du hører alt, hvad du siger.",
+  "Det, du øver dig på, bliver du god til.",
+  "En dårlig dag gør dig ikke til et dårligt menneske.",
+  "Du kan ikke gøre alt i dag. Men du kan gøre én ting.",
+  "Spørg, når du ikke forstår. Det er sådan, kloge mennesker bliver klogere.",
+  "Små skridt hver dag bliver til lange ture.",
+  "Det er dine handlinger, ikke dine tanker om dig selv, der viser, hvem du er.",
+  "Hvis du falder, så rejs dig op. Det er det hele.",
+  "Du er ikke dine karakterer. Du er den, der gør sig umage.",
+  "Gør det svære først. Så bliver resten af dagen lettere.",
+  "Du må gerne være stolt af noget, ingen andre lagde mærke til.",
+  "At sige undskyld er ikke svagt. Det kræver mod.",
+  "Det kan godt være, du ikke vinder. Men du kan altid give dit bedste.",
+  "Hvordan du har det i dag, er ikke hvordan du har det for altid.",
+  "Du kan godt. Måske bare ikke helt endnu.",
+  "Glæden ved at have klaret noget svært varer længere end glæden ved at have sprunget over.",
+  "Det er ikke pinligt at øve sig. Det er pinligt aldrig at prøve.",
+  "Vær den ven, du selv gerne vil have.",
+  "Når du hjælper andre, bliver du også selv stærkere.",
+  "Det er okay at være træt. Hvil dig, og prøv igen.",
+  "Din hjerne er som en muskel. Den bliver stærkere, jo mere du bruger den.",
+  "Du skal ikke være perfekt for at være god nok.",
+  "Et nej er ikke en katastrofe. Det er bare et nej.",
+  "Prøv at se på problemet som en gåde, ikke en mur.",
+  "Tro på, at du kan lære det. Så er du allerede halvvejs.",
+  "Du har klaret svære dage før. Du kan klare denne her også.",
+  "Det er ikke dem, der aldrig falder, der bliver gode. Det er dem, der rejser sig.",
+  "Gør noget i dag, som du bliver glad for i morgen.",
+  "Hvis det ikke lykkes, så prøv på en ny måde.",
+  "Ord kan ikke tages tilbage. Vælg dem med omhu.",
+  "Du er den eneste, der kan være dig. Det gør dig vigtig.",
+  "Tålmodighed er også en superkraft.",
+  "Det, der er svært i dag, er let om en måned, hvis du bliver ved.",
+  "Du behøver ikke vente på at være modig. Gør det, og så kommer modet bagefter.",
+  "Læg mærke til tre gode ting i dag. De er der altid.",
+  "Det er ikke andres mening, der bestemmer, hvad du er værd.",
+  "Sig \"jeg prøver\" i stedet for \"jeg kan ikke\".",
+  "Når du er sur, så tæl til ti, før du siger noget.",
+  "At gøre sig umage er altid det rigtige valg.",
+  "Gode vaner er som små penge i en sparegris. De bliver til meget.",
+  "Du lærer mere af det, der gik galt, end af det, der gik let.",
+  "Du kan ikke styre vejret. Men du kan tage regntøj på.",
+  "Det kræver mere mod at være ærlig end at lyve.",
+  "Det er okay at have brug for hjælp. Alle har det nogle gange.",
+  "Start, selvom du ikke ved, hvordan det ender.",
+  "Hvis noget er vigtigt for dig, så finder du en måde.",
+  "Du er stærkere, end du tror, og klogere, end du føler dig.",
+  "Smil til en, der ser ensom ud. Det koster ingenting.",
+  "Det er ikke for sent at gøre det godt igen.",
+  "Du skal ikke kunne det hele. Du skal bare blive ved med at lære.",
+  "Rod er bare ting, der venter på, at nogen tager sig af dem.",
+  "Når du gør dit bedste, har du ikke tabt, uanset hvad.",
+  "Lyt mere, end du taler. Så lærer du mest.",
+  "Det er dig, der bestemmer, om du giver op.",
+  "Hvis du vil have en god dag, så start med at gøre noget godt.",
+  "Ingen kan gøre dig glad hele tiden. Men du kan selv gøre meget.",
+  "Det svære er ofte bare noget, du ikke har prøvet nok gange.",
+  "Øvelse gør ikke perfekt. Øvelse gør bedre.",
+  "Du må gerne skifte mening, når du lærer noget nyt.",
+  "Vær nysgerrig. Der er altid noget nyt at opdage.",
+  "En god ven siger også fra, når noget er forkert.",
+  "Hvis du ikke ved, hvad du skal gøre, så gør det næste rigtige lille skridt.",
+  "Det er ikke farligt at kede sig. Det er tit dér, de gode idéer kommer.",
+  "Du kan være uenig og stadig være venlig.",
+  "Pas på din krop. Den er det eneste sted, du altid bor.",
+  "At give op i dag betyder, at du skal starte forfra i morgen.",
+  "Du er ikke for lille til at gøre en forskel.",
+  "Hold det, du lover. Så stoler folk på dig.",
+  "Når du føler dig usikker, så husk, hvad du allerede har lært.",
+  "Det er dit eget ansvar at prøve. Det er ikke dit ansvar at være perfekt.",
+  "Fokusér på det, du kan gøre noget ved.",
+  "Vær lige så god ved dig selv, som du er ved din bedste ven.",
+  "En fejl er bare en ny oplysning om, hvad du skal prøve næste gang.",
+  "Det er sejt at gøre noget godt, når ingen ser det.",
+  "Glæd dig over andres sejre. Der er nok til alle.",
+  "Du vokser hver gang, du gør noget, du troede, du ikke kunne.",
+  "Tag én ting ad gangen. Så bliver det overskueligt.",
+  "Kroppen bliver glad af at bevæge sig. Hovedet bliver det også.",
+  "Når du er bange for at fejle, så husk, at alle eksperter engang var begyndere.",
+  "Du får ikke selvtillid af at vente. Du får den af at gøre.",
+  "Gør dit værelse, din dag og dit hoved lidt mere ryddeligt.",
+  "Hvis du ikke kan lide noget, så spørg dig selv: Hvad kan jeg gøre ved det?",
+  "Du skal ikke kunne alt alene. Det er godt at være et hold.",
+  "Det er okay at sige: \"Det ved jeg ikke, men jeg vil gerne lære det.\"",
+  "Mod vokser, hver gang du bruger det.",
+  "Du har lov til at være dig, også når andre er anderledes.",
+  "Ét godt valg kan vende en hel dag.",
+  "Sammen kan vi mere, end hver for sig.",
+  "I dag er en ny chance. Brug den."
+  ];
 
 const WEATHER_ICON = {
   "clear-night": "mdi:weather-night",
@@ -161,6 +261,10 @@ class Familietavle extends HTMLElement {
     if (this._unsubShop) {
       this._unsubShop.then((u) => u && u()).catch(() => {});
       this._unsubShop = null;
+    }
+    if (this._unsubHourly) {
+      this._unsubHourly.then((u) => u && u()).catch(() => {});
+      this._unsubHourly = null;
     }
     for (const u of Object.values(this._chUnsub || {})) u.then((f) => f && f()).catch(() => {});
     this._chUnsub = {};
@@ -627,6 +731,26 @@ class Familietavle extends HTMLElement {
     }
   }
 
+  _subscribeHourly() {
+    const w = this._config.weather;
+    if (!w || !this._hass || !this._hass.states[w] || this._unsubHourly) return;
+    try {
+      this._unsubHourly = this._hass.connection.subscribeMessage(
+        (msg) => {
+          this._hourly = msg.forecast || [];
+          if (this._page === "weather") this._render();
+        },
+        { type: "weather/subscribe_forecast", forecast_type: "hourly", entity_id: w }
+      );
+      this._unsubHourly.catch((e) => {
+        console.warn("Familietavle: timeprognose", e);
+        this._hourlyFailed = true;
+      });
+    } catch (e) {
+      console.warn("Familietavle: timeprognose", e);
+    }
+  }
+
   _tick() {
     const now = new Date();
     if (this._loadedDay && startOfDay(now).getTime() !== this._loadedDay) {
@@ -779,6 +903,145 @@ class Familietavle extends HTMLElement {
         .join("")}</div>`;
   }
 
+  // Vind i m/s uanset enhed fra integrationen.
+  _wMs(v, unit) {
+    if (v == null || isNaN(v)) return null;
+    if (unit === "km/h") return v / 3.6;
+    if (unit === "mph") return v * 0.44704;
+    if (unit === "kn") return v * 0.514444;
+    return Number(v);
+  }
+
+  _wDir(b) {
+    if (b == null || isNaN(b)) return "";
+    return ["N", "NØ", "Ø", "SØ", "S", "SV", "V", "NV"][Math.round(((b % 360) + 360) % 360 / 45) % 8];
+  }
+
+  // Føles som: vindafkøling (DMI/NOAA-formel) ved højst 10 °C og vind over 4,8 km/t, ellers lufttemperaturen.
+  _wFeels(t, ms) {
+    if (t == null || ms == null) return null;
+    const kmh = ms * 3.6;
+    if (t > 10 || kmh <= 4.8) return t;
+    const v = Math.pow(kmh, 0.16);
+    return 13.12 + 0.6215 * t - 11.37 * v + 0.3965 * t * v;
+  }
+
+  _renderWeatherPage() {
+    const s = this._hass && this._hass.states[this._config.weather];
+    if (!s) return `<div class="card"><div class="empty">Vejret er ikke tilgængeligt.</div></div>`;
+    const a = s.attributes;
+    const wu = a.wind_speed_unit || "m/s";
+    const ms = this._wMs(a.wind_speed, wu);
+    const gust = this._wMs(a.wind_gust_speed, wu);
+    const feels = this._wFeels(a.temperature, ms);
+    const daily = this._forecast || [];
+    const today = daily[0];
+    const now = new Date();
+    const sun = this._hass.states["sun.sun"];
+    const sa = sun ? sun.attributes : {};
+    const r1 = (v) => (v == null || isNaN(v) ? "–" : String(Math.round(v * 10) / 10).replace(".", ","));
+    const fact = (icon, label, val) => `<div class="wfact"><ha-icon icon="${icon}"></ha-icon><span>${label}</span><b>${val}</b></div>`;
+    const sunT = (iso) => (iso ? hm(new Date(iso)) : "–");
+    // Dagens nedbør = resten af døgnet fra timeprognosen, ellers dagsprognosen.
+    const hourly = (this._hourly || []).filter((h) => new Date(h.datetime) >= addDays(startOfDay(now), 0) && new Date(h.datetime) > new Date(now.getTime() - 3600000));
+    const hours = hourly.slice(0, 24);
+
+    const facts = [
+      fact("mdi:thermometer", "Føles som", feels != null ? `${Math.round(feels)}°` : "–"),
+      fact("mdi:weather-windy", "Vind", ms != null ? `${r1(ms)} m/s ${this._wDir(a.wind_bearing)}` : "–"),
+      fact("mdi:weather-windy-variant", "Vindstød", gust != null ? `${r1(gust)} m/s` : "–"),
+      fact("mdi:water", "Nedbør i dag", today && today.precipitation != null ? `${r1(today.precipitation)} mm` : "–"),
+      fact("mdi:water-percent", "Luftfugtighed", a.humidity != null ? `${Math.round(a.humidity)} %` : "–"),
+      fact("mdi:weather-sunny-alert", "UV-indeks", a.uv_index != null ? r1(a.uv_index) : "–"),
+      fact("mdi:weather-sunset-up", "Solopgang", sunT(sa.next_rising)),
+      fact("mdi:weather-sunset-down", "Solnedgang", sunT(sa.next_setting)),
+    ].join("");
+
+    const nowCard = `<div class="card wbig">
+        <div class="chead"><h2>Lige nu</h2><span class="sub">${DAY_LONG[now.getDay()]} kl. ${hm(now)}</span></div>
+        <div class="wbnow">
+          <ha-icon class="wbicon" icon="${WEATHER_ICON[s.state] || "mdi:weather-cloudy"}"></ha-icon>
+          <div>
+            <div class="wbtemp">${a.temperature != null ? Math.round(a.temperature) : "–"}°</div>
+            <div class="wbtxt">${esc(WEATHER_TEXT[s.state] || s.state)}${today ? ` · ${Math.round(today.temperature)}° / ${Math.round(today.templow)}°` : ""}</div>
+          </div>
+        </div>
+        <div class="wfacts">${facts}</div>
+        <div class="foot">Data fra ${esc((a.attribution || "vejrtjenesten").replace(/^Weather forecast from /i, "").replace(/, delivered by.*$/i, ""))}. "Føles som" er beregnet ud fra temperatur og vind.</div>
+      </div>`;
+
+    // Timeprognose: temperaturkurve + nedbørssøjler.
+    let hourCard;
+    if (!hours.length) {
+      hourCard = `<div class="card"><div class="chead"><h2>De næste timer</h2></div><div class="empty">${this._hourlyFailed ? "Timeprognosen er ikke tilgængelig." : "Henter timeprognose…"}</div></div>`;
+    } else {
+      const W = 960, H = 200, padT = 34, padB = 58, n = hours.length, step = W / n;
+      const temps = hours.map((h) => h.temperature);
+      const mn = Math.min(...temps), mx = Math.max(...temps);
+      const span = Math.max(mx - mn, 4);
+      const y = (t) => padT + (H - padT - padB) * (1 - (t - mn) / span);
+      const maxP = Math.max(2, ...hours.map((h) => h.precipitation || 0));
+      const pts = hours.map((h, i) => `${(i + 0.5) * step},${y(h.temperature)}`).join(" ");
+      const cols = hours
+        .map((h, i) => {
+          const d = new Date(h.datetime);
+          const cx = (i + 0.5) * step;
+          const pr = h.precipitation || 0;
+          const ph = (pr / maxP) * 46;
+          const lbl = i % 2 === 0;
+          return `${pr > 0 ? `<rect class="wpbar" x="${cx - step * 0.32}" y="${H - 22 - ph}" width="${step * 0.64}" height="${ph}" rx="3"></rect>` : ""}
+            ${lbl ? `<text class="wtl" x="${cx}" y="${y(h.temperature) - 10}" text-anchor="middle">${Math.round(h.temperature)}°</text>` : ""}
+            <circle class="wdot" cx="${cx}" cy="${y(h.temperature)}" r="3.5"></circle>
+            ${lbl ? `<text class="whl" x="${cx}" y="${H - 4}" text-anchor="middle">${d.getHours() === 0 ? DAY_SHORT[d.getDay()] : String(d.getHours()).padStart(2, "0")}</text>` : ""}`;
+        })
+        .join("");
+      const rainH = hours.filter((h) => (h.precipitation || 0) >= 0.1);
+      const firstRain = rainH[0] ? new Date(rainH[0].datetime) : null;
+      const rainTxt = !rainH.length
+        ? "Ingen nedbør de næste 24 timer."
+        : firstRain <= now || firstRain - now < 3600000
+        ? `Nedbør nu · ${r1(rainH.reduce((x, h) => x + (h.precipitation || 0), 0))} mm i alt de næste 24 timer.`
+        : `Nedbør fra kl. ${hm(firstRain)} · ${r1(rainH.reduce((x, h) => x + (h.precipitation || 0), 0))} mm i alt de næste 24 timer.`;
+      const icons = hours
+        .map((h, i) => (i % 2 === 0 ? `<div class="whi" style="left:${((i + 0.5) / n) * 100}%"><ha-icon icon="${WEATHER_ICON[h.condition] || "mdi:weather-cloudy"}"></ha-icon><small>${h.wind_speed != null ? r1(this._wMs(h.wind_speed, wu)) : ""}</small></div>` : ""))
+        .join("");
+      hourCard = `<div class="card whours">
+          <div class="chead"><h2>De næste 24 timer</h2><span class="sub">${rainTxt}</span></div>
+          <div class="whicons">${icons}</div>
+          <svg class="wchart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Temperatur og nedbør de næste 24 timer">
+            <polyline class="wline" points="${pts}"></polyline>${cols}
+          </svg>
+          <div class="wlegend"><span><i class="lt"></i>Temperatur</span><span><i class="lp"></i>Nedbør (mm)</span><span>Tal under ikoner: vind m/s</span></div>
+        </div>`;
+    }
+
+    // Dagsprognose: 7 dage med temperaturspænd som bjælke.
+    const days = daily.slice(0, 7);
+    let dayCard = "";
+    if (days.length) {
+      const lo = Math.min(...days.map((d) => d.templow ?? d.temperature));
+      const hi = Math.max(...days.map((d) => d.temperature));
+      const sp = Math.max(hi - lo, 1);
+      dayCard = `<div class="card wweek"><div class="chead"><h2>Næste ${days.length} dage</h2></div>${days
+        .map((f, i) => {
+          const d = new Date(f.datetime);
+          const tl = f.templow ?? f.temperature;
+          const dms = this._wMs(f.wind_speed, wu);
+          return `<div class="wrow">
+            <b>${i === 0 ? "I dag" : cap(DAY_LONG[d.getDay()])}</b>
+            <ha-icon icon="${WEATHER_ICON[f.condition] || "mdi:weather-cloudy"}"></ha-icon>
+            <span class="wlo">${Math.round(tl)}°</span>
+            <span class="wrange"><i style="left:${((tl - lo) / sp) * 100}%;right:${100 - ((f.temperature - lo) / sp) * 100}%"></i></span>
+            <span class="whi2">${Math.round(f.temperature)}°</span>
+            <span class="wpr">${f.precipitation ? `${r1(f.precipitation)} mm` : ""}</span>
+            <span class="wws">${dms != null ? `${r1(dms)} m/s` : ""}</span>
+          </div>`;
+        })
+        .join("")}</div>`;
+    }
+    return `<section class="col">${nowCard}</section><section class="col">${hourCard}${dayCard}</section>`;
+  }
+
   _whenLabel(d, withTime) {
     const t = withTime && (d.getHours() || d.getMinutes()) ? ` kl. ${hm(d)}` : "";
     return `${DAY_SHORT[d.getDay()].toLowerCase()}. ${d.getDate()}. ${MONTH_SHORT[d.getMonth()]}${t}`;
@@ -802,6 +1065,28 @@ class Familietavle extends HTMLElement {
     return "";
   }
 
+  _quoteCfg() {
+    const q = this._config.quote;
+    if (!q) return null;
+    return q === true ? {} : q;
+  }
+
+  _quoteOf(day) {
+    const q = this._quoteCfg();
+    if (!q) return "";
+    const list = [...(q.replace ? [] : QUOTES), ...(q.extra || [])];
+    if (!list.length) return "";
+    const n = Math.floor((startOfDay(day) - new Date(2026, 0, 1)) / 86400000);
+    // Spredt rækkefølge, så to dage i træk ikke ligner hinanden.
+    return list[(((n * 37) % list.length) + list.length) % list.length];
+  }
+
+  _renderQuote() {
+    const txt = this._quoteOf(new Date());
+    if (!txt) return "";
+    return `<div class="quote"><ha-icon icon="mdi:format-quote-open"></ha-icon><div><div class="eyebrow">${esc(this._quoteCfg().title || "Dagens citat")}</div><div class="qtxt">${esc(txt)}</div></div></div>`;
+  }
+
   _renderMessage() {
     const s = this._hass && this._hass.states[this._config.message];
     const txt = s && !["", "unknown", "unavailable"].includes(s.state) ? s.state : "";
@@ -817,6 +1102,7 @@ class Familietavle extends HTMLElement {
     if (key === "cal" && this._page !== "cal") this._calBack = this._page || null;
     const changed = this._page !== key;
     this._page = key;
+    if (key === "weather") this._subscribeHourly();
     this._armReturn();
     this._render();
     if (changed && !auto) {
@@ -1942,6 +2228,8 @@ class Familietavle extends HTMLElement {
     const banner = celebrations.length
       ? `<div class="banner"><ha-icon icon="${celebrations[0].kind === "birthday" ? "mdi:cake-variant" : "mdi:flag-variant"}"></ha-icon>
           <div>${celebrations.map((e) => `<div>${esc(e.title)}</div>`).join("")}</div></div>`
+      : this._quoteCfg() && this._quoteOf(today)
+      ? `<div class="banner quiet bquote"><ha-icon icon="mdi:format-quote-open"></ha-icon><div>${esc(this._quoteOf(today))}</div></div>`
       : `<div class="banner quiet">${esc(this._config.title)}</div>`;
     const wasteB = this._wasteBanner(today);
 
@@ -1966,11 +2254,12 @@ class Familietavle extends HTMLElement {
     const isEnergy = this._page === "energy";
     const isMusic = this._page === "music";
     const isYear = this._page === "year";
-    const isSub = isHouse || isEnergy || isMusic || isYear;
+    const isWeather = this._page === "weather";
+    const isSub = isHouse || isEnergy || isMusic || isYear || isWeather;
     const cal = isCal ? this._renderCalendar(today) : null;
     const pageP = this._page && !isCal && !isSub ? this._person(this._page) : null;
     const headerLeft = isSub
-      ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">${esc(isYear ? this._yCfg().title || "Årshjul" : isMusic ? this._config.music?.title || "Musik" : isEnergy ? this._config.energy?.title || "Energi" : this._config.house?.title || "Hjemmet")}</h1>`
+      ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">${esc(isWeather ? "Vejret" : isYear ? this._yCfg().title || "Årshjul" : isMusic ? this._config.music?.title || "Musik" : isEnergy ? this._config.energy?.title || "Energi" : this._config.house?.title || "Hjemmet")}</h1>`
       : isCal
       ? `<button class="back" data-calback><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">Kalender</h1>`
       : pageP
@@ -1997,8 +2286,8 @@ class Familietavle extends HTMLElement {
             ${this._chCfg() ? this._renderPriceMini() : ""}
           </section>
           <section class="col">
-            <div class="card">
-              <div class="chead"><h2>Vejret</h2></div>
+            <div class="card wclick" data-openweather role="button" tabindex="0" aria-label="Åbn vejret">
+              <div class="chead"><h2>Vejret</h2><span class="mini">Mere ›</span></div>
               ${this._renderWeather()}
             </div>
             ${this._renderChores(null)}
@@ -2008,14 +2297,15 @@ class Familietavle extends HTMLElement {
     const mainPerson = pageP
       ? `
           <section class="col">
-            <div class="card">
-              <div class="chead"><h2>Vejret</h2></div>
+            <div class="card wclick" data-openweather role="button" tabindex="0" aria-label="Åbn vejret">
+              <div class="chead"><h2>Vejret</h2><span class="mini">Mere ›</span></div>
               ${this._renderWeather()}
             </div>
             <div class="card grow">
               <div class="chead"><h2>Mine aftaler i dag</h2></div>
               ${this._renderPresence(now, pageP.key)}
               ${this._renderMessage()}
+              ${this._renderQuote()}
               <div class="mylist">${this._renderMyToday(today, pageP.key)}</div>
             </div>
           </section>
@@ -2046,8 +2336,8 @@ class Familietavle extends HTMLElement {
           ${isCal || isSub ? "" : pageP ? banner : `<div class="bannerrow">${banner}${wasteB}</div>`}
           ${headerRight}
         </header>
-        <main class="${isCal ? "calmain" : isHouse ? "housemain" : isEnergy ? "energymain" : isMusic ? "musicmain" : isYear ? "yearmain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
-          ${isCal ? cal.grid : isHouse ? this._renderHouse() : isEnergy ? this._renderEnergy() : isMusic ? this._renderMusic() : isYear ? this._renderYear() : `${pageP ? mainPerson : mainHome}
+        <main class="${isCal ? "calmain" : isHouse ? "housemain" : isEnergy ? "energymain" : isMusic ? "musicmain" : isYear ? "yearmain" : isWeather ? "weathermain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
+          ${isCal ? cal.grid : isHouse ? this._renderHouse() : isEnergy ? this._renderEnergy() : isMusic ? this._renderMusic() : isYear ? this._renderYear() : isWeather ? this._renderWeatherPage() : `${pageP ? mainPerson : mainHome}
           <nav class="rail">${rail}</nav>`}
         </main>
         ${!isCal && !isSub ? `<nav class="dock">${buttons}</nav>` : ""}
@@ -2062,6 +2352,11 @@ class Familietavle extends HTMLElement {
         this._openPage(this._page === k ? null : k);
       })
     );
+    this.shadowRoot.querySelectorAll("[data-openweather]").forEach((b) => {
+      const go = () => this._openPage("weather");
+      b.addEventListener("click", go);
+      b.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), go()));
+    });
     this.shadowRoot.querySelectorAll("[data-opencal]").forEach((b) =>
       b.addEventListener("click", () => {
         this._calFilter = b.getAttribute("data-calperson") || "all";
@@ -2509,6 +2804,49 @@ header.top .date { padding-left:18px; border-left:1px solid var(--line); }
 /* Musik */
 main.musicmain { grid-template-columns:1.25fr 1fr; }
 main.yearmain { grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr); }
+/* Dagens citat */
+.quote { display:flex; gap:12px; align-items:flex-start; padding:10px 14px; margin-bottom:12px; border-radius:14px; background:var(--soft); }
+.quote ha-icon { color:var(--muted); --mdc-icon-size:22px; flex:none; margin-top:2px; }
+.qtxt { font-family:var(--hfont); font-size:19px; font-weight:500; line-height:1.25; }
+.banner.bquote { font-size:20px; line-height:1.2; color:var(--text); font-weight:500; text-align:left; gap:10px; }
+.banner.bquote ha-icon { color:var(--muted); flex:none; }
+/* Vejr */
+main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
+.wclick { cursor:pointer; }
+.wclick:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+.wclick .mini { pointer-events:none; }
+.wbnow { display:flex; align-items:center; gap:18px; margin:6px 0 16px; }
+.wbicon { --mdc-icon-size:96px; color:var(--accent); }
+.wbtemp { font-family:var(--hfont); font-weight:700; font-size:96px; line-height:.9; }
+.wbtxt { font-size:18px; color:var(--muted); margin-top:6px; }
+.wfacts { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.wfact { background:var(--soft); border-radius:12px; padding:10px 12px; display:grid; grid-template-columns:auto 1fr; grid-template-rows:auto auto; column-gap:10px; align-items:center; }
+.wfact ha-icon { grid-row:1 / 3; --mdc-icon-size:26px; color:var(--muted); }
+.wfact span { font-size:12px; color:var(--muted); }
+.wfact b { font-family:var(--hfont); font-size:22px; font-weight:600; }
+.whours { position:relative; }
+.whicons { position:relative; height:40px; }
+.whi { position:absolute; transform:translateX(-50%); display:flex; flex-direction:column; align-items:center; font-size:11px; color:var(--muted); }
+.whi ha-icon { --mdc-icon-size:22px; color:var(--text); }
+.wchart { width:100%; height:165px; display:block; }
+.wline { fill:none; stroke:var(--accent); stroke-width:3; vector-effect:non-scaling-stroke; stroke-linejoin:round; }
+.wdot { fill:var(--card); stroke:var(--accent); stroke-width:2; vector-effect:non-scaling-stroke; }
+.wpbar { fill:#4a90d9; opacity:.75; }
+.wtl { font:600 15px var(--bfont); fill:var(--text); }
+.whl { font:500 13px var(--bfont); fill:var(--muted); }
+.wlegend { display:flex; gap:16px; font-size:12px; color:var(--muted); margin-top:6px; flex-wrap:wrap; }
+.wlegend i { display:inline-block; width:12px; height:4px; border-radius:2px; margin-right:6px; vertical-align:middle; }
+.wlegend .lt { background:var(--accent); } .wlegend .lp { background:#4a90d9; height:10px; }
+.wweek { margin-top:16px; }
+.wrow { display:grid; grid-template-columns:80px 30px 36px 1fr 36px 64px 64px; align-items:center; gap:8px; padding:4px 0; border-top:1px solid var(--line); }
+.wrow:first-of-type { border-top:0; }
+.wrow b { font-family:var(--hfont); font-size:18px; font-weight:600; }
+.wrow ha-icon { --mdc-icon-size:24px; }
+.wlo { color:var(--muted); text-align:right; } .whi2 { font-weight:700; }
+.wrange { position:relative; height:8px; background:var(--soft); border-radius:4px; }
+.wrange i { position:absolute; top:0; bottom:0; border-radius:4px; background:linear-gradient(90deg,#4a90d9,var(--accent)); }
+.wpr { color:#4a90d9; font-size:13px; text-align:right; } .wws { color:var(--muted); font-size:13px; text-align:right; }
+@media (max-width: 900px) { main.weathermain { grid-template-columns:minmax(0,1fr); } main.weathermain .col { overflow:visible; } .wrow { grid-template-columns:64px 26px 30px 1fr 30px 52px; } .wws { display:none; } .wbtemp { font-size:72px; } .wbicon { --mdc-icon-size:72px; } }
 .ycard { align-items:center; justify-content:center; padding:10px; }
 .ywheel { width:100%; height:100%; max-height:100%; display:block; }
 .yseg { fill:var(--card); stroke:var(--line); stroke-width:2; }
