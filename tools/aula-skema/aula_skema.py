@@ -2,7 +2,7 @@
 """Henter skoleskema fra en lokal aula-mcp og sender det til Home Assistant som sensorer.
 
 Kører på samme maskine som aula-mcp (fx Aula-huskelistens Oracle-server) via en systemd-timer.
-Indstillinger læses fra miljøet (sættes i /etc/aula-huskeliste/skema.env):
+Indstillinger læses fra miljøet (sættes i /etc/aula-skema/skema.env):
 
   HA_URL        Home Assistant-adressen, fx https://xxxx.ui.nabu.casa
   HA_TOKEN      Langtidsholdbart adgangstoken fra HA (Profil > Sikkerhed)
@@ -114,7 +114,7 @@ def publish(name, child_name, state, lessons, status, msg=""):
 
 def main():
     if not HA_URL or not HA_TOKEN:
-        sys.exit("HA_URL og HA_TOKEN skal være sat (se /etc/aula-huskeliste/skema.env).")
+        sys.exit("HA_URL og HA_TOKEN skal være sat (se /etc/aula-skema/skema.env).")
     m = Mcp(MCP)
     m.start()
     tools = [t["name"] for t in m.call("tools/list").get("tools", [])]
