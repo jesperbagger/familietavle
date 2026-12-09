@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.38.0";
+const FT_VERSION = "1.39.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -3205,7 +3205,7 @@ class Familietavle extends HTMLElement {
 
     this.shadowRoot.innerHTML = `
       <style>${STYLE}</style>
-      <div class="wrap ${dark ? "dark" : "light"} ${this._config.font === "classic" ? "classic" : ""}">
+      <div class="wrap ${dark ? "dark" : "light"} ${this._config.font === "classic" ? "classic" : ""} ${this._config.style === "flat" ? "" : "glow"}">
         <header class="${!isCal && !isSub && !pageP ? "top" : ""}"${pageP ? ` style="--pc:${pageP.color}"` : ""}>
           ${headerLeft}
           ${isCal || isSub ? "" : pageP ? banner : `<div class="bannerrow">${banner}${wasteB}</div>`}
@@ -4155,6 +4155,37 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .kgchip { display:inline-flex; align-items:center; gap:4px; padding:3px 9px 3px 3px; border-radius:999px; background:color-mix(in srgb, var(--c) 12%, var(--card)); font:700 14px var(--bfont); font-variant-numeric:tabular-nums; color:var(--text); --mdc-icon-size:17px; }
 .kgchip b { width:22px; height:22px; border-radius:50%; background:var(--c); color:#fff; display:inline-flex; align-items:center; justify-content:center; font:800 13px var(--hfont); }
 .kgchip.in ha-icon { color:#2c9a5a; } .kgchip.out ha-icon { color:var(--muted); } .kgchip.sick ha-icon { color:#d64545; } .kgchip.wait ha-icon { color:var(--muted); }
+
+
+/* ---------- v1.39: kort med lys i toppen og mørkere kanter (style: flat slår fra) ---------- */
+.wrap.glow {
+  --bg:#dde6ee; --card:#ffffff; --card2:#edf2f7; --line:#cfdae5; --soft:rgba(255,255,255,.72); --softline:rgba(40,80,120,.10);
+  --glowtop:#ffffff; --glowmid:#f6f9fc; --glowedge:#e0e8f0;
+  --shadow:0 1px 0 rgba(255,255,255,.9) inset, 0 -1px 0 rgba(30,60,90,.04) inset, 0 10px 28px rgba(30,60,90,.09), 0 2px 6px rgba(30,60,90,.05);
+  background:radial-gradient(1400px 700px at 50% -15%, #f4f8fb 0%, #dde6ee 55%, #d3dde7 100%);
+}
+.wrap.glow.dark {
+  --bg:#07111a; --card:#163044; --card2:#0d1d2b; --line:rgba(120,175,225,.16); --soft:rgba(255,255,255,.045); --softline:rgba(255,255,255,.07);
+  --glowtop:#1e3d55; --glowmid:#142c40; --glowedge:#0b1926;
+  --shadow:0 1px 0 rgba(255,255,255,.07) inset, 0 -1px 0 rgba(0,0,0,.35) inset, 0 14px 36px rgba(0,0,0,.45);
+  background:radial-gradient(1400px 760px at 50% -20%, #14293c 0%, #0a1824 55%, #060e16 100%);
+}
+.wrap.glow .card, .wrap.glow header.top, .wrap.glow .dbtn {
+  background:
+    radial-gradient(140% 95% at 50% 0%, var(--glowtop) 0%, var(--glowmid) 42%, var(--glowedge) 100%);
+  border:1px solid var(--line);
+  box-shadow:var(--shadow);
+}
+.wrap.glow.dark .card { border-color:var(--line); }
+/* indre fliser: halvgennemsigtige, så kortets graduering skinner igennem */
+.wrap.glow .tile, .wrap.glow .wday, .wrap.glow .qchip-top, .wrap.glow .chtake, .wrap.glow .mini, .wrap.glow .soft,
+.wrap.glow .estat, .wrap.glow .hstat, .wrap.glow .pill, .wrap.glow .kv { background:var(--soft); border-color:var(--softline); }
+.wrap.glow.dark .dbtn:hover, .wrap.glow.dark .card[role="button"]:hover { border-color:rgba(140,195,240,.3); }
+.wrap.glow .modal { background:radial-gradient(140% 95% at 50% 0%, var(--glowtop) 0%, var(--glowmid) 45%, var(--glowedge) 100%); border:1px solid var(--line); box-shadow:var(--shadow); }
+.wrap.glow h2 { letter-spacing:.01em; }
+.wrap.glow .card.msg { background:radial-gradient(140% 120% at 50% 0%, color-mix(in srgb, var(--accentbg) 70%, #fff) 0%, var(--accentbg) 60%, color-mix(in srgb, var(--accentbg) 85%, var(--accent)) 100%); border-color:color-mix(in srgb, var(--accent) 35%, transparent); }
+.wrap.glow.dark .card.msg { background:radial-gradient(140% 120% at 50% 0%, #4a3d1f 0%, #33291a 55%, #241d13 100%); border-color:rgba(240,180,67,.28); }
+.wrap.glow.dark h2 { color:#f2f7fc; }
 
 `;
 
