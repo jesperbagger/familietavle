@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.22.0";
+const FT_VERSION = "1.23.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -1450,20 +1450,17 @@ class Familietavle extends HTMLElement {
     };
     const step = (Math.PI * 2) / 12;
     let out = "";
+    const sel = this._ySel ?? cur;
     for (let m = 0; m < 12; m++) {
       const a0 = m * step, a1 = (m + 1) * step, am = a0 + step / 2;
-      out += `<path d="${seg(R0, R1, a0, a1)}" class="yseg ${m === cur ? "cur" : m % 2 ? "alt" : ""}"/>`;
-      const [lx, ly] = pt(R1 - 24, am);
-      out += `<text x="${lx}" y="${ly}" class="ymon" text-anchor="middle" dominant-baseline="middle">${MONTHS[m].slice(0, 3).toUpperCase()}</text>`;
-      const list = tasks.filter((t) => t.months.includes(m + 1));
-      const shown = list.slice(0, 4);
-      const lines = shown.map((t) => `${t.suggestion ? "○" : "•"} ${t.name.length > 19 ? t.name.slice(0, 18) + "…" : t.name}`);
-      if (list.length > shown.length) lines.push(`+${list.length - shown.length} mere`);
-      const [tx, ty] = pt(348, am);
-      const lh = 27;
-      lines.forEach((l, i) => {
-        out += `<text x="${tx}" y="${ty + (i - (lines.length - 1) / 2) * lh}" class="yitem ${l.startsWith("○") ? "sug" : ""} ${l.startsWith("+") ? "more" : ""}" text-anchor="middle" dominant-baseline="middle">${esc(l)}</text>`;
-      });
+      const n = tasks.filter((t) => t.months.includes(m + 1)).length;
+      const [lx, ly] = pt(R1 - 34, am);
+      const [cx, cy] = pt(352, am);
+      out += `<g class="ymg ${m === cur ? "cur" : ""} ${m === sel ? "sel" : ""}" data-ymonth="${m}" role="button" tabindex="0" aria-label="${cap(MONTHS[m])}: ${n} opgaver">
+        <path d="${seg(R0, R1, a0, a1)}" class="yseg ${m % 2 ? "alt" : ""}"/>
+        <text x="${lx}" y="${ly}" class="ymon" text-anchor="middle" dominant-baseline="middle">${MONTHS[m].slice(0, 3).toUpperCase()}</text>
+        ${n ? `<circle cx="${cx}" cy="${cy}" r="34" class="ycnt"/><text x="${cx}" y="${cy + 2}" class="ycntt" text-anchor="middle" dominant-baseline="middle">${n}</text>` : `<text x="${cx}" y="${cy}" class="ynone" text-anchor="middle" dominant-baseline="middle">–</text>`}
+      </g>`;
     }
     // sæsonbuer
     const seasons = this._ySeasons();
@@ -1502,19 +1499,20 @@ class Familietavle extends HTMLElement {
 
   _renderYear() {
     const now = new Date();
-    const m = now.getMonth(), n = (m + 1) % 12;
+    const cur = now.getMonth();
+    const m = this._ySel ?? cur, n = (m + 1) % 12;
     const rh = this._yRhythm();
     const rows = rh
       .map((t) => {
-        const off = !this._yInSeason(t, m + 1);
+        const off = !this._yInSeason(t, cur + 1);
         return `<div class="yrow ${t.suggestion ? "sug" : ""} ${off ? "off" : ""}"><span class="ywhos">${this._yWho(t.who)}</span><span class="yname">${esc(t.name)}</span><span class="yfreq">${esc(t.text || "")}</span></div>`;
       })
       .join("");
     return `
       <section class="col ywrap"><div class="card grow ycard">${this._yWheel(now)}</div></section>
       <section class="col">
-        <div class="card grow"><div class="chead"><h2>Denne måned · ${MONTHS[m]}</h2></div>${this._yMonthList(m)}</div>
-        <div class="card grow"><div class="chead"><h2>Næste måned · ${MONTHS[n]}</h2></div>${this._yMonthList(n)}</div>
+        <div class="card grow"><div class="chead"><h2>${m === cur ? "Denne måned" : "Valgt"} · ${MONTHS[m]}</h2>${m !== cur ? `<button class="mini" data-ytoday>I dag ›</button>` : ""}</div>${this._yMonthList(m)}</div>
+        <div class="card grow"><div class="chead"><h2>${m === cur ? "Næste måned" : "Måneden efter"} · ${MONTHS[n]}</h2></div>${this._yMonthList(n)}</div>
       </section>
       <section class="col">
         <div class="card grow"><div class="chead"><h2>Fast rytme</h2></div>
@@ -1939,6 +1937,15 @@ class Familietavle extends HTMLElement {
     this.shadowRoot.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => this._openPage(b.getAttribute("data-page"))));
     if (isHouse) this._bindHouse();
     if (isMusic) this._bindMusic();
+    if (isYear) {
+      const pick = (m) => { this._ySel = m; this._render(); };
+      this.shadowRoot.querySelectorAll("[data-ymonth]").forEach((g) => {
+        g.addEventListener("click", () => pick(Number(g.getAttribute("data-ymonth"))));
+        g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(Number(g.getAttribute("data-ymonth"))); } });
+      });
+      const t = this.shadowRoot.querySelector("[data-ytoday]");
+      if (t) t.addEventListener("click", () => pick(null));
+    }
     const cinb = pageP && this.shadowRoot.querySelector("[data-cin]");
     if (cinb) cinb.addEventListener("click", () => this._ciCheckIn(pageP.key));
     if (pageP) this.shadowRoot.querySelectorAll("[data-ci]").forEach((b) => b.addEventListener("click", () => this._ciToggle(pageP.key, b.getAttribute("data-ci"))));
@@ -2342,7 +2349,16 @@ main.yearmain { grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr
 .ywheel { width:100%; height:100%; max-height:100%; display:block; }
 .yseg { fill:var(--card); stroke:var(--line); stroke-width:2; }
 .yseg.alt { fill:var(--soft); }
-.yseg.cur { fill:var(--accentbg); }
+.ymg { cursor:pointer; outline:none; }
+.ymg.cur .yseg { fill:var(--accentbg); }
+.ymg.cur .ymon { fill:var(--text); }
+.ymg:hover .yseg, .ymg:focus-visible .yseg { fill:color-mix(in srgb, var(--accent) 14%, var(--card)); }
+.ymg.sel .yseg { fill:color-mix(in srgb, var(--accent) 28%, var(--card)); stroke:var(--accent); stroke-width:4; }
+.ycnt { fill:var(--card); stroke:var(--accent); stroke-width:4; }
+.ymg.sel .ycnt { fill:var(--accent); }
+.ycntt { font:800 40px var(--hfont); fill:var(--text); pointer-events:none; }
+.ymg.sel .ycntt { fill:#fff; }
+.ynone { font:600 34px var(--bfont); fill:var(--muted); }
 .ymon { font:700 26px var(--bfont); fill:var(--muted); letter-spacing:1px; }
 .yitem { font:600 22px var(--bfont); fill:var(--text); }
 .yitem.sug { fill:var(--muted); }
