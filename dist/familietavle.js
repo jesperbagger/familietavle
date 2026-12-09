@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.36.0";
+const FT_VERSION = "1.37.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -646,7 +646,7 @@ class Familietavle extends HTMLElement {
       </div>`;
     }
     const todayList = all.filter((t) => t.due && t.due < eod).sort((a, b) => a.due - b.due);
-    const next = all.filter((t) => t.due && t.due >= eod && t.due < addDays(eod, 3)).sort((a, b) => a.due - b.due);
+    const next = all.filter((t) => t.due && t.due >= eod && t.due < addDays(eod, Number(c.next_days ?? 7))).sort((a, b) => a.due - b.due);
     const total = todayList.length + done.length;
     const segs = done.map((d) => {
       const p = this._config.people.find((x) => x.key === d.key);
@@ -664,7 +664,7 @@ class Familietavle extends HTMLElement {
       })
       .join("");
     const nextRows = next
-      .map((t) => `<div class="chrow soon"><span class="chico"><ha-icon icon="${this._chIcon(t.name)}"></ha-icon></span><span class="chname">${esc(t.name)}</span>${this._chBadges(t.who)}<span class="chday">${DAY_LONG[t.due.getDay()]}</span></div>`)
+      .map((t) => `<div class="chrow soon"><span class="chico"><ha-icon icon="${this._chIcon(t.name)}"></ha-icon></span><span class="chname">${esc(t.name)}</span>${this._chBadges(t.who)}<span class="chday">${startOfDay(t.due) - eod === 0 ? "i morgen" : `${DAY_LONG[t.due.getDay()]} ${t.due.getDate()}.`}</span></div>`)
       .join("");
     return `<div class="card chcard">
       <div class="chead"><h2>${esc(c.title || "Fælles opgaver")}</h2><span class="sub">${total ? `${done.length} af ${total} klaret` : ""}</span></div>
@@ -2790,8 +2790,11 @@ class Familietavle extends HTMLElement {
     const m = this._ySel ?? cur, n = (m + 1) % 12;
     const rh = this._yRhythm();
     const row = (t, off) => `<div class="yrow ${t.suggestion ? "sug" : ""} ${off ? "off" : ""}"><span class="ywhos">${this._yWho(t.who)}</span><span class="yname">${esc(t.name)}</span><span class="yfreq">${esc(t.text || "")}</span>${off ? "" : this._yAct(t, addDays(startOfDay(now), 3))}</div>`;
-    const inS = rh.filter((t) => this._yInSeason(t, cur + 1));
-    const outS = rh.filter((t) => !this._yInSeason(t, cur + 1));
+    const byDue = (a, b) => (a.due ? a.due.getTime() : Infinity) - (b.due ? b.due.getTime() : Infinity) || a.name.localeCompare(b.name, "da");
+    const inS = rh.filter((t) => this._yInSeason(t, cur + 1)).sort(byDue);
+    // Uden for sæson: den, hvis sæson starter først, står øverst.
+    const until = (t) => ((Number(t.from) || 1) - (cur + 1) + 12) % 12;
+    const outS = rh.filter((t) => !this._yInSeason(t, cur + 1)).sort((a, b) => until(a) - until(b) || byDue(a, b));
     const rows = inS.map((t) => row(t, false)).join("") + (outS.length ? `<div class="ysep"><span>Uden for sæson</span></div>${outS.map((t) => row(t, true)).join("")}` : "");
     return `
       <section class="col ywrap"><div class="card grow ycard">${this._yWheel(now)}</div></section>
