@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.34.1";
+const FT_VERSION = "1.35.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -2764,12 +2764,10 @@ class Familietavle extends HTMLElement {
     const cur = now.getMonth();
     const m = this._ySel ?? cur, n = (m + 1) % 12;
     const rh = this._yRhythm();
-    const rows = rh
-      .map((t) => {
-        const off = !this._yInSeason(t, cur + 1);
-        return `<div class="yrow ${t.suggestion ? "sug" : ""} ${off ? "off" : ""}"><span class="ywhos">${this._yWho(t.who)}</span><span class="yname">${esc(t.name)}</span><span class="yfreq">${esc(t.text || "")}</span>${this._yAct(t, addDays(startOfDay(now), 3))}</div>`;
-      })
-      .join("");
+    const row = (t, off) => `<div class="yrow ${t.suggestion ? "sug" : ""} ${off ? "off" : ""}"><span class="ywhos">${this._yWho(t.who)}</span><span class="yname">${esc(t.name)}</span><span class="yfreq">${esc(t.text || "")}</span>${off ? "" : this._yAct(t, addDays(startOfDay(now), 3))}</div>`;
+    const inS = rh.filter((t) => this._yInSeason(t, cur + 1));
+    const outS = rh.filter((t) => !this._yInSeason(t, cur + 1));
+    const rows = inS.map((t) => row(t, false)).join("") + (outS.length ? `<div class="ysep"><span>Uden for sæson</span></div>${outS.map((t) => row(t, true)).join("")}` : "");
     return `
       <section class="col ywrap"><div class="card grow ycard">${this._yWheel(now)}</div></section>
       <section class="col">
@@ -3800,6 +3798,8 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .yrow .yfreq { color:var(--muted); font-size:14px; font-weight:500; text-align:right; }
 .yrow.sug .ywho { background:transparent !important; color:var(--muted); border:1.5px dashed var(--muted); }
 .yrow.off { opacity:.45; }
+.ysep { display:flex; align-items:center; gap:10px; margin:14px 2px 2px; color:var(--muted); font-size:13px; font-weight:600; }
+.ysep::before, .ysep::after { content:""; flex:1; border-top:2px solid var(--line); }
 .ywhos { display:flex; gap:3px; }
 .ywho { min-width:24px; height:24px; padding:0 4px; box-sizing:border-box; border-radius:12px; color:#fff; font:700 12px var(--bfont); display:inline-flex; align-items:center; justify-content:center; }
 .ywho.all { background:var(--soft); color:var(--muted); border:1px solid var(--line); }
