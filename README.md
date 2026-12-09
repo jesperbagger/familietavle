@@ -70,6 +70,11 @@ Tryk på vejr-kortet for at åbne en underside med "føles som" (beregnet vindaf
 ## Arbejde
 `work: {people: {<key>: {match: ["vagt"]}}, days: 7}` finder aftaler for personen, hvis titel indeholder et af ordene (fx "KT Dagvagt 6:45-19"), og viser en uge med dag-, aften- og nattevagter. Vagterne skjules i "Næste 30 dage" (`hide_in_lists: false` viser dem).
 
+## Tjek ind i 6 trin og belønninger
+Tryk "Tjek ind" på en personside, så åbner en guide: 1) humør (kan springes over eller skjules), 2) dagens besked ("Set"), 3) dagens aftaler og opgaver ("Set" / "Kan ikke i dag"), 4) dagens citat + quiz på gårsdagens (`quiz_points`, standard 1), 5) pligter, 6) færdig med point, stribe og sparegris. `checkin.wizard: false` giver den gamle ét-tryks tjek ind. Forsiden viser, hvem der har tjekket ind, humør (hvis ikke skjult) og antal "kan ikke i dag".
+
+`checkin.rewards: [{name, points, icon}]` er belønninger, man sparer op til. "Brug" kræver, at en voksen trykker Ja, og trækker point fra. Ugemålet tæller stadig de optjente point. `checkin.shared_reward: {name, icon}` vises som nået, når alle har nået `week_goal`.
+
 ## Affald
 `waste:` med `days_before` og `types` (name, icon, color, dates som "ÅÅÅÅ-MM-DD"). Tømninger vises i kalendersiden og øverst på forsiden fra `days_before` dage før. `image:` (fx en data-URL) bruges i stedet for ikonet, hvis den er sat.
 

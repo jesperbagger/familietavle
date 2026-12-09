@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.26.0";
+const FT_VERSION = "1.27.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -835,7 +835,7 @@ class Familietavle extends HTMLElement {
           ? mine.map((e) => `<span class="chip"><b>${esc(this._timeLabel(e, today))}</b> ${esc(e.title)}</span>`).join("")
           : `<span class="none">Intet i dag</span>`;
         return `<div class="prow" style="--pc:${p.color}">
-          <div class="pname">${esc(p.name)}${p.key && this._ciP(p.key) ? `<span class="pstars">${this._ciStar(p.key)}</span>` : ""}</div>
+          <div class="pname">${esc(p.name)}${p.key && this._ciP(p.key) ? `<span class="pstars">${this._ciStar(p.key)}${this._ciStatus(p.key)}</span>` : ""}</div>
           <div class="pitems">${items}</div>
         </div>`;
       })
@@ -892,7 +892,7 @@ class Familietavle extends HTMLElement {
     const to = addDays(today, (this._config.days_ahead || 30) + 1);
     const hideWork = this._config.work && this._config.work.hide_in_lists !== false;
     let list = this._events.filter((e) => e.kind !== "presence" && !(hideWork && e.kind === "work" && !person) && e.start >= from && e.start < to);
-    if (person) list = list.filter((e) => e.people.includes(person) || e.kind !== "event" || e.people.length === 0);
+    if (person) list = list.filter((e) => e.people.includes(person) || (e.kind !== "event" && e.kind !== "work") || e.people.length === 0);
     if (!list.length) return `<div class="empty">Ingen aftaler de næste ${this._config.days_ahead} dage.</div>`;
     let html = "";
     let lastWeek = null;
@@ -1557,17 +1557,71 @@ class Familietavle extends HTMLElement {
     return ((this._ciCfg() || {}).tasks || []).filter((t) => t.id && (!t.people || t.people.includes(key)));
   }
 
-  _ciRaw(key) {
+  // Format i input_text (max 255 tegn): dato|pligter|stribe|sidst|kl|humør|set|svar|quiz|brugt
+  // humør = "h,b,o" (tal eller -), + "x" hvis skjult. svar = "hash.s;hash.n". brugt = "ÅÅÅÅ-UU:point" (indløst i ugen).
+  _ciState(key) {
     const p = this._ciP(key);
-    const st = (p && this._st(p.done)?.state) || "";
-    const [d, list, streak, last, at] = (["unknown", "unavailable"].includes(st) ? "" : st).split("|");
+    let st = (p && this._st(p.done)?.state) || "";
+    if (["unknown", "unavailable"].includes(st)) st = "";
+    const pend = (this._ciPend || {})[key];
+    if (pend) {
+      if (pend.v === st || Date.now() - pend.t > 15000) delete this._ciPend[key];
+      else st = pend.v;
+    }
+    return st;
+  }
+
+  _ciRaw(key) {
+    const [d, list, streak, last, at, mood, seen, ans, quiz, spent] = this._ciState(key).split("|");
     const today = ymd(new Date());
-    return { ids: d === today && list ? list.split(",").filter(Boolean) : [], streak: parseInt(streak, 10) || 0, last: last || "", at: last === today ? at || "" : "" };
+    const td = d === today;
+    return {
+      ids: td && list ? list.split(",").filter(Boolean) : [],
+      streak: parseInt(streak, 10) || 0,
+      last: last || "",
+      at: last === today ? at || "" : "",
+      mood: td ? mood || "" : "",
+      seen: td ? seen || "" : "",
+      ans: td && ans ? Object.fromEntries(ans.split(";").filter(Boolean).map((x) => x.split("."))) : {},
+      quiz: td ? quiz || "" : "",
+      spent: spent || "",
+    };
   }
 
   _ciWrite(key, r) {
     const p = this._ciP(key);
-    this._svc("input_text", "set_value", { entity_id: p.done, value: `${ymd(new Date())}|${r.ids.join(",")}|${r.streak}|${r.last}|${r.at}` });
+    const ans = Object.entries(r.ans || {}).map(([h, v]) => `${h}.${v}`).join(";");
+    const v = [ymd(new Date()), r.ids.join(","), r.streak, r.last, r.at, r.mood || "", r.seen || "", ans, r.quiz || "", r.spent || ""].join("|").slice(0, 255);
+    this._ciPend = this._ciPend || {};
+    this._ciPend[key] = { v, t: Date.now() };
+    this._svc("input_text", "set_value", { entity_id: p.done, value: v });
+  }
+
+  _ciPoints(key) {
+    const p = this._ciP(key);
+    const pp = (this._ciPtsPend || {})[key];
+    const cur = this._num(p.points);
+    if (pp && (pp.v === cur || Date.now() - pp.t > 15000)) delete this._ciPtsPend[key];
+    else if (pp) return pp.v;
+    return cur;
+  }
+
+  _ciAdd(key, delta) {
+    const p = this._ciP(key);
+    if (!p || !delta) return;
+    const v = Math.max(0, (this._ciPoints(key) || 0) + delta);
+    this._ciPtsPend = this._ciPtsPend || {};
+    this._ciPtsPend[key] = { v, t: Date.now() };
+    this._svc("counter", "set_value", { entity_id: p.points, value: v });
+  }
+
+  _ciWeekKey(d = new Date()) {
+    return `${d.getFullYear()}-${isoWeek(d)}`;
+  }
+
+  _ciSpentWeek(key) {
+    const [wk, n] = (this._ciRaw(key).spent || "").split(":");
+    return wk === this._ciWeekKey() ? parseInt(n, 10) || 0 : 0;
   }
 
   _ciDone(key) {
@@ -1590,7 +1644,7 @@ class Familietavle extends HTMLElement {
     r.at = hm(now);
     this._ciWrite(key, r);
     const pts = Number((this._ciCfg() || {}).checkin_points ?? 1);
-    this._svc("counter", "set_value", { entity_id: p.points, value: Math.max(0, (this._num(p.points) || 0) + pts) });
+    this._ciAdd(key, pts);
     this._ciCheer = "_in";
     clearTimeout(this._ciCheerT);
     this._ciCheerT = setTimeout(() => {
@@ -1607,7 +1661,7 @@ class Familietavle extends HTMLElement {
 
   _ciWeek(key) {
     const p = this._ciP(key);
-    const cur = p ? this._num(p.points) : null;
+    const cur = p ? this._ciPoints(key) : null;
     if (cur == null) return null;
     const ws = this._ciWeekStart();
     const ck = p.points + "@" + ws.toISOString();
@@ -1625,7 +1679,7 @@ class Familietavle extends HTMLElement {
         .catch(() => (this._ciStart[ck] = 0));
     }
     const start = this._ciStart[ck];
-    return start === undefined ? null : Math.max(0, cur - start);
+    return start === undefined ? null : Math.max(0, cur - start + this._ciSpentWeek(key));
   }
 
   _ciToggle(key, id) {
@@ -1635,13 +1689,12 @@ class Familietavle extends HTMLElement {
     const r = this._ciRaw(key);
     const done = new Set(r.ids);
     const pts = Number(t.points ?? 1);
-    const cur = this._num(p.points) || 0;
     const had = done.has(id);
     if (had) done.delete(id);
     else done.add(id);
     r.ids = [...done];
     this._ciWrite(key, r);
-    this._svc("counter", "set_value", { entity_id: p.points, value: Math.max(0, cur + (had ? -pts : pts)) });
+    this._ciAdd(key, had ? -pts : pts);
     if (!had) {
       this._ciCheer = id;
       clearTimeout(this._ciCheerT);
@@ -1657,6 +1710,280 @@ class Familietavle extends HTMLElement {
     const w = this._ciWeek(key);
     const sk = this._ciStreak(key);
     return `<span class="star" title="Point i denne uge"><ha-icon icon="mdi:star"></ha-icon>${w == null ? "–" : w}</span>${sk > 1 ? `<span class="star fire" title="Dage i træk"><ha-icon icon="mdi:fire"></ha-icon>${sk}</span>` : ""}`;
+  }
+
+  /* Belønninger: point er en sparegris. Ugemålet tæller optjente point, også dem der er brugt. */
+  _ciRewards() {
+    return ((this._ciCfg() || {}).rewards || []).filter((r) => r && r.name && r.points > 0).sort((a, b) => a.points - b.points);
+  }
+
+  _ciRedeem(key, i) {
+    const rw = this._ciRewards()[i];
+    const pp = this._person(key);
+    if (!rw || (this._ciPoints(key) || 0) < rw.points) return;
+    this._confirm = {
+      confirm: `${pp ? pp.name : ""} vil bruge ${rw.points} point på «${rw.name}». En voksen skal trykke Ja.`,
+      run: () => {
+        const r = this._ciRaw(key);
+        const wk = this._ciWeekKey();
+        r.spent = `${wk}:${this._ciSpentWeek(key) + rw.points}`;
+        this._ciWrite(key, r);
+        this._ciAdd(key, -rw.points);
+      },
+    };
+    this._render();
+  }
+
+  _renderRewards(key) {
+    const list = this._ciRewards();
+    const c = this._ciCfg() || {};
+    if (!list.length && !c.shared_reward) return "";
+    const bal = this._ciPoints(key) || 0;
+    const rows = list
+      .map((rw, i) => {
+        const ok = bal >= rw.points;
+        const pct = Math.min(100, Math.round((bal / rw.points) * 100));
+        return `<div class="rwrow ${ok ? "ok" : ""}">
+          <ha-icon icon="${esc(rw.icon || "mdi:gift-outline")}"></ha-icon>
+          <div class="rwtxt"><b>${esc(rw.name)}</b><div class="rwbar"><i style="width:${pct}%"></i></div></div>
+          ${ok ? `<button class="rwbtn" data-rw="${i}">Brug ${rw.points}</button>` : `<span class="rwpts">${bal}/${rw.points}</span>`}
+        </div>`;
+      })
+      .join("");
+    let shared = "";
+    if (c.shared_reward && c.week_goal) {
+      const kids = Object.keys(c.people || {}).filter((k) => this._ciP(k));
+      const reached = kids.filter((k) => (this._ciWeek(k) || 0) >= Number(c.week_goal));
+      shared = `<div class="rwshared ${reached.length === kids.length ? "ok" : ""}"><ha-icon icon="${esc(c.shared_reward.icon || "mdi:account-group")}"></ha-icon>
+        <div><b>${esc(c.shared_reward.name)}</b><small>${reached.length} af ${kids.length} har nået ugemålet${reached.length === kids.length ? " · I har fortjent den!" : ""}</small></div></div>`;
+    }
+    return `<div class="card rwcard"><div class="chead"><h2>Belønninger</h2><span class="sub"><ha-icon icon="mdi:piggy-bank-outline"></ha-icon> ${bal} point</span></div>${shared}${rows}</div>`;
+  }
+
+  /* Tjek ind i 6 trin */
+  _ciHash(t) {
+    let h = 0;
+    for (const ch of String(t)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return h.toString(36).slice(0, 5);
+  }
+
+  _ciTodayItems(key) {
+    const today = startOfDay(new Date());
+    const evs = this._onDay(today)
+      .filter((e) => (e.kind === "event" || e.kind === "work") && e.people.includes(key))
+      .map((e) => ({ h: this._ciHash("e" + e.title + e.start.getHours()), name: e.title, sub: this._timeLabel(e, today), icon: "mdi:calendar-outline" }));
+    const eod = addDays(today, 1);
+    const ch = this._chCfg()
+      ? this._chTasks()
+          .filter((t) => t.who.includes(key) && t.due && t.due < eod)
+          .map((t) => ({ h: this._ciHash("c" + t.id), name: t.name, sub: t.due < today ? "Skulle have været lavet" : "Opgave i dag", icon: this._chIcon(t.name) }))
+      : [];
+    return [...evs, ...ch];
+  }
+
+  _ciQuiz() {
+    if (!this._quoteCfg()) return null;
+    const now = new Date();
+    const y = this._quoteOf(addDays(now, -1));
+    const others = [3, 11].map((k) => this._quoteOf(addDays(now, -1 - k))).filter((q) => q && q !== y);
+    if (!y || others.length < 2) return null;
+    const opts = [y, ...others.slice(0, 2)];
+    const r = now.getDate() % 3; // fast rækkefølge i løbet af dagen
+    const order = [opts[(0 + r) % 3], opts[(1 + r) % 3], opts[(2 + r) % 3]];
+    return { right: y, opts: order };
+  }
+
+  _ciSteps(key) {
+    const msg = this._st(this._config.message)?.state;
+    const hasMsg = msg && !["", "unknown", "unavailable"].includes(msg);
+    const steps = ["mood"];
+    if (hasMsg) steps.push("msg");
+    steps.push("tasks");
+    if (this._quoteCfg()) steps.push("quote");
+    if (this._ciTasks(key).length) steps.push("chores");
+    steps.push("done");
+    return steps;
+  }
+
+  _ciMoodQs() {
+    return [
+      { id: 0, q: "Hvordan har du det i dag?", opts: [["mdi:emoticon-cry-outline", "Skidt"], ["mdi:emoticon-sad-outline", "Ikke så godt"], ["mdi:emoticon-neutral-outline", "Okay"], ["mdi:emoticon-happy-outline", "Godt"], ["mdi:emoticon-excited-outline", "Super"]] },
+      { id: 1, q: "Hvor travlt har du det?", opts: [["mdi:sofa-outline", "Roligt"], ["mdi:walk", "Lidt travlt"], ["mdi:run-fast", "Meget travlt"]] },
+      { id: 2, q: "Hvor meget overskud har du?", opts: [["mdi:battery-low", "Lidt"], ["mdi:battery-medium", "Noget"], ["mdi:battery-high", "Masser"]] },
+    ];
+  }
+
+  _ciMoodParse(m) {
+    const hide = /x$/.test(m || "");
+    const v = (m || "").replace(/x$/, "").split(",").map((x) => (x === "-" || x === "" ? null : Number(x)));
+    return { v: [v[0] ?? null, v[1] ?? null, v[2] ?? null], hide, set: !!m };
+  }
+
+  _ciOpen(key) {
+    const r = this._ciRaw(key);
+    const steps = this._ciSteps(key);
+    this._ciw = { key, i: 0, mood: this._ciMoodParse(r.mood) };
+    if (r.last === ymd(new Date())) this._ciw.i = steps.length - 1;
+    this._render();
+  }
+
+  _ciGo(delta) {
+    const w = this._ciw;
+    if (!w) return;
+    const steps = this._ciSteps(w.key);
+    w.i = Math.max(0, Math.min(steps.length - 1, w.i + delta));
+    if (steps[w.i] === "done") this._ciCheckIn(w.key);
+    this._render();
+  }
+
+  _renderCiWizard() {
+    const w = this._ciw;
+    const key = w.key;
+    const pp = this._person(key);
+    const steps = this._ciSteps(key);
+    const step = steps[w.i];
+    const r = this._ciRaw(key);
+    const dots = steps.map((s, i) => `<i class="${i < w.i ? "past" : i === w.i ? "cur" : ""}"></i>`).join("");
+    let body = "";
+    let next = `<button class="bdark big" data-ciwnext>Næste</button>`;
+    if (step === "mood") {
+      body = `<h2>Hvordan har du det, ${esc(pp ? pp.name : "")}?</h2>${this._ciMoodQs()
+        .map((q) => `<div class="cwq"><div class="cwql">${q.q}</div><div class="cwopts">${q.opts
+          .map(([ic, t], i) => `<button class="cwopt ${w.mood.v[q.id] === i + 1 ? "on" : ""}" data-ciwmood="${q.id}:${i + 1}" aria-pressed="${w.mood.v[q.id] === i + 1}"><ha-icon icon="${ic}"></ha-icon><span>${t}</span></button>`)
+          .join("")}</div></div>`)
+        .join("")}
+        <label class="cwhide"><input type="checkbox" data-ciwhide ${w.mood.hide ? "checked" : ""}> Vis ikke mine svar i dag</label>`;
+      next = `<button class="soft big" data-ciwskip>Spring over</button><button class="bdark big" data-ciwmoodok>Næste</button>`;
+    } else if (step === "msg") {
+      const msg = this._st(this._config.message).state;
+      body = `<h2>Dagens besked</h2><div class="cwmsg"><ha-icon icon="mdi:heart-outline"></ha-icon><div>${esc(msg)}</div></div>`;
+      next = r.seen ? next : `<button class="bdark big" data-ciwseen><ha-icon icon="mdi:eye-check-outline"></ha-icon> Set</button>`;
+    } else if (step === "tasks") {
+      const items = this._ciTodayItems(key);
+      body = `<h2>Dine opgaver i dag</h2>${
+        items.length
+          ? `<div class="cwtasks">${items
+              .map((it) => {
+                const a = r.ans[it.h];
+                return `<div class="cwtask ${a === "s" ? "seen" : a === "n" ? "cant" : ""}"><ha-icon icon="${esc(it.icon)}"></ha-icon><div class="cwtn"><b>${esc(it.name)}</b><small>${esc(it.sub || "")}</small></div>
+                  <button class="cwa ${a === "s" ? "on" : ""}" data-ciwans="${it.h}.s">Set</button><button class="cwa no ${a === "n" ? "on" : ""}" data-ciwans="${it.h}.n">Kan ikke i dag</button></div>`;
+              })
+              .join("")}</div>`
+          : `<div class="empty">Du har ingen aftaler eller opgaver i dag.</div>`
+      }`;
+    } else if (step === "quote") {
+      const qz = this._ciQuiz();
+      const qp = Number((this._ciCfg() || {}).quiz_points ?? 1);
+      body = `<h2>Dagens citat</h2><div class="cwquote"><ha-icon icon="mdi:format-quote-open"></ha-icon><div>${esc(this._quoteOf(new Date()))}</div></div>${
+        qz
+          ? `<div class="cwql">Kan du huske gårsdagens citat?${qp ? ` <small>(+${qp} point for rigtigt svar)</small>` : ""}</div><div class="cwquiz">${qz.opts
+              .map((o, i) => {
+                const st = r.quiz ? (o === qz.right ? "right" : r.quiz === `0.${i}` ? "wrong" : "") : "";
+                return `<button class="cwqo ${st}" data-ciwquiz="${i}" ${r.quiz ? "disabled" : ""}>${esc(o)}</button>`;
+              })
+              .join("")}</div>${r.quiz ? `<div class="cwres">${r.quiz === "1" ? "Rigtigt! Godt husket." : "Ikke helt. Det rigtige svar er markeret med grønt."}</div>` : ""}`
+          : ""
+      }`;
+    } else if (step === "chores") {
+      const done = this._ciDone(key);
+      body = `<h2>Dine pligter</h2><div class="small">Kryds af, når du har gjort det. Du kan også gøre det senere.</div><div class="cilist">${this._ciTasks(key)
+        .map((t) => {
+          const on = done.has(t.id);
+          return `<button class="citask ${on ? "on" : ""}" data-ci="${esc(t.id)}" aria-pressed="${on}"><span class="cibox"><ha-icon icon="${on ? "mdi:check-bold" : esc(t.icon || "mdi:checkbox-blank-outline")}"></ha-icon></span><span class="ciname">${esc(t.name)}</span><span class="cipts">+${Number(t.points ?? 1)}</span></button>`;
+        })
+        .join("")}</div>`;
+    } else {
+      const c = this._ciCfg() || {};
+      const week = this._ciWeek(key);
+      const goal = Number(c.week_goal || 0);
+      const sk = this._ciStreak(key);
+      const bal = this._ciPoints(key) || 0;
+      const nextRw = this._ciRewards().find((x) => x.points > bal);
+      body = `<div class="cwdone"><ha-icon icon="mdi:party-popper"></ha-icon><h2>Godt gået, ${esc(pp ? pp.name : "")}!</h2>
+        <div class="cwstats"><div><b>${sk}</b><span>${sk === 1 ? "dag" : "dage"} i træk</span></div><div><b>${week == null ? "–" : week}${goal ? `<small>/${goal}</small>` : ""}</b><span>point i ugen</span></div><div><b>${bal}</b><span>i sparegrisen</span></div></div>
+        ${nextRw ? `<div class="cwnext">${nextRw.points - bal} point til «${esc(nextRw.name)}»</div>` : this._ciRewards().length ? `<div class="cwnext">Du kan bruge dine point på en belønning!</div>` : ""}</div>`;
+      next = `<button class="bdark big" data-ciwclose>Færdig</button>`;
+    }
+    const back = w.i > 0 && step !== "done" ? `<button class="soft big" data-ciwback>Tilbage</button>` : "";
+    return `<div class="overlay" data-ciwov><div class="modal ciwiz" role="dialog" aria-modal="true" aria-label="Tjek ind" style="--pc:${pp ? pp.color : "var(--accent)"}">
+      <div class="cwtop"><div class="cwdots">${dots}</div><span>Trin ${w.i + 1} af ${steps.length}</span><button class="cwx" data-ciwclose aria-label="Luk"><ha-icon icon="mdi:close"></ha-icon></button></div>
+      <div class="cwbody">${body}</div>
+      <div class="cwnav">${back}<span></span>${next}</div>
+    </div></div>`;
+  }
+
+  _bindCiWizard() {
+    const root = this.shadowRoot;
+    const w = this._ciw;
+    if (!w) return;
+    const key = w.key;
+    const q = (sel) => root.querySelectorAll(sel);
+    const close = () => {
+      this._ciw = null;
+      this._render();
+    };
+    q("[data-ciwclose]").forEach((b) => b.addEventListener("click", close));
+    q("[data-ciwnext]").forEach((b) => b.addEventListener("click", () => this._ciGo(1)));
+    q("[data-ciwback]").forEach((b) => b.addEventListener("click", () => this._ciGo(-1)));
+    q("[data-ciwmood]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const [qi, v] = b.getAttribute("data-ciwmood").split(":").map(Number);
+        w.mood.v[qi] = w.mood.v[qi] === v ? null : v;
+        this._render();
+      })
+    );
+    q("[data-ciwhide]").forEach((b) => b.addEventListener("change", () => (w.mood.hide = b.checked)));
+    const saveMood = (skip) => {
+      const r = this._ciRaw(key);
+      r.mood = skip ? "-,-,-" : w.mood.v.map((x) => (x == null ? "-" : x)).join(",") + (w.mood.hide ? "x" : "");
+      if (skip && w.mood.hide) r.mood += "x";
+      this._ciWrite(key, r);
+      this._ciGo(1);
+    };
+    q("[data-ciwmoodok]").forEach((b) => b.addEventListener("click", () => saveMood(false)));
+    q("[data-ciwskip]").forEach((b) => b.addEventListener("click", () => saveMood(true)));
+    q("[data-ciwseen]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const r = this._ciRaw(key);
+        r.seen = "1";
+        this._ciWrite(key, r);
+        this._ciGo(1);
+      })
+    );
+    q("[data-ciwans]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const [h, v] = b.getAttribute("data-ciwans").split(".");
+        const r = this._ciRaw(key);
+        if (r.ans[h] === v) delete r.ans[h];
+        else r.ans[h] = v;
+        this._ciWrite(key, r);
+        this._render();
+      })
+    );
+    q("[data-ciwquiz]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const qz = this._ciQuiz();
+        const r = this._ciRaw(key);
+        if (!qz || r.quiz) return;
+        const ok = qz.opts[Number(b.getAttribute("data-ciwquiz"))] === qz.right;
+        r.quiz = ok ? "1" : `0.${b.getAttribute("data-ciwquiz")}`;
+        this._ciWrite(key, r);
+        if (ok) this._ciAdd(key, Number((this._ciCfg() || {}).quiz_points ?? 1));
+        this._render();
+      })
+    );
+    q(".ciwiz [data-ci]").forEach((b) => b.addEventListener("click", () => this._ciToggle(key, b.getAttribute("data-ci"))));
+  }
+
+  // Til forsiden: hvem har tjekket ind, humør og "kan ikke i dag".
+  _ciStatus(key) {
+    if (!this._ciP(key)) return "";
+    const r = this._ciRaw(key);
+    if (r.last !== ymd(new Date())) return `<span class="cist no" title="Ikke tjekket ind i dag"><ha-icon icon="mdi:clock-outline"></ha-icon></span>`;
+    const m = this._ciMoodParse(r.mood);
+    const face = !m.hide && m.v[0] ? this._ciMoodQs()[0].opts[m.v[0] - 1] : null;
+    const cant = Object.values(r.ans).filter((v) => v === "n").length;
+    return `<span class="cist" title="Tjekket ind kl. ${esc(r.at)}"><ha-icon icon="mdi:check-circle"></ha-icon>${esc(r.at)}</span>${face ? `<span class="cist mood" title="${esc(face[1])}"><ha-icon icon="${face[0]}"></ha-icon></span>` : ""}${cant ? `<span class="cist cant" title="${cant} ${cant === 1 ? "ting" : "ting"} kan ikke i dag"><ha-icon icon="mdi:alert-circle-outline"></ha-icon>${cant}</span>` : ""}`;
   }
 
   _renderCheckin(key) {
@@ -1676,6 +2003,7 @@ class Familietavle extends HTMLElement {
     const inBtn = !useIn ? "" : inToday
       ? `<div class="cin done ${this._ciCheer === "_in" ? "cheer" : ""}"><span class="cibox"><ha-icon icon="mdi:check-bold"></ha-icon></span><span class="ciname">Tjekket ind kl. ${esc(raw.at || "")}<small>${esc(streakTxt)}</small></span><span class="cipts">+${inPts}</span></div>`
       : `<button class="cin" data-cin><span class="cibox"><ha-icon icon="mdi:map-marker-check-outline"></ha-icon></span><span class="ciname">Tjek ind<small>${streak ? `${esc(streakTxt)} indtil nu, hold striben!` : "Tryk, når du er kommet hjem"}</small></span><span class="cipts">+${inPts}</span></button>`;
+    const reopen = useIn && inToday && c.wizard !== false ? `<button class="mini cwre" data-cin>Se dit tjek ind</button>` : "";
     const week = this._ciWeek(key);
     const goal = Number(c.week_goal || 0);
     const pct = goal && week != null ? Math.min(100, Math.round((week / goal) * 100)) : 0;
@@ -1689,10 +2017,12 @@ class Familietavle extends HTMLElement {
         </button>`;
       })
       .join("");
-    return `<div class="card grow cicard">
+    const compact = c.wizard !== false;
+    const choresBtn = compact && tasks.length ? `<button class="cichores" data-cichores><ha-icon icon="mdi:format-list-checks"></ha-icon><span>Mine pligter</span><b>${done.size} af ${tasks.length}</b><ha-icon icon="mdi:chevron-right"></ha-icon></button>` : "";
+    return `<div class="card ${compact ? "" : "grow"} cicard">
       <div class="chead"><h2>Tjek ind</h2><span class="sub">${today} point i dag</span></div>
-      ${inBtn}
-      ${tasks.length ? `<div class="cilist">${items}</div>` : ""}
+      ${inBtn}${reopen}${choresBtn}
+      ${tasks.length && !compact ? `<div class="cilist">${items}</div>` : ""}
       <div class="ciweek">
         <div class="ciwrow"><span>Ugens point</span><b>${week == null ? "–" : week}${goal ? ` <small>/ ${goal}</small>` : ""}</b></div>
         ${goal ? `<div class="cibar"><i style="width:${pct}%"></i></div>${week != null && week >= goal ? `<div class="cigoal">${esc(c.goal_text || "Ugens mål er nået!")}</div>` : ""}` : ""}
@@ -2376,6 +2706,7 @@ class Familietavle extends HTMLElement {
               <div class="chead"><h2>Mine næste ${this._config.days_ahead} dage</h2><button class="mini" data-opencal data-calperson="${esc(pageP.key)}">Kalender ›</button></div>
               <div class="upcoming">${this._renderUpcoming(today, pageP.key)}</div>
             </div>
+            ${this._ciP(pageP.key) ? this._renderRewards(pageP.key) : ""}
           </section>
           <section class="col">
             ${this._renderChores(pageP.key) || (this._ciP(pageP.key) ? "" : `<div class="card placeholder">
@@ -2404,8 +2735,9 @@ class Familietavle extends HTMLElement {
         </main>
         ${!isCal && !isSub ? `<nav class="dock">${buttons}</nav>` : ""}
         ${this._shopOpen ? this._renderShopping() : ""}
-        ${this._confirm ? this._renderConfirm() : ""}
         ${this._chPick ? this._renderChPick() : ""}
+        ${this._ciw ? this._renderCiWizard() : ""}
+        ${this._confirm ? this._renderConfirm() : ""}
       </div>`;
 
     this.shadowRoot.querySelectorAll("[data-person]").forEach((b) =>
@@ -2467,9 +2799,22 @@ class Familietavle extends HTMLElement {
       const t = this.shadowRoot.querySelector("[data-ytoday]");
       if (t) t.addEventListener("click", () => pick(null));
     }
-    const cinb = pageP && this.shadowRoot.querySelector("[data-cin]");
-    if (cinb) cinb.addEventListener("click", () => this._ciCheckIn(pageP.key));
-    if (pageP) this.shadowRoot.querySelectorAll("[data-ci]").forEach((b) => b.addEventListener("click", () => this._ciToggle(pageP.key, b.getAttribute("data-ci"))));
+    if (pageP)
+      this.shadowRoot.querySelectorAll("[data-cin]").forEach((b) =>
+        b.addEventListener("click", () => ((this._ciCfg() || {}).wizard === false ? this._ciCheckIn(pageP.key) : this._ciOpen(pageP.key)))
+      );
+    if (pageP)
+      this.shadowRoot.querySelectorAll("[data-cichores]").forEach((b) =>
+        b.addEventListener("click", () => {
+          this._ciOpen(pageP.key);
+          const st = this._ciSteps(pageP.key);
+          this._ciw.i = Math.max(0, st.indexOf("chores"));
+          this._render();
+        })
+      );
+    if (pageP) this.shadowRoot.querySelectorAll("[data-rw]").forEach((b) => b.addEventListener("click", () => this._ciRedeem(pageP.key, Number(b.getAttribute("data-rw")))));
+    if (this._ciw) this._bindCiWizard();
+    if (pageP) this.shadowRoot.querySelectorAll(".cicard [data-ci]").forEach((b) => b.addEventListener("click", () => this._ciToggle(pageP.key, b.getAttribute("data-ci"))));
     this._bindChores(pageP ? pageP.key : null);
     if (this._confirm) this._bindConfirm();
   }
@@ -2889,6 +3234,68 @@ main.yearmain { grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr
 .wkc.off { color:var(--muted); font-size:11px; }
 .wkc.day ha-icon { color:#e0a21b; } .wkc.eve ha-icon { color:#e0662b; } .wkc.night { background:color-mix(in srgb, #3b4a8c 18%, var(--soft)); } .wkc.night ha-icon { color:#5b6fd0; }
 .wkc.cur { outline:2px solid var(--line); }
+/* Tjek ind-guide */
+.modal.ciwiz { width:min(760px, 94vw); max-height:92vh; display:flex; flex-direction:column; padding:18px 22px; border-top:6px solid var(--pc); }
+.cwtop { display:flex; align-items:center; gap:12px; color:var(--muted); font-size:13px; font-weight:600; }
+.cwdots { display:flex; gap:6px; flex:1; }
+.cwdots i { height:6px; flex:1; border-radius:3px; background:var(--line); }
+.cwdots i.past { background:color-mix(in srgb, var(--pc) 55%, var(--line)); } .cwdots i.cur { background:var(--pc); }
+.cwx { background:none; border:0; color:var(--muted); cursor:pointer; padding:4px; }
+.cwbody { flex:1; overflow:auto; padding:10px 0 4px; }
+.cwbody h2 { font-family:var(--hfont); font-size:30px; margin:6px 0 14px; }
+.cwq { margin-bottom:16px; }
+.cwql { font-weight:600; font-size:17px; margin-bottom:8px; } .cwql small { color:var(--muted); font-weight:500; }
+.cwopts { display:flex; gap:8px; }
+.cwopt { flex:1; display:flex; flex-direction:column; align-items:center; gap:4px; padding:10px 4px; border-radius:14px; border:2px solid var(--line); background:var(--soft); color:var(--text); font:600 13px var(--bfont); cursor:pointer; --mdc-icon-size:38px; }
+.cwopt.on { border-color:var(--pc); background:color-mix(in srgb, var(--pc) 16%, var(--card)); }
+.cwopt.on ha-icon { color:var(--pc); }
+.cwhide { display:flex; gap:8px; align-items:center; font-size:15px; color:var(--muted); }
+.cwhide input { width:20px; height:20px; }
+.cwmsg, .cwquote { display:flex; gap:14px; align-items:flex-start; padding:18px; border-radius:16px; background:var(--accentbg); font-family:var(--hfont); font-size:26px; font-weight:600; line-height:1.2; }
+.cwquote { background:var(--soft); margin-bottom:18px; }
+.cwmsg ha-icon, .cwquote ha-icon { --mdc-icon-size:30px; color:var(--accent); flex:none; }
+.cwtasks { display:flex; flex-direction:column; gap:8px; }
+.cwtask { display:flex; align-items:center; gap:10px; padding:10px 12px; border-radius:14px; background:var(--soft); border:2px solid transparent; }
+.cwtask.seen { border-color:color-mix(in srgb, #2c9a5a 50%, transparent); } .cwtask.cant { border-color:color-mix(in srgb, #d64545 50%, transparent); }
+.cwtask > ha-icon { --mdc-icon-size:26px; color:var(--muted); }
+.cwtn { flex:1; display:flex; flex-direction:column; } .cwtn b { font-size:17px; } .cwtn small { color:var(--muted); }
+.cwa { font:600 14px var(--bfont); padding:10px 14px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--text); cursor:pointer; }
+.cwa.on { background:#2c9a5a; border-color:#2c9a5a; color:#fff; } .cwa.no.on { background:#d64545; border-color:#d64545; }
+.cwquiz { display:flex; flex-direction:column; gap:8px; }
+.cwqo { text-align:left; font:500 16px var(--bfont); padding:12px 14px; border-radius:12px; border:2px solid var(--line); background:var(--soft); color:var(--text); cursor:pointer; }
+.cwqo.right { border-color:#2c9a5a; background:color-mix(in srgb, #2c9a5a 14%, var(--card)); }
+.cwqo.wrong { border-color:#d64545; background:color-mix(in srgb, #d64545 12%, var(--card)); }
+.cwqo:disabled { cursor:default; color:var(--text); }
+.cwres { margin-top:10px; font-weight:600; }
+.cwdone { text-align:center; padding:10px 0; }
+.cwdone > ha-icon { --mdc-icon-size:64px; color:var(--pc); }
+.cwstats { display:flex; gap:12px; justify-content:center; margin:8px 0 14px; }
+.cwstats div { flex:1; max-width:180px; background:var(--soft); border-radius:14px; padding:12px; display:flex; flex-direction:column; }
+.cwstats b { font-family:var(--hfont); font-size:40px; line-height:1; } .cwstats b small { font-size:18px; color:var(--muted); } .cwstats span { color:var(--muted); font-size:13px; margin-top:4px; }
+.cwnext { font-weight:600; font-size:17px; }
+.cwnav { display:flex; gap:10px; align-items:center; padding-top:12px; border-top:1px solid var(--line); }
+.cwnav span { flex:1; } .cwnav .big { flex:0 0 auto; min-width:150px; display:flex; align-items:center; justify-content:center; gap:6px; }
+.small { font-size:14px; color:var(--muted); margin-bottom:10px; }
+.cwre { align-self:flex-start; margin:-4px 0 10px; }
+.col > .cicard:not(.grow), .col > .rwcard { flex:0 0 auto; }
+.col:has(> .rwcard) { overflow-y:auto; scrollbar-width:none; }
+.cichores { display:flex; align-items:center; gap:10px; width:100%; padding:10px 12px; margin-bottom:10px; border-radius:14px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:600 16px var(--bfont); cursor:pointer; }
+.cichores span { flex:1; text-align:left; } .cichores b { color:var(--muted); font-size:14px; }
+/* Belønninger */
+
+.rwcard .chead .sub { display:flex; align-items:center; gap:4px; font-weight:700; color:var(--text); }
+.rwrow { display:flex; align-items:center; gap:10px; padding:7px 0; border-top:1px solid var(--line); }
+.rwrow > ha-icon { --mdc-icon-size:24px; color:var(--muted); } .rwrow.ok > ha-icon { color:var(--pc, var(--accent)); }
+.rwtxt { flex:1; min-width:0; } .rwtxt b { font-size:15px; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.rwbar { height:6px; border-radius:3px; background:var(--soft); margin-top:4px; overflow:hidden; } .rwbar i { display:block; height:100%; background:var(--accent); border-radius:3px; }
+.rwpts { font-size:13px; color:var(--muted); font-weight:600; white-space:nowrap; }
+.rwbtn { font:700 13px var(--bfont); padding:8px 12px; border-radius:10px; border:0; background:var(--pc, var(--accent)); color:#fff; cursor:pointer; white-space:nowrap; }
+.rwshared { display:flex; gap:10px; align-items:center; padding:10px 12px; border-radius:12px; background:var(--soft); margin-bottom:6px; }
+.rwshared.ok { background:var(--accentbg); } .rwshared ha-icon { --mdc-icon-size:26px; color:var(--accent); }
+.rwshared div { display:flex; flex-direction:column; } .rwshared small { color:var(--muted); }
+/* Tjek ind-status på forsiden */
+.cist { display:inline-flex; align-items:center; gap:3px; font:600 12px var(--bfont); color:#2c9a5a; margin-left:6px; --mdc-icon-size:16px; }
+.cist.no { color:var(--muted); } .cist.mood { color:var(--text); } .cist.cant { color:#d64545; }
 /* Vejr */
 main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .wclick { cursor:pointer; }
@@ -3040,7 +3447,7 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .chpeople { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:10px; margin-bottom:14px; }
 .chpeople button { display:flex; align-items:center; gap:10px; padding:12px; border-radius:14px; border:2px solid var(--pc); background:color-mix(in srgb, var(--pc) 10%, var(--card)); color:var(--text); font:700 18px var(--bfont); cursor:pointer; }
 .chwho.big { width:36px; height:36px; flex-basis:36px; font-size:16px; }
-.col > .cicard { flex:1 1 0; }
+.col > .cicard.grow { flex:1 1 0; }
 .chlist { display:flex; flex-direction:column; gap:8px; overflow:auto; min-height:0; }
 .chtask { display:flex; align-items:center; gap:12px; padding:8px 12px; border-radius:14px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:600 17px var(--bfont); text-align:left; cursor:pointer; }
 .chtask small { display:block; font-weight:500; font-size:13px; color:var(--muted); }
@@ -3081,7 +3488,7 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .cin:focus-visible { outline:3px solid var(--val); outline-offset:2px; }
 .plate { display:inline-flex; align-items:center; margin-left:10px; padding:1px 8px 1px 18px; border:2px solid #1b1b1b; border-radius:5px; background:#fff linear-gradient(90deg, #2350a8 0 12px, transparent 12px); color:#1b1b1b; font:700 16px/1.25 var(--bfont); letter-spacing:.06em; vertical-align:3px; white-space:nowrap; }
 .star.fire ha-icon { color:#e8572a; }
-.pstars { display:flex; gap:4px; margin-top:3px; }
+.pstars { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin-top:3px; }
 .pstars .star { margin-left:0; vertical-align:0; font-size:13px; }
 `;
 
