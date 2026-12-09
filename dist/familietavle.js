@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.46.0";
+const FT_VERSION = "1.46.1";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -2687,6 +2687,12 @@ class Familietavle extends HTMLElement {
     return "";
   }
 
+  // v1.46.1: SoundCloud lægger hele beskrivelsen i albumfeltet. Vis kun første linje, højst 60 tegn.
+  _mShort(t) {
+    const x = String(t || "").split("\n")[0].trim();
+    return x.length > 60 ? x.slice(0, 57).trimEnd() + "…" : x;
+  }
+
   _mBadge(i) {
     const src = this._mSource(i);
     if (!src) return "";
@@ -2720,7 +2726,7 @@ class Familietavle extends HTMLElement {
         ${this._mImg(hasMedia ? a.entity_picture_local || a.entity_picture : "", "cover")}
         <div class="nowtxt">
           <div class="ntitle">${esc(hasMedia ? a.media_title || "Ukendt nummer" : input && playing ? this._mStatus(st) : "Ingen musik")}</div>
-          <div class="nartist">${esc(hasMedia ? [a.media_artist, a.media_album_name].filter(Boolean).join(" · ") : input && playing ? "Højttaleren spiller fra en indgang" : "Vælg en playliste eller radio til højre")}</div>
+          <div class="nartist">${esc(hasMedia ? [a.media_artist, this._mShort(a.media_album_name)].filter(Boolean).join(" · ") : input && playing ? "Højttaleren spiller fra en indgang" : "Vælg en playliste eller radio til højre")}</div>
           <div class="mctls">
             ${ctl("media_previous_track", "mdi:skip-previous", "Forrige")}
             ${ctl("media_play_pause", playing ? "mdi:pause" : "mdi:play", playing ? "Pause" : "Afspil", "mplay")}
@@ -3906,7 +3912,8 @@ header.top .date { padding-left:18px; border-left:1px solid var(--line); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
 /* Musik */
-main.musicmain { grid-template-columns:1.25fr 1fr; }
+main.musicmain { grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); }
+main.musicmain > * { min-width:0; }
 main.yearmain { grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr); }
 /* Dagens citat */
 .quote { display:flex; gap:12px; align-items:flex-start; padding:10px 14px; margin-bottom:12px; border-radius:14px; background:var(--soft); }
