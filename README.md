@@ -75,6 +75,15 @@ Tryk "Tjek ind" på en personside, så åbner en guide: 1) humør (kan springes 
 
 `checkin.rewards: [{name, points, icon}]` er belønninger, man sparer op til. "Brug" kræver, at en voksen trykker Ja, og trækker point fra. Ugemålet tæller stadig de optjente point. `checkin.shared_reward: {name, icon}` vises som nået, når alle har nået `week_goal`.
 
+## Skoleskema fra Aula
+Kræver en server med [Aula-huskeliste](https://github.com/jesperbagger/aula-huskeliste) (aula-mcp). Kør på serveren:
+
+```
+curl -fsSL https://raw.githubusercontent.com/jesperbagger/familietavle/main/tools/aula-skema/install.sh | sudo bash
+```
+
+Scriptet spørger om HA-adressen og et langtidsholdbart adgangstoken (gemmes kun på serveren) og sender hver halve time denne og næste uges timer til HA som `sensor.skoleskema_<navn>`. I kortet: `school: {people: {<key>: sensor.skoleskema_<navn>}, hide: ["PÆ2"]}`. Personsiden viser dagens skema (eller næste skoledag), og forsiden viser "Skole 8.00–13.30".
+
 ## Affald
 `waste:` med `days_before` og `types` (name, icon, color, dates som "ÅÅÅÅ-MM-DD"). Tømninger vises i kalendersiden og øverst på forsiden fra `days_before` dage før. `image:` (fx en data-URL) bruges i stedet for ikonet, hvis den er sat.
 

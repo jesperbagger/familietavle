@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.27.0";
+const FT_VERSION = "1.28.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -831,8 +831,10 @@ class Familietavle extends HTMLElement {
     return rows
       .map((p) => {
         const mine = evs.filter((e) => (p.key ? e.people.includes(p.key) : e.people.length === 0));
-        const items = mine.length
-          ? mine.map((e) => `<span class="chip"><b>${esc(this._timeLabel(e, today))}</b> ${esc(e.title)}</span>`).join("")
+        const sd = p.key ? this._schoolBlocks(p.key, today) : [];
+        const schoolChip = sd.length ? `<span class="chip school"><b>${this._hm2(sd[0].s)}–${this._hm2(sd[sd.length - 1].e)}</b> Skole</span>` : "";
+        const items = mine.length || schoolChip
+          ? schoolChip + mine.map((e) => `<span class="chip"><b>${esc(this._timeLabel(e, today))}</b> ${esc(e.title)}</span>`).join("")
           : `<span class="none">Intet i dag</span>`;
         return `<div class="prow" style="--pc:${p.color}">
           <div class="pname">${esc(p.name)}${p.key && this._ciP(p.key) ? `<span class="pstars">${this._ciStar(p.key)}${this._ciStatus(p.key)}</span>` : ""}</div>
@@ -840,6 +842,74 @@ class Familietavle extends HTMLElement {
         </div>`;
       })
       .join("");
+  }
+
+  /* ---------- Skoleskema (sensor.skoleskema_* fra aula-skema-scriptet) ---------- */
+  _schoolSt(key) {
+    const c = this._config.school;
+    const ent = c && c.people && c.people[key];
+    return ent ? this._st(ent) : null;
+  }
+
+  _hm2(t) {
+    const [h, m] = String(t).split(":");
+    return `${Number(h)}.${m}`;
+  }
+
+  // Timer for en dag, samlet pr. tidspunkt og lagt sammen, når samme fag fortsætter (dobbelttimer).
+  _schoolBlocks(key, day) {
+    const st = this._schoolSt(key);
+    if (!st) return [];
+    const hide = ((this._config.school || {}).hide || []).map((x) => String(x).toLowerCase());
+    const d = ymd(day);
+    const slots = [];
+    for (const l of st.attributes.lessons || []) {
+      if (l.d !== d || hide.includes(String(l.t).toLowerCase())) continue;
+      let sl = slots.find((x) => x.s === l.s);
+      if (!sl) slots.push((sl = { s: l.s, e: l.e, t: [], x: [] }));
+      if (!sl.t.includes(l.t)) sl.t.push(l.t);
+      if (l.x) sl.x.push(l.x);
+      if (l.e > sl.e) sl.e = l.e;
+    }
+    slots.sort((a, b) => a.s.localeCompare(b.s));
+    const out = [];
+    for (const sl of slots) {
+      const prev = out[out.length - 1];
+      if (prev && prev.e === sl.s && prev.t.join() === sl.t.join() && prev.x.join() === sl.x.join()) prev.e = sl.e;
+      else out.push({ ...sl, t: [...sl.t], x: [...sl.x] });
+    }
+    return out;
+  }
+
+  _renderSchool(key) {
+    const st = this._schoolSt(key);
+    if (!st) return "";
+    const now = new Date();
+    let day = startOfDay(now);
+    let blocks = this._schoolBlocks(key, day);
+    if (!blocks.length || blocks[blocks.length - 1].e <= `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`) {
+      blocks = [];
+      for (let i = 1; i <= 7 && !blocks.length; i++) {
+        day = addDays(startOfDay(now), i);
+        blocks = this._schoolBlocks(key, day);
+      }
+    }
+    const isToday = sameDay(day, now);
+    const label = isToday ? "I dag" : sameDay(day, addDays(now, 1)) ? "I morgen" : cap(DAY_LONG[day.getDay()]);
+    const a = st.attributes;
+    const warn = a.status && a.status !== "ok" ? `<div class="skwarn"><ha-icon icon="mdi:alert-outline"></ha-icon>${esc(a.message || "Skemaet kunne ikke opdateres.")}</div>` : "";
+    const nowHM = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const xTxt = { cancelled: "aflyst", substitute: "vikar" };
+    const rows = blocks
+      .map((b) => {
+        const cur = isToday && b.s <= nowHM && nowHM < b.e;
+        const past = isToday && b.e <= nowHM;
+        const cancel = b.x.includes("cancelled");
+        const tag = b.x.map((x) => xTxt[x] || x).filter((v, i, arr) => arr.indexOf(v) === i);
+        return `<div class="skrow ${cur ? "cur" : ""} ${past ? "past" : ""} ${cancel ? "cancel" : ""}"><span class="skt">${this._hm2(b.s)}–${this._hm2(b.e)}</span><span class="skn">${esc(b.t.join(" · "))}</span>${tag.length ? `<span class="tag">${esc(tag.join(", "))}</span>` : ""}</div>`;
+      })
+      .join("");
+    return `<div class="card skcard"><div class="chead"><h2>Skema</h2><span class="sub">${label}${blocks.length ? ` · fri ${this._hm2(blocks[blocks.length - 1].e)}` : ""}</span></div>${warn}${rows || `<div class="empty">Ingen timer den næste uge.</div>`}</div>`;
   }
 
   _renderMyToday(today, key) {
@@ -2689,10 +2759,10 @@ class Familietavle extends HTMLElement {
     const mainPerson = pageP
       ? `
           <section class="col">
-            <div class="card wclick" data-openweather role="button" tabindex="0" aria-label="Åbn vejret">
+            ${this._schoolSt(pageP.key) ? this._renderSchool(pageP.key) : `<div class="card wclick" data-openweather role="button" tabindex="0" aria-label="Åbn vejret">
               <div class="chead"><h2>Vejret</h2><span class="mini">Mere ›</span></div>
               ${this._renderWeather()}
-            </div>
+            </div>`}
             <div class="card grow">
               <div class="chead"><h2>Mine aftaler i dag</h2></div>
               ${this._renderPresence(now, pageP.key)}
@@ -3296,6 +3366,17 @@ main.yearmain { grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr
 /* Tjek ind-status på forsiden */
 .cist { display:inline-flex; align-items:center; gap:3px; font:600 12px var(--bfont); color:#2c9a5a; margin-left:6px; --mdc-icon-size:16px; }
 .cist.no { color:var(--muted); } .cist.mood { color:var(--text); } .cist.cant { color:#d64545; }
+/* Skema */
+.col > .skcard { flex:0 0 auto; }
+.skrow { display:flex; align-items:center; gap:10px; padding:5px 8px; border-radius:8px; }
+.skrow + .skrow { margin-top:2px; }
+.skt { width:96px; flex:none; font-variant-numeric:tabular-nums; font-size:14px; color:var(--muted); font-weight:600; }
+.skn { flex:1; font-weight:600; }
+.skrow.cur { background:color-mix(in srgb, var(--pc, var(--accent)) 16%, transparent); }
+.skrow.past { opacity:.45; }
+.skrow.cancel .skn { text-decoration:line-through; color:var(--muted); }
+.skwarn { display:flex; gap:6px; align-items:center; color:#d64545; font-size:13px; margin-bottom:6px; }
+.chip.school { background:var(--soft); }
 /* Vejr */
 main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .wclick { cursor:pointer; }
