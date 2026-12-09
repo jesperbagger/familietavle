@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.39.0";
+const FT_VERSION = "1.40.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -389,7 +389,17 @@ class Familietavle extends HTMLElement {
       const rx = people.map((k) => w[k]).filter(Boolean).flatMap((x) => x.match || ["vagt"]);
       if (rx.some((m) => title.toLowerCase().includes(String(m).toLowerCase()))) kind = "work";
     }
-    return { title, people, kind, start: s.d, end: e.d, allDay: s.allDay, source };
+    // Info-aftaler (fx "Vinduespudser"): ingen person, vises med ikon i stedet for "Fælles".
+    let info = null;
+    if (kind === "event" && !people.length) {
+      const r = (c.info || []).find((x) => x && x.match && title.toLowerCase().includes(String(x.match).toLowerCase()));
+      if (r) info = r.icon || "mdi:information-outline";
+    }
+    return { title, people, kind, start: s.d, end: e.d, allDay: s.allDay, source, info };
+  }
+
+  _infoIc(e) {
+    return e.info ? `<ha-icon class="infoic" icon="${esc(e.info)}"></ha-icon>` : "";
   }
 
   // Fødselsdage fra config (med årstal, så alderen kan vises). Navne står kun i dashboardets config.
@@ -936,7 +946,7 @@ class Familietavle extends HTMLElement {
         const sd = p.key ? this._schoolBlocks(p.key, today) : [];
         const schoolChip = sd.length ? `<span class="chip school"><b>${this._hm2(sd[0].s)}–${this._hm2(sd[sd.length - 1].e)}</b> Skole</span>` : "";
         const items = mine.length || schoolChip
-          ? schoolChip + mine.map((e) => `<span class="chip"><b>${esc(this._timeLabel(e, today))}</b> ${esc(e.title)}</span>`).join("")
+          ? schoolChip + mine.map((e) => `<span class="chip ${e.info ? "info" : ""}"><b>${esc(this._timeLabel(e, today))}</b> ${this._infoIc(e)}${esc(e.title)}</span>`).join("")
           : `<span class="none">Intet i dag</span>`;
         return `<div class="prow" style="--pc:${p.color}">
           <div class="pname">${esc(p.name)}${p.key && this._ciP(p.key) ? `<span class="pstars">${this._ciStar(p.key)}${this._ciStatus(p.key)}</span>` : ""}</div>
@@ -1219,7 +1229,7 @@ class Familietavle extends HTMLElement {
       .map(
         (e) => `<div class="myitem ${e.people.length === 0 ? "shared" : ""}">
           <div class="mytime">${esc(this._timeLabel(e, today))}</div>
-          <div class="mytitle">${esc(e.title)}${e.people.length === 0 ? ' <span class="tag">fælles</span>' : ""}</div>
+          <div class="mytitle">${this._infoIc(e)}${esc(e.title)}${e.people.length === 0 && !e.info ? ' <span class="tag">fælles</span>' : ""}</div>
         </div>`
       )
       .join("");
@@ -1288,7 +1298,7 @@ class Familietavle extends HTMLElement {
       else time = `${hm(e.start)}–${hm(e.end)}`;
       html += `<div class="uitem ${special ? "special " + e.kind : ""}">
         <div class="uday">${showDay ? `${DAY_SHORT[d.getDay()]} ${d.getDate()}.` : ""}</div>
-        <div class="utitle">${special ? '<ha-icon icon="' + (e.kind === "birthday" ? "mdi:cake-variant" : "mdi:flag-variant") + '"></ha-icon>' : ""}${esc(e.title)}${person && !special && e.people.length === 0 ? ' <span class="tag">fælles</span>' : ""}</div>
+        <div class="utitle">${special ? '<ha-icon icon="' + (e.kind === "birthday" ? "mdi:cake-variant" : "mdi:flag-variant") + '"></ha-icon>' : ""}${this._infoIc(e)}${esc(e.title)}${person && !special && !e.info && e.people.length === 0 ? ' <span class="tag">fælles</span>' : ""}</div>
         <div class="utime">${esc(time)}</div>
         <div class="ubadges">${person ? "" : this._badges(e)}</div>
       </div>`;
@@ -1616,8 +1626,9 @@ class Familietavle extends HTMLElement {
         const day = addDays(ws, d);
         if (day < today) continue;
         let evs = [...this._wasteOn(day), ...this._onDay(day).filter((e) => e.kind !== "presence" && (sameDay(e.start, day) || (sameDay(day, today) && e.start < day)))];
-        if (f === "shared") evs = evs.filter((e) => e.kind !== "event" || e.people.length === 0);
-        else if (f !== "all") evs = evs.filter((e) => e.kind !== "event" || e.people.includes(f));
+        const own = (e) => e.kind === "event" || e.kind === "work";
+        if (f === "shared") evs = evs.filter((e) => !own(e) || e.people.length === 0);
+        else if (f !== "all") evs = evs.filter((e) => !own(e) || e.people.includes(f) || e.info);
         if (!evs.length) continue;
         const isToday = sameDay(day, today);
         days += `<div class="cday ${isToday ? "today" : ""}">
@@ -1628,7 +1639,7 @@ class Familietavle extends HTMLElement {
               const special = e.kind === "birthday" || e.kind === "holiday";
               const multi = !sameDay(e.start, new Date(e.end.getTime() - 1));
               let time = e.allDay ? (special ? "Mærkedag" : multi ? "til " + (new Date(e.end.getTime() - 1)).getDate() + "." : "Hele dagen") : multi && !sameDay(e.start, day) ? `til ${hm(e.end)}` : `${hm(e.start)}–${hm(e.end)}`;
-              return `<div class="cev ${special ? "special" : ""}"><span class="ct">${esc(time)}</span><span class="cn">${special ? '<ha-icon icon="' + (e.kind === "birthday" ? "mdi:cake-variant" : "mdi:flag-variant") + '"></ha-icon>' : ""}${esc(e.title)}</span><span class="cb">${e.kind === "event" && !e.people.length ? '<span class="tag">Fælles</span>' : this._badges(e)}</span></div>`;
+              return `<div class="cev ${special ? "special" : ""}"><span class="ct">${esc(time)}</span><span class="cn">${special ? '<ha-icon icon="' + (e.kind === "birthday" ? "mdi:cake-variant" : "mdi:flag-variant") + '"></ha-icon>' : ""}${this._infoIc(e)}${esc(e.title)}</span><span class="cb">${e.info ? '<span class="tag">Info</span>' : e.kind === "event" && !e.people.length ? '<span class="tag">Fælles</span>' : this._badges(e)}</span></div>`;
             })
             .join("")}</div></div>`;
       }
@@ -2583,14 +2594,17 @@ class Familietavle extends HTMLElement {
           return [];
         });
     try {
+      // v1.40: to rækker: "Senest spillet" (Music Assistants egen historik) og "Favoritter" (+ faste playlister fra config).
       const limit = m.playlist_limit || 8;
-      const [fav, recent] = await Promise.all([call({ favorite: true, limit }), call({ order_by: "last_played_desc", limit: limit * 2 })]);
-      const seen = new Set();
+      const rlimit = m.recent_limit ?? 6;
+      const [fav, recent] = await Promise.all([call({ favorite: true, limit }), rlimit ? call({ order_by: "last_played_desc", limit: rlimit }) : []]);
       const pinned = (m.playlists || []).map((x) => (typeof x === "string" ? { uri: x } : x));
-      const all = [...fav, ...recent].filter((i) => !seen.has(i.uri) && seen.add(i.uri));
-      const pick = pinned.map((p) => ({ ...(all.find((i) => i.uri === p.uri) || { uri: p.uri, name: p.name || p.uri }), ...(p.name ? { name: p.name } : {}) }));
-      for (const i of all) if (pick.length < limit && !pick.some((x) => x.uri === i.uri)) pick.push(i);
-      this._mLists = pick;
+      const all = [...recent, ...fav];
+      const rec = recent.slice(0, rlimit);
+      const favs = pinned.map((p) => ({ ...(all.find((i) => i.uri === p.uri) || { uri: p.uri, name: p.name || p.uri }), ...(p.name ? { name: p.name } : {}) }));
+      for (const i of fav) if (favs.length < limit && !favs.some((x) => x.uri === i.uri)) favs.push(i);
+      this._mLists = [...rec, ...favs];
+      this._mSplit = rec.length;
       this._mListsAt = Date.now();
     } finally {
       this._mLoading = false;
@@ -2666,7 +2680,11 @@ class Familietavle extends HTMLElement {
     const pl = lists == null
       ? `<div class="empty">Henter playlister …</div>`
       : lists.length
-      ? `<div class="plgrid">${lists.map((i, n) => `<button class="pl" data-mplay="${n}">${this._mImg(i.image, "plimg")}<span>${esc(i.name)}</span></button>`).join("")}</div>`
+      ? (() => {
+          const sp = this._mSplit || 0;
+          const grid = (from, to) => `<div class="plgrid">${lists.slice(from, to).map((i, k) => `<button class="pl" data-mplay="${from + k}">${this._mImg(i.image, "plimg")}<span>${esc(i.name)}</span></button>`).join("")}</div>`;
+          return (sp ? `<div class="plsub">Senest spillet</div>${grid(0, sp)}` : "") + (lists.length > sp ? `${sp ? '<div class="plsub">Favoritter</div>' : ""}${grid(sp, lists.length)}` : "");
+        })()
       : `<div class="empty">Ingen playlister fundet i Music Assistant.</div>`;
     const lead = this._musicPlayers().find((p) => p.entity === this._mGroup(t)[0]) || t;
     const radioEnt = lead.radio_entity;
@@ -4187,6 +4205,35 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .wrap.glow.dark .card.msg { background:radial-gradient(140% 120% at 50% 0%, #4a3d1f 0%, #33291a 55%, #241d13 100%); border-color:rgba(240,180,67,.28); }
 .wrap.glow.dark h2 { color:#f2f7fc; }
 
+/* v1.40: info-aftaler, runde 3D-personknapper, playlist-rækker og smalle mobilskærme */
+.infoic { --mdc-icon-size:1.05em; margin-right:5px; color:var(--val); vertical-align:-2px; }
+.plsub { font:700 14px var(--bfont); color:var(--muted); margin:4px 0 8px; }
+.plgrid + .plsub { margin-top:16px; }
+.pbtn .circle { position:relative; overflow:hidden; border:0;
+  background:radial-gradient(120% 120% at 32% 18%, color-mix(in srgb, #fff 42%, var(--pc)) 0%, var(--pc) 46%, color-mix(in srgb, #000 38%, var(--pc)) 100%);
+  box-shadow:inset 0 -5px 9px rgba(0,0,0,.30), inset 0 3px 5px rgba(255,255,255,.35), 0 7px 16px color-mix(in srgb, var(--pc) 45%, transparent), 0 2px 4px rgba(0,0,0,.35);
+  text-shadow:0 1px 2px rgba(0,0,0,.4); transition:transform .12s, box-shadow .12s; }
+.pbtn .circle::after { content:""; position:absolute; top:5%; left:17%; width:66%; height:42%; border-radius:50%;
+  background:linear-gradient(rgba(255,255,255,.55), rgba(255,255,255,0)); pointer-events:none; }
+.pbtn:active .circle { transform:translateY(2px) scale(.97);
+  box-shadow:inset 0 -2px 6px rgba(0,0,0,.30), inset 0 2px 4px rgba(255,255,255,.30), 0 3px 8px color-mix(in srgb, var(--pc) 40%, transparent), 0 1px 2px rgba(0,0,0,.35); }
+.pbtn.on .circle { outline:3px solid var(--text); outline-offset:3px; }
+.chead h2 { white-space:nowrap; }
+@media (max-width: 600px) {
+  .wrap { overflow-x:clip; }
+  .chead { flex-wrap:wrap; gap:2px 10px; }
+  .chead .sub { min-width:0; }
+  .heatcard .carbat { flex-wrap:wrap; gap:8px 18px; }
+  .heatcard .hdiff { margin-left:0; text-align:left; }
+  .nowcard .now { gap:12px; }
+  .cover { width:88px; height:88px; flex-basis:88px; border-radius:14px; }
+  .now > :last-child { min-width:0; }
+  .ntitle { font-size:22px; }
+  .mctls { gap:10px; margin-top:12px; }
+  .mctl { width:42px; height:42px; flex-basis:42px; --mdc-icon-size:24px; }
+  .mctl.mplay { width:54px; height:54px; flex-basis:54px; --mdc-icon-size:32px; }
+  .facts { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+}
 `;
 
 if (!customElements.get("familie-tavle")) customElements.define("familie-tavle", Familietavle);
