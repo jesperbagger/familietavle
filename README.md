@@ -70,6 +70,8 @@ Tryk på vejr-kortet for at åbne en underside med "føles som" (beregnet vindaf
 ## Arbejde
 `work: {people: {<key>: {match: ["vagt"]}}, days: 7}` finder aftaler for personen, hvis titel indeholder et af ordene (fx "KT Dagvagt 6:45-19"), og viser en uge med dag-, aften- og nattevagter. Vagterne skjules i "Næste 30 dage" (`hide_in_lists: false` viser dem).
 
+Vagter uden præfiks i titlen (fx "Dagvagt 6:45-19") regnes som den persons, hvis `match` passer, når kun én person passer. Slå det fra med `claim: false`.
+
 ## Tjek ind i 6 trin og belønninger
 Tryk "Tjek ind" på en personside, så åbner en guide: 1) humør (kan springes over eller skjules), 2) dagens besked ("Set"), 3) dagens aftaler og opgaver ("Set" / "Kan ikke i dag"), 4) dagens citat + quiz på gårsdagens (`quiz_points`, standard 1), 5) pligter, 6) færdig med point, stribe og sparegris. `checkin.wizard: false` giver den gamle ét-tryks tjek ind. Forsiden viser, hvem der har tjekket ind, humør (hvis ikke skjult) og antal "kan ikke i dag".
 

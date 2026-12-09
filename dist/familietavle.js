@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.33.0";
+const FT_VERSION = "1.34.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -379,6 +379,12 @@ class Familietavle extends HTMLElement {
       }
     }
     const w = c.work && c.work.people;
+    // Vagter uden præfiks (fx "Dagvagt 6:45-19") tilhører den eneste person, hvis mønster passer.
+    if (kind === "event" && w && !people.length) {
+      const lt = title.toLowerCase();
+      const hits = Object.keys(w).filter((k) => w[k] && w[k].claim !== false && (w[k].match || ["vagt"]).some((m) => lt.includes(String(m).toLowerCase())));
+      if (hits.length === 1) people = hits;
+    }
     if (kind === "event" && w && people.some((k) => w[k])) {
       const rx = people.map((k) => w[k]).filter(Boolean).flatMap((x) => x.match || ["vagt"]);
       if (rx.some((m) => title.toLowerCase().includes(String(m).toLowerCase()))) kind = "work";
