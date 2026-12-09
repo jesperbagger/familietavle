@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.45.1";
+const FT_VERSION = "1.46.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -3000,7 +3000,7 @@ class Familietavle extends HTMLElement {
         this._render();
       })
     );
-    root.querySelectorAll("[data-mctl]").forEach((b) => b.addEventListener("click", () => this._svc("media_player", b.getAttribute("data-mctl"), { entity_id: lead.entity })));
+    root.querySelectorAll("[data-mctl]").forEach((b) => b.addEventListener("click", () => this._mSvc("media_player", b.getAttribute("data-mctl"), { entity_id: lead.entity })));
     root.querySelectorAll("[data-mvol]").forEach((r) => {
       const num = r.parentElement.querySelector(".volnum");
       r.addEventListener("pointerdown", () => (this._mDrag = true));
@@ -3025,7 +3025,7 @@ class Familietavle extends HTMLElement {
       b.addEventListener("click", () => {
         const i = (this._mLists || [])[Number(b.getAttribute("data-mplay"))];
         if (!i) return;
-        this._svc("music_assistant", "play_media", { entity_id: lead.entity, media_id: i.uri, media_type: i.media_type || "playlist", enqueue: "replace" });
+        this._mSvc("music_assistant", "play_media", { entity_id: lead.entity, media_id: i.uri, media_type: i.media_type || "playlist", enqueue: "replace" });
       })
     );
     root.querySelectorAll("[data-mradio]").forEach((b) =>
@@ -3033,7 +3033,7 @@ class Familietavle extends HTMLElement {
         const src = lead.radio_entity ? this._st(lead.radio_entity)?.attributes.source_list || [] : [];
         const list = (m.radio || src.filter((s) => !/ - /.test(s))).map((r) => (typeof r === "string" ? r : r.source || r.name));
         const s = list[Number(b.getAttribute("data-mradio"))];
-        if (s && lead.radio_entity) this._svc("media_player", "select_source", { entity_id: lead.radio_entity, source: s });
+        if (s && lead.radio_entity) this._mSvc("media_player", "select_source", { entity_id: lead.radio_entity, source: s });
       })
     );
   }
@@ -3055,6 +3055,35 @@ class Familietavle extends HTMLElement {
   _act(label, run, confirm, cls) {
     const i = this._hActions.push({ run, confirm }) - 1;
     return `<button class="hbtn ${cls || ""}" data-hact="${i}">${esc(label)}</button>`;
+  }
+
+  // v1.46: musikkald uden HA's rå fejltekst. Gentagne tryk mens et kald kører ignoreres, og kendte fejl får en dansk besked.
+  _mSvc(domain, service, data) {
+    const key = domain + "." + service + ":" + (data && data.entity_id);
+    this._mBusy = this._mBusy || new Set();
+    if (this._mBusy.has(key)) return Promise.resolve();
+    this._mBusy.add(key);
+    const done = () => setTimeout(() => this._mBusy.delete(key), 1500);
+    return this._hass.connection
+      .sendMessagePromise({ type: "call_service", domain, service, service_data: data || {} })
+      .then(done, (e) => {
+        done();
+        console.warn("Familietavle:", domain + "." + service, e);
+        this._toast(this._mErr(e));
+      });
+  }
+
+  _mErr(e) {
+    const msg = String((e && (e.message || e.error)) || e || "");
+    if (/simultaneous streams/i.test(msg)) return "Spotify spiller allerede et andet sted (fx fra telefonen). Stop det først, og prøv igen.";
+    if (/unsupported command/i.test(msg)) return "Højttaleren kan ikke det lige nu. Start en playliste først.";
+    if (/invalid or could not be processed/i.test(msg)) return "Musikken kunne ikke startes. Prøv igen om lidt, eller vælg en anden playliste.";
+    if (/unavailable|not available/i.test(msg)) return "Højttaleren er ikke tilgængelig lige nu.";
+    return "Musikken kunne ikke startes.";
+  }
+
+  _toast(message) {
+    this.dispatchEvent(new CustomEvent("hass-notification", { detail: { message, duration: 6000 }, bubbles: true, composed: true }));
   }
 
   _svc(domain, service, data) {
