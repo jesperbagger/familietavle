@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.43.0";
+const FT_VERSION = "1.44.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -2745,16 +2745,24 @@ class Familietavle extends HTMLElement {
           return (sp ? `<div class="plsub">Senest spillet</div>${grid(0, sp)}` : "") + (lists.length > sp ? `${sp ? '<div class="plsub">Favoritter</div>' : ""}${grid(sp, lists.length)}` : "");
         })()
       : `<div class="empty">Ingen playlister fundet i Music Assistant.</div>`;
+    return `<div class="card grow">
+      <div class="chead"><h2>Playlister</h2><span class="sub">Spiller i ${esc(this._mName(t))}${this._mGroup(t).length > 1 ? " + gruppe" : ""}</span></div>
+      ${pl}
+    </div>`;
+  }
+
+  // v1.44: radio som eget kort under højttalerne.
+  _renderRadio(t) {
+    const m = this._config.music || {};
     const lead = this._musicPlayers().find((p) => p.entity === this._mGroup(t)[0]) || t;
     const radioEnt = lead.radio_entity;
     const rsrc = radioEnt ? this._st(radioEnt)?.attributes.source_list || [] : [];
     const radio = (m.radio || rsrc.filter((s) => !/ - /.test(s))).map((r) => (typeof r === "string" ? { name: r, source: r } : { source: r.source || r.name, name: r.name || r.source }));
     const cur = radioEnt ? this._st(radioEnt)?.attributes.source : null;
-    return `<div class="card grow">
-      <div class="chead"><h2>Playlister</h2><span class="sub">Spiller i ${esc(this._mName(t))}${this._mGroup(t).length > 1 ? " + gruppe" : ""}</span></div>
-      ${pl}
-      ${radioEnt && radio.length ? `<div class="chead rhead"><h2>Radio</h2></div>
-      <div class="radios">${radio.map((r, n) => `<button class="radio ${cur === r.source ? "on" : ""}" data-mradio="${n}"><ha-icon icon="mdi:radio"></ha-icon>${esc(r.name)}</button>`).join("")}</div>` : ""}
+    if (!radioEnt || !radio.length) return "";
+    return `<div class="card radiocard">
+      <div class="chead"><h2>Radio</h2><span class="sub">Spiller i ${esc(this._mName(lead))}</span></div>
+      <div class="radios">${radio.map((r, n) => `<button class="radio ${cur === r.source ? "on" : ""}" data-mradio="${n}"><ha-icon icon="mdi:radio"></ha-icon>${esc(r.name)}</button>`).join("")}</div>
     </div>`;
   }
 
@@ -2946,7 +2954,7 @@ class Familietavle extends HTMLElement {
   _renderMusic() {
     const t = this._musicTarget();
     if (!t) return `<div class="card"><div class="empty">Ingen Musik-side sat op endnu (music: i dashboardets YAML).</div></div>`;
-    return `<section class="col">${this._renderNowPlaying(t)}${this._renderSpeakers(t)}</section>
+    return `<section class="col">${this._renderNowPlaying(t)}${this._renderSpeakers(t)}${this._renderRadio(t)}</section>
       <section class="col">${this._renderPicks(t)}</section>`;
   }
 
