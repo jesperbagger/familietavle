@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.24.0";
+const FT_VERSION = "1.24.1";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -370,8 +370,9 @@ class Familietavle extends HTMLElement {
     const late = this._chLate(t);
     const busy = this._chBusy === t.id;
     const takeBtn = !key && !t.who.length ? `<button class="chtake" data-chtake="${t.id}">Tag den</button>` : "";
-    return `<div class="chrow ${late > 0 ? "late" : ""} ${busy ? "busy" : ""}">
-      <span class="chico"><ha-icon icon="${this._chIcon(t.name)}"></ha-icon>${late > 0 ? `<span class="chlate" title="${late} dage over">${late}</span><ha-icon class="chfire" icon="mdi:fire"></ha-icon>` : ""}</span>
+    // Som Stigs: 1 dag = tal på ikonet, 2 dage = flamme (og øverst via sortering), 4 dage = striber.
+    return `<div class="chrow ${late >= 4 ? "late" : ""} ${busy ? "busy" : ""}">
+      <span class="chico"><ha-icon icon="${this._chIcon(t.name)}"></ha-icon>${late >= 1 ? `<span class="chlate" title="${late} ${late === 1 ? "dag" : "dage"} over">${late}</span>` : ""}${late >= 2 ? `<ha-icon class="chfire" icon="mdi:fire"></ha-icon>` : ""}</span>
       <span class="chname"><b>${esc(t.name)}</b>${t.desc ? `<small>${esc(t.desc.split("\n")[0].slice(0, 70))}</small>` : ""}</span>
       ${this._chBadges(t.who)}
       ${takeBtn}
