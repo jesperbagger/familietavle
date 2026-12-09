@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.29.0";
+const FT_VERSION = "1.30.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -554,6 +554,7 @@ class Familietavle extends HTMLElement {
       return `<div class="card chcard">
         <div class="chead"><h2>Mine opgaver</h2>${myDone.length ? `<span class="sub">${myDone.length} klaret i dag</span>` : ""}</div>
         ${mine.length ? `<div class="chlist">${mine.map((t) => this._chRow(t, key)).join("")}</div>` : `<div class="empty">Ingen opgaver lige nu.</div>`}
+        ${this._ciChoresBtn(key)}
       </div>`;
     }
     const todayList = all.filter((t) => t.due && t.due < eod).sort((a, b) => a.due - b.due);
@@ -937,6 +938,116 @@ class Familietavle extends HTMLElement {
       })
       .join("");
     return `<div class="card skcard"><div class="chead"><h2>Skema</h2><span class="sub">${label}${blocks.length ? ` · fri ${this._hm2(blocks[blocks.length - 1].e)}` : ""}</span></div>${warn}${rows || `<div class="empty">Ingen timer den næste uge.</div>`}</div>`;
+  }
+
+  // Skema for de næste 3 skoledage, som kolonner.
+  _renderSchool3(key) {
+    const st = this._schoolSt(key);
+    if (!st) return "";
+    const now = new Date();
+    const nowHM = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const days = [];
+    for (let i = 0; i <= 14 && days.length < 3; i++) {
+      const day = addDays(startOfDay(now), i);
+      const blocks = this._schoolBlocks(key, day);
+      if (!blocks.length) continue;
+      if (i === 0 && blocks[blocks.length - 1].e <= nowHM) continue;
+      days.push({ day, blocks });
+    }
+    const a = st.attributes;
+    const warn = a.status && a.status !== "ok" ? `<div class="skwarn"><ha-icon icon="mdi:alert-outline"></ha-icon>${esc(a.message || "Skemaet kunne ikke opdateres.")}</div>` : "";
+    const xTxt = { cancelled: "aflyst", substitute: "vikar" };
+    const cols = days
+      .map(({ day, blocks }) => {
+        const isToday = sameDay(day, now);
+        const label = isToday ? "I dag" : sameDay(day, addDays(now, 1)) ? "I morgen" : `${cap(DAY_LONG[day.getDay()])} ${day.getDate()}.`;
+        const rows = blocks
+          .map((b) => {
+            const cur = isToday && b.s <= nowHM && nowHM < b.e;
+            const past = isToday && b.e <= nowHM;
+            const tag = b.x.map((x) => xTxt[x] || x).filter((v, i, arr) => arr.indexOf(v) === i);
+            return `<div class="sk3r ${cur ? "cur" : ""} ${past ? "past" : ""} ${b.x.includes("cancelled") ? "cancel" : ""}"><span>${this._hm2(b.s)}</span><b>${esc(b.t.join(" · "))}${tag.length ? ` <i>${esc(tag.join(", "))}</i>` : ""}</b></div>`;
+          })
+          .join("");
+        return `<div class="sk3c"><div class="sk3h ${isToday ? "today" : ""}">${label}</div>${rows}<div class="sk3f">Fri kl. ${this._hm2(blocks[blocks.length - 1].e)}</div></div>`;
+      })
+      .join("");
+    return `<div class="card grow sk3card"><div class="chead"><h2>Skoleskema</h2></div>${warn}${cols ? `<div class="sk3">${cols}</div>` : `<div class="empty">Ingen timer de næste to uger.</div>`}</div>`;
+  }
+
+  // I dag-boksen øverst i "Mine næste 30 dage".
+  _renderTodayBox(today, key, now) {
+    return `<div class="tbox"><div class="tbhead">I dag · ${DAY_LONG[now.getDay()]}</div>
+      ${this._renderKommeGaa(key)}${this._renderPresence(now, key)}
+      <div class="mylist">${this._renderMyToday(today, key)}</div></div>`;
+  }
+
+  // Tjek ind-knap i toppen ved uret.
+  _renderCiHead(key) {
+    const c = this._ciCfg();
+    if (!c || !this._ciP(key) || c.daily_checkin === false) return "";
+    const raw = this._ciRaw(key);
+    const inToday = raw.last === ymd(new Date());
+    const streak = this._ciStreak(key);
+    const st = streak ? `${streak} ${streak === 1 ? "dag" : "dage"} i træk` : "";
+    return inToday
+      ? `<button class="hci done" data-cin><ha-icon icon="mdi:check-circle"></ha-icon><span>Tjekket ind<small>kl. ${esc(raw.at || "")}${st ? ` · ${st}` : ""}</small></span></button>`
+      : `<button class="hci" data-cin><ha-icon icon="mdi:check"></ha-icon><span>Tjek ind<small>+${Number(c.checkin_points ?? 1)}${st ? ` · ${st}` : ""}</small></span></button>`;
+  }
+
+  // Kort udgave af Belønninger; hele listen åbnes som popup.
+  _renderRewardsMini(key) {
+    const list = this._ciRewards();
+    const c = this._ciCfg() || {};
+    if (!list.length && !c.shared_reward) return "";
+    const bal = this._ciPoints(key) || 0;
+    const ready = list.filter((rw) => bal >= rw.points).length;
+    const next = list.filter((rw) => bal < rw.points).sort((a, b) => a.points - b.points)[0];
+    const week = this._ciWeek(key);
+    const goal = Number(c.week_goal || 0);
+    const wk = goal && week != null
+      ? `<div class="rwweek"><span>Ugens point</span><b>${week} <small>/ ${goal}</small></b><div class="cibar"><i style="width:${Math.min(100, Math.round((week / goal) * 100))}%"></i></div></div>`
+      : "";
+    const txt = ready ? `${ready} ${ready === 1 ? "belønning" : "belønninger"} klar` : next ? `${next.points - bal} point til ${esc(next.name.charAt(0).toLowerCase() + next.name.slice(1))}` : "Se belønninger";
+    return `<div class="card rwmini"><div class="chead"><h2>Belønninger</h2><span class="sub"><ha-icon icon="mdi:piggy-bank-outline"></ha-icon> ${bal} point</span></div>${wk}
+      <button class="rwopen ${ready ? "ok" : ""}" data-rwopen><ha-icon icon="mdi:gift-outline"></ha-icon><span>${txt}</span><ha-icon icon="mdi:chevron-right"></ha-icon></button></div>`;
+  }
+
+  _ciChoresBtn(key) {
+    const c = this._ciCfg();
+    const tasks = this._ciTasks(key);
+    if (!c || !this._ciP(key) || !tasks.length || c.wizard === false) return "";
+    const done = this._ciDone(key);
+    return `<button class="cichores" data-cichores><ha-icon icon="mdi:format-list-checks"></ha-icon><span>Mine pligter</span><b>${[...done].filter((id) => tasks.some((t) => t.id === id)).length} af ${tasks.length}</b><ha-icon icon="mdi:chevron-right"></ha-icon></button>`;
+  }
+
+  _renderPersonMain(pageP, today, now) {
+    const key = pageP.key;
+    const ci = !!this._ciP(key);
+    const school = !!this._schoolSt(key);
+    const weather = `<div class="card wclick wsmall" data-openweather role="button" tabindex="0" aria-label="Åbn vejret">
+              <div class="chead"><h2>Vejret</h2><span class="mini">Mere ›</span></div>
+              ${this._renderWeather()}
+            </div>`;
+    const adult = !school && !ci;
+    const upcoming = `<div class="card grow">
+              <div class="chead"><h2>Mine næste ${this._config.days_ahead} dage</h2><button class="mini" data-opencal data-calperson="${esc(key)}">Kalender ›</button></div>
+              ${this._renderMessage()}
+              ${adult ? "" : this._renderTodayBox(today, key, now)}
+              <div class="upcoming">${this._renderUpcoming(today, key)}</div>
+            </div>`;
+    const left = school
+      ? `${weather}${this._renderSchool3(key)}${ci ? this._renderRewardsMini(key) : ""}`
+      : ci
+      ? `${weather}${this._renderRewards(key)}`
+      : `${weather}<div class="card grow"><div class="chead"><h2>Mine aftaler i dag</h2></div>${this._renderTodayBox(today, key, now)}</div>`;
+    const mid = upcoming;
+    const mine = this._renderChores(key) || `<div class="card placeholder"><div class="chead"><h2>Mine opgaver</h2></div><div class="empty">Kommer, når Donetick er sat op.</div></div>`;
+    const ciOld = ci && (this._ciCfg() || {}).wizard === false ? this._renderCheckin(key) : "";
+    return `
+          <section class="col">${left}</section>
+          <section class="col">${mid}</section>
+          <section class="col pright">${mine}${this._renderChores(null)}${ciOld}</section>`;
   }
 
   _renderMyToday(today, key) {
@@ -1854,7 +1965,12 @@ class Familietavle extends HTMLElement {
       shared = `<div class="rwshared ${reached.length === kids.length ? "ok" : ""}"><ha-icon icon="${esc(c.shared_reward.icon || "mdi:account-group")}"></ha-icon>
         <div><b>${esc(c.shared_reward.name)}</b><small>${reached.length} af ${kids.length} har nået ugemålet${reached.length === kids.length ? " · I har fortjent den!" : ""}</small></div></div>`;
     }
-    return `<div class="card rwcard"><div class="chead"><h2>Belønninger</h2><span class="sub"><ha-icon icon="mdi:piggy-bank-outline"></ha-icon> ${bal} point</span></div>${shared}${rows}</div>`;
+    const week = this._ciWeek(key);
+    const goal = Number(c.week_goal || 0);
+    const wk = goal && week != null
+      ? `<div class="rwweek"><span>Ugens point</span><b>${week} <small>/ ${goal}</small></b><div class="cibar"><i style="width:${Math.min(100, Math.round((week / goal) * 100))}%"></i></div></div>`
+      : "";
+    return `<div class="card rwcard"><div class="chead"><h2>Belønninger</h2><span class="sub"><ha-icon icon="mdi:piggy-bank-outline"></ha-icon> ${bal} point</span></div>${wk}${shared}${rows}</div>`;
   }
 
   /* Tjek ind i 6 trin */
@@ -2755,7 +2871,7 @@ class Familietavle extends HTMLElement {
          <div class="date"><span class="hello" style="color:${pageP.color}">Hej ${esc(pageP.name)}!</span><span>${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]} · uge ${isoWeek(now)}</span></div>`
       : `<div id="clock" class="clock">${hm(now).replace(".", ":")}</div>
          <div class="date">${cap(DAY_LONG[now.getDay()])} ${now.getDate()}. ${MONTHS[now.getMonth()]}<span>uge ${isoWeek(now)} · ${now.getFullYear()}</span></div>`;
-    const headerRight = isSub ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : isCal ? `<div class="pills">${cal.pills}</div>` : pageP ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : `<div class="tquick">${this._carChip()}</div>`;
+    const headerRight = isSub ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : isCal ? `<div class="pills">${cal.pills}</div>` : pageP ? `<div class="hright">${this._renderCiHead(pageP.key)}<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div></div>` : `<div class="tquick">${this._carChip()}</div>`;
 
     const mainHome = `
           <section class="col">
@@ -2765,13 +2881,13 @@ class Familietavle extends HTMLElement {
               ${this._renderMessage()}
               <div class="people">${this._renderToday(today)}</div>
             </div>
+            ${this._renderWork(today)}
           </section>
           <section class="col">
             <div class="card grow">
               <div class="chead"><h2>Næste ${this._config.days_ahead} dage</h2><button class="mini" data-opencal>Kalender ›</button></div>
               <div class="upcoming">${this._renderUpcoming(today)}</div>
             </div>
-            ${this._renderWork(today)}
             ${this._chCfg() ? this._renderPriceMini() : ""}
           </section>
           <section class="col">
@@ -2783,37 +2899,7 @@ class Familietavle extends HTMLElement {
             ${this._chCfg() ? "" : this._renderPriceMini() || `<div class="card grow placeholder"><div class="chead"><h2>Opgaver</h2></div><div class="empty">Kommer snart.</div></div>`}
           </section>`;
 
-    const mainPerson = pageP
-      ? `
-          <section class="col">
-            ${this._schoolSt(pageP.key) ? this._renderSchool(pageP.key) : `<div class="card wclick" data-openweather role="button" tabindex="0" aria-label="Åbn vejret">
-              <div class="chead"><h2>Vejret</h2><span class="mini">Mere ›</span></div>
-              ${this._renderWeather()}
-            </div>`}
-            <div class="card grow">
-              <div class="chead"><h2>Mine aftaler i dag</h2></div>
-              ${this._renderKommeGaa(pageP.key)}
-              ${this._renderPresence(now, pageP.key)}
-              ${this._renderMessage()}
-              ${this._renderQuote()}
-              <div class="mylist">${this._renderMyToday(today, pageP.key)}</div>
-            </div>
-          </section>
-          <section class="col">
-            <div class="card grow">
-              <div class="chead"><h2>Mine næste ${this._config.days_ahead} dage</h2><button class="mini" data-opencal data-calperson="${esc(pageP.key)}">Kalender ›</button></div>
-              <div class="upcoming">${this._renderUpcoming(today, pageP.key)}</div>
-            </div>
-            ${this._ciP(pageP.key) ? this._renderRewards(pageP.key) : ""}
-          </section>
-          <section class="col">
-            ${this._renderChores(pageP.key) || (this._ciP(pageP.key) ? "" : `<div class="card placeholder">
-              <div class="chead"><h2>Mine opgaver</h2></div>
-              <div class="empty">Kommer, når Donetick er sat op.</div>
-            </div>`)}
-            ${this._ciP(pageP.key) || !(this._chCfg()?.people || {})[pageP.key] ? this._renderCheckin(pageP.key) : ""}
-          </section>`
-      : "";
+    const mainPerson = pageP ? this._renderPersonMain(pageP, today, now) : "";
 
     const prevInput = this.shadowRoot.getElementById("shopinput");
     const keepVal = prevInput ? prevInput.value : "";
@@ -2822,7 +2908,7 @@ class Familietavle extends HTMLElement {
     this.shadowRoot.innerHTML = `
       <style>${STYLE}</style>
       <div class="wrap ${dark ? "dark" : "light"}">
-        <header class="${!isCal && !isSub && !pageP ? "top" : ""}">
+        <header class="${!isCal && !isSub && !pageP ? "top" : ""}"${pageP ? ` style="--pc:${pageP.color}"` : ""}>
           ${headerLeft}
           ${isCal || isSub ? "" : pageP ? banner : `<div class="bannerrow">${banner}${wasteB}</div>`}
           ${headerRight}
@@ -2834,6 +2920,7 @@ class Familietavle extends HTMLElement {
         ${!isCal && !isSub ? `<nav class="dock">${buttons}</nav>` : ""}
         ${this._shopOpen ? this._renderShopping() : ""}
         ${this._chPick ? this._renderChPick() : ""}
+        ${pageP && this._rwOpen === pageP.key ? `<div class="overlay" data-rwclose style="--pc:${pageP.color}"><div class="modal rwmodal" role="dialog" aria-modal="true">${this._renderRewards(pageP.key)}<button class="mini" data-rwclosebtn>Luk</button></div></div>` : ""}
         ${this._ciw ? this._renderCiWizard() : ""}
         ${this._confirm ? this._renderConfirm() : ""}
       </div>`;
@@ -2910,6 +2997,14 @@ class Familietavle extends HTMLElement {
           this._render();
         })
       );
+    if (pageP) {
+      this.shadowRoot.querySelectorAll("[data-rwopen]").forEach((b) => b.addEventListener("click", () => { this._rwOpen = pageP.key; this._render(); }));
+      const ov = this.shadowRoot.querySelector("[data-rwclose]");
+      if (ov) {
+        ov.addEventListener("click", (e) => { if (e.target === ov) { this._rwOpen = null; this._render(); } });
+        ov.querySelector("[data-rwclosebtn]").addEventListener("click", () => { this._rwOpen = null; this._render(); });
+      }
+    }
     if (pageP) this.shadowRoot.querySelectorAll("[data-rw]").forEach((b) => b.addEventListener("click", () => this._ciRedeem(pageP.key, Number(b.getAttribute("data-rw")))));
     if (this._ciw) this._bindCiWizard();
     if (pageP) this.shadowRoot.querySelectorAll(".cicard [data-ci]").forEach((b) => b.addEventListener("click", () => this._ciToggle(pageP.key, b.getAttribute("data-ci"))));
@@ -3531,7 +3626,7 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .star ha-icon { color:var(--accent); }
 .cicard { min-height:0; }
 .chcard { flex:1 1 0; min-height:150px; display:flex; flex-direction:column; }
-.col > .mini-price { flex-shrink:0; }
+.col > .mini-price { flex:0 0 300px; }
 .chrow { display:flex; align-items:center; gap:10px; padding:6px 4px; border-bottom:1px solid var(--line); }
 .chrow.late { background:repeating-linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, transparent) 0 10px, transparent 10px 20px); border-radius:10px; }
 .chrow.busy { opacity:.5; }
@@ -3603,6 +3698,57 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .star.fire ha-icon { color:#e8572a; }
 .pstars { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin-top:3px; }
 .pstars .star { margin-left:0; vertical-align:0; font-size:13px; }
+/* v1.30 personside som Stigs */
+.hright { margin-left:auto; display:flex; align-items:center; gap:18px; }
+.hright .clock.small { margin-left:0; }
+.hci { display:flex; align-items:center; gap:10px; padding:10px 18px 10px 14px; border-radius:16px; border:1px solid color-mix(in srgb, #e0a81c 55%, var(--line)); background:color-mix(in srgb, #f2c14e 30%, var(--card)); color:var(--text); font:700 20px var(--hfont); cursor:pointer; text-align:left; }
+.hci ha-icon { --mdc-icon-size:24px; }
+.hci small { display:block; font:600 12px var(--bfont); color:var(--muted); }
+.hci.done { background:color-mix(in srgb, var(--pc) 12%, var(--card)); border-color:color-mix(in srgb, var(--pc) 35%, var(--line)); }
+.hci.done ha-icon { color:var(--pc); }
+.hci:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+.col > .wsmall { flex:0 0 auto; }
+.wsmall .wdays { margin-top:10px; }
+.tbox { border:2px solid color-mix(in srgb, var(--pc) 45%, var(--line)); background:color-mix(in srgb, var(--pc) 7%, var(--card)); border-radius:14px; padding:10px 12px; margin-bottom:12px; flex:none; }
+.tbhead { font:700 12px var(--bfont); letter-spacing:.06em; text-transform:uppercase; color:var(--pc); margin-bottom:8px; }
+.tbox .kgpill { background:var(--card); margin-bottom:8px; }
+.tbox .mylist { overflow:visible; gap:6px; }
+.tbox .myitem { background:var(--card); padding:7px 10px; grid-template-columns:96px 1fr; }
+.tbox .empty { padding:4px 0; }
+.col > .card .msg, .tbox + .upcoming { flex-shrink:0; }
+.sk3card { min-height:0; }
+.sk3 { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:0; overflow:auto; min-height:0; }
+.sk3c { padding:0 10px; min-width:0; }
+.sk3c + .sk3c { border-left:1px solid var(--line); }
+.sk3c:first-child { padding-left:0; }
+.sk3h { font:700 17px var(--hfont); margin-bottom:6px; }
+.sk3h.today { color:var(--pc); }
+.sk3r { display:grid; grid-template-columns:38px minmax(0,1fr); gap:6px; padding:3px 4px; border-radius:6px; font-size:14px; line-height:1.25; }
+.sk3r span { color:var(--muted); font-variant-numeric:tabular-nums; font-size:12.5px; padding-top:1px; }
+.sk3r b { font-weight:600; overflow:hidden; text-overflow:ellipsis; }
+.sk3r i { font-style:normal; font-size:11px; color:#b5651d; font-weight:600; }
+.sk3r.cur { background:color-mix(in srgb, var(--pc) 16%, transparent); }
+.sk3r.past { opacity:.45; }
+.sk3r.cancel b { text-decoration:line-through; color:var(--muted); }
+.sk3f { margin-top:6px; font-size:12.5px; color:var(--muted); font-weight:600; }
+.col.pright { overflow-y:auto; scrollbar-width:none; }
+.col.pright > .chcard { flex:0 0 auto; }
+.col.pright > .chcard + .chcard { flex:1 1 auto; }
+.chcard .cichores { margin:10px 0 0; }
+.rwweek { display:grid; grid-template-columns:1fr auto; align-items:baseline; gap:4px 10px; margin-bottom:10px; }
+.rwweek span { font-weight:600; } .rwweek b { font:800 22px var(--hfont); color:var(--accent); } .rwweek small { font-size:14px; color:var(--muted); }
+.rwweek .cibar { grid-column:1 / -1; }
+.col > .rwmini { flex:0 0 auto; }
+.rwmini .chead .sub { display:flex; align-items:center; gap:4px; font-weight:700; color:var(--text); }
+.rwopen { display:flex; align-items:center; gap:10px; width:100%; padding:10px 12px; border-radius:14px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:600 16px var(--bfont); cursor:pointer; text-align:left; }
+.rwopen span { flex:1; } .rwopen.ok { border-color:color-mix(in srgb, var(--pc) 45%, var(--line)); background:color-mix(in srgb, var(--pc) 10%, var(--card)); }
+.rwopen.ok > ha-icon:first-child { color:var(--pc); }
+.modal.rwmodal { width:min(620px, 94vw); border-top:6px solid var(--pc); display:flex; flex-direction:column; gap:10px; }
+.modal.rwmodal .rwcard { border:0; box-shadow:none; background:none; padding:0; }
+.modal.rwmodal > .mini { align-self:flex-end; }
+.col > .card.grow > .upcoming { flex:1 1 auto; }
+.col > .sk3card { flex:1 1 auto; }
+
 `;
 
 if (!customElements.get("familie-tavle")) customElements.define("familie-tavle", Familietavle);
