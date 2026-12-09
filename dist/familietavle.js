@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.47.1";
+const FT_VERSION = "1.48.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -2644,7 +2644,7 @@ class Familietavle extends HTMLElement {
     this._render();
     let items = [];
     try {
-      const x = await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "music_assistant", service: "search", service_data: { config_entry_id: m.config_entry_id, name: q, media_type: ["playlist"], limit: m.search_limit || 24 }, return_response: true });
+      const x = await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "music_assistant", service: "search", service_data: { config_entry_id: m.config_entry_id, name: q, media_type: ["playlist"], limit: m.search_limit || 40 }, return_response: true });
       const seen = new Set();
       items = ((x && x.response && x.response.playlists) || []).filter((i) => i && i.uri && !seen.has(i.uri) && seen.add(i.uri));
     } catch (e) {
@@ -2809,7 +2809,17 @@ class Familietavle extends HTMLElement {
       body = !r || r.q !== q.trim() || r.loading
         ? `<div class="empty">Søger …</div>`
         : r.items.length
-        ? `<div class="plsub">Søgeresultater</div><div class="plgrid">${r.items.map((i, k) => `<button class="pl ${this._mSource(i)}" data-msplay="${k}"><b class="plbox">${this._mImg(i.image, "plimg")}${this._mBadge(i)}</b><span>${esc(i.name)}</span></button>`).join("")}</div>`
+        ? (() => {
+            // v1.48: én række pr. kilde, Spotify først (MA blander udbyderne).
+            const per = (this._config.music || {}).search_per_source || 8;
+            const groups = [["spotify", "Spotify"], ["soundcloud", "SoundCloud"], ["", "Andre"]];
+            return groups
+              .map(([src, label]) => {
+                const its = r.items.map((i, k) => [i, k]).filter(([i]) => (this._mSource(i) || "") === src).slice(0, per);
+                return its.length ? `<div class="plsub">${label}</div><div class="plgrid">${its.map(([i, k]) => `<button class="pl ${this._mSource(i)}" data-msplay="${k}"><b class="plbox">${this._mImg(i.image, "plimg")}${this._mBadge(i)}</b><span>${esc(i.name.trim())}</span></button>`).join("")}</div>` : "";
+              })
+              .join("");
+          })()
         : `<div class="empty">Ingen playlister fundet for "${esc(q.trim())}".</div>`;
     }
     return `<div class="card grow">
