@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.35.0";
+const FT_VERSION = "1.36.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -590,20 +590,43 @@ class Familietavle extends HTMLElement {
     const members = this._chAttr().circle_members || [];
     const u = this._chUsers();
     const h = {};
+    const hd = {};
     for (const e of evs) {
+      const ws = parseWhen(e.start);
+      const di = ws ? Math.round((startOfDay(ws.d) - start) / 86400000) : -1;
       const txt = `${e.summary || ""}\n${e.description || ""}`.toLowerCase();
       for (const m of members) {
         const nm = String(m.display_name || "").toLowerCase();
         if (nm && new RegExp(`(^|[^a-zæøå])${nm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-zæøå]|$)`).test(txt)) {
           const k = u[String(m.user_id)];
-          if (k) h[k] = (h[k] || 0) + 1;
+          if (k) {
+            h[k] = (h[k] || 0) + 1;
+            if (di >= 0 && di < 7) (hd[k] = hd[k] || new Set()).add(di);
+          }
         }
       }
     }
     this._chHelp = h;
+    this._chHelpDays = hd;
   }
 
-  _renderChores(key) {
+  // Prikrække som Stigs: 7 dage (6 dage siden … i dag), udfyldt når personen har klaret en opgave den dag.
+  _chMyWeek(key) {
+    const p = this._person(key);
+    if (!p) return "";
+    const set = new Set((this._chHelpDays || {})[key] || []);
+    if (this._chDoneToday().some((d) => d.key === key)) set.add(6);
+    const today = startOfDay(new Date());
+    const dots = [0, 1, 2, 3, 4, 5, 6]
+      .map((i) => {
+        const d = addDays(today, i - 6);
+        return `<span class="chday7 ${set.has(i) ? "on" : ""}"><i style="${set.has(i) ? `background:${p.color};border-color:${p.color}` : ""}"></i><small>${i === 6 ? "i dag" : DAY_SHORT[d.getDay()].slice(0, 2).toLowerCase()}</small></span>`;
+      })
+      .join("");
+    return `<div class="chweek">${dots}<span class="chweektxt">Dig: <b>${set.size}</b> af de sidste 7 dage</span></div>`;
+  }
+
+  _renderChores(key, pageKey) {
     const c = this._chCfg();
     if (!c || !this._hass) return "";
     if (!c.all || !this._hass.states[c.all]) return "";
@@ -648,6 +671,7 @@ class Familietavle extends HTMLElement {
       ${total ? `<div class="chbar">${segs}</div>` : ""}
       <button class="chhelpbtn" data-chhelp>${helpers.length} af ${nPeople} har hjulpet de sidste 7 dage ${this._chHelpOpen ? "‹" : "›"}</button>
       ${helpPanel}
+      ${pageKey ? this._chMyWeek(pageKey) : ""}
       <div class="chlist">
         ${todayList.map((t) => this._chRow(t, null)).join("")}
         ${doneRows}
@@ -708,6 +732,7 @@ class Familietavle extends HTMLElement {
     );
     q("[data-chtake]").forEach((b) =>
       b.addEventListener("click", () => {
+        if (pageKey) return this._chAct("take", Number(b.getAttribute("data-chtake")), pageKey);
         this._chPick = { mode: "take", id: Number(b.getAttribute("data-chtake")) };
         this._render();
       })
@@ -1146,7 +1171,7 @@ class Familietavle extends HTMLElement {
     return `
           <section class="col">${left}</section>
           <section class="col">${mid}</section>
-          <section class="col pright">${mine}${this._renderChores(null)}${ciOld}</section>`;
+          <section class="col pright">${mine}${this._renderChores(null, key)}${ciOld}</section>`;
   }
 
   _factsOn() {
@@ -3867,6 +3892,13 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .chday { color:var(--muted); font-size:14px; }
 .chok { width:44px; height:44px; flex:0 0 44px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--text); display:flex; align-items:center; justify-content:center; cursor:pointer; --mdc-icon-size:22px; }
 .chok:hover { background:var(--accentbg); }
+.chday7 { display:flex; flex-direction:column; align-items:center; gap:2px; }
+.chday7 i { width:14px; height:14px; border-radius:50%; border:2px solid var(--muted); box-sizing:border-box; opacity:.6; }
+.chday7.on i { opacity:1; }
+.chday7 small { font-size:10px; color:var(--muted); font-weight:600; }
+.chweek { display:flex; align-items:flex-start; gap:8px; margin:2px 0 8px; }
+.chweektxt { margin-left:auto; align-self:center; font-size:13px; color:var(--muted); font-weight:600; }
+.chweektxt b { color:var(--text); }
 .chtake { height:44px; padding:0 12px; border-radius:12px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:700 14px var(--bfont); cursor:pointer; white-space:nowrap; }
 .chbar { display:flex; gap:3px; height:6px; margin:2px 0 6px; }
 .chbar i { flex:1; border-radius:3px; }
