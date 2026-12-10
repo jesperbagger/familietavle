@@ -3455,7 +3455,7 @@ class Familietavle extends HTMLElement {
       const i = this._hActions.push({ run: () => this._svc("light", "toggle", { entity_id: id }), confirm: t.confirm }) - 1;
       return `<div class="htile lighttile ${on ? "on" : ""} ${unav ? "off" : ""}">
         <button class="hrow ltog" data-hact="${i}" ${unav ? "disabled" : ""} aria-pressed="${on}">
-          <span class="hico"><ha-icon icon="${esc(t.icon || (on ? "mdi:led-strip-variant" : "mdi:led-strip-variant-off"))}"></ha-icon></span>
+          <span class="hico"><ha-icon icon="${esc(t.icon || (on ? "mdi:lightbulb-on" : "mdi:lightbulb-outline"))}"></ha-icon></span>
           <div class="htxt"><div class="hname">${esc(name)}</div><div class="hstat">${unav ? "Ikke tilgængelig" : on ? `Tændt · ${pct} %` : "Slukket"}</div></div>
           <span class="sw ${on ? "on" : ""}"></span>
         </button>
