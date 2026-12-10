@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.49.0";
+const FT_VERSION = "1.50.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -3447,6 +3447,25 @@ class Familietavle extends HTMLElement {
     const unav = s === "unavailable" || s === "unknown";
     const bat = st.attributes.battery_level ?? (t.battery ? this._st(t.battery)?.state : undefined);
     const batTxt = bat !== undefined && bat !== null && bat !== "unavailable" ? ` · ${Math.round(bat)} %` : "";
+    // v1.50: lys med lysstyrke får en skyder under tænd/sluk.
+    const modes = st.attributes.supported_color_modes || [];
+    if (d === "light" && t.brightness !== false && modes.some((x) => x !== "onoff")) {
+      const on = s === "on";
+      const pct = on ? Math.max(1, Math.round(((st.attributes.brightness || 0) / 255) * 100)) : 0;
+      const i = this._hActions.push({ run: () => this._svc("light", "toggle", { entity_id: id }), confirm: t.confirm }) - 1;
+      return `<div class="htile lighttile ${on ? "on" : ""} ${unav ? "off" : ""}">
+        <button class="hrow ltog" data-hact="${i}" ${unav ? "disabled" : ""} aria-pressed="${on}">
+          <span class="hico"><ha-icon icon="${esc(t.icon || (on ? "mdi:led-strip-variant" : "mdi:led-strip-variant-off"))}"></ha-icon></span>
+          <div class="htxt"><div class="hname">${esc(name)}</div><div class="hstat">${unav ? "Ikke tilgængelig" : on ? `Tændt · ${pct} %` : "Slukket"}</div></div>
+          <span class="sw ${on ? "on" : ""}"></span>
+        </button>
+        <div class="volrow lrow">
+          <ha-icon icon="mdi:brightness-6"></ha-icon>
+          <input type="range" min="1" max="100" step="1" value="${pct || 1}" data-hbright="${esc(id)}" aria-label="Lysstyrke ${esc(name)}" ${unav ? "disabled" : ""} style="--v:${pct}%">
+          <span class="volnum">${pct}</span>
+        </div>
+      </div>`;
+    }
     if (["switch", "light", "input_boolean", "fan"].includes(d)) {
       const on = s === "on";
       const i = this._hActions.push({ run: () => this._svc("homeassistant", "toggle", { entity_id: id }), confirm: t.confirm }) - 1;
@@ -3554,6 +3573,16 @@ class Familietavle extends HTMLElement {
 
   _bindHouse() {
     const root = this.shadowRoot;
+    root.querySelectorAll("[data-hbright]").forEach((r) => {
+      const num = r.parentElement.querySelector(".volnum");
+      r.addEventListener("pointerdown", () => (this._mDrag = true));
+      r.addEventListener("pointercancel", () => (this._mDrag = false));
+      r.addEventListener("input", () => { num.textContent = r.value; r.style.setProperty("--v", r.value + "%"); });
+      r.addEventListener("change", () => {
+        this._mDrag = false;
+        this._svc("light", "turn_on", { entity_id: r.getAttribute("data-hbright"), brightness_pct: Number(r.value) });
+      });
+    });
     const rb = root.querySelector("[data-rbclose]");
     if (rb) {
       const close = () => { this._rb = null; this._render(); };
@@ -4933,6 +4962,12 @@ main.musicmain .col > .card.grow { flex:1 0 auto; }
 .cbtns { display:flex; gap:10px; }
 .cbtns .hbtn { padding:14px; font-size:16px; }
 .cbtns .hbtn:disabled { opacity:.5; cursor:default; }
+/* v1.50: lys med lysstyrke */
+.lighttile { display:flex; flex-direction:column; gap:6px; }
+.lighttile .ltog { display:flex; align-items:center; gap:12px; width:100%; background:none; border:0; padding:0; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+.lighttile .ltog .htxt { flex:1; min-width:0; }
+.lighttile .lrow input { --val:#e7a93c; }
+.lighttile.on .hico { color:#e7a93c; }
 `;
 
 if (!customElements.get("familie-tavle")) customElements.define("familie-tavle", Familietavle);
