@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.48.0";
+const FT_VERSION = "1.49.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -1922,11 +1922,34 @@ class Familietavle extends HTMLElement {
       .callApi("GET", `history/period/${start}?end_time=${encodeURIComponent(end)}&filter_entity_id=${cfg.price}`)
       .then((res) => {
         const out = {};
-        for (const st of (res && res[0]) || [])
+        const rows = (res && res[0]) || [];
+        for (const st of rows)
           for (const r of [...((st.attributes && st.attributes.raw_today) || []), ...((st.attributes && st.attributes.raw_tomorrow) || [])]) {
             const t = new Date(r.hour);
             if (t.getFullYear() === y && t.getMonth() === m - 1 && t.getDate() === d) out[t.getHours()] = Number(r.price) + this._extra();
           }
+        // v1.49: Energi Data Service gemmer ikke raw_today i historikken. Brug i stedet sensorens tilstand,
+        // som skifter hver time til den aktuelle pris. Timer uden skift får prisen fra timen før.
+        if (!Object.keys(out).length) {
+          const dayStart = new Date(y, m - 1, d).getTime();
+          let cur = null;
+          const pts = rows
+            .map((st) => [Date.parse(st.last_changed || st.last_updated), Number(st.state)])
+            .filter((x) => isFinite(x[0]) && isFinite(x[1]))
+            .sort((a, b) => a[0] - b[0]);
+          let k = 0;
+          for (let h = 0; h < 24; h++) {
+            const start = dayStart + h * 3600000;
+            const end = start + 3600000;
+            while (k < pts.length && pts[k][0] < start - 30000) cur = pts[k++][1];
+            // kvartersprisen: gennemsnit af skiftene i timen (ellers prisen fra før)
+            const inHour = [];
+            while (k < pts.length && pts[k][0] < end - 30000) inHour.push((cur = pts[k++][1]));
+            const v = inHour.length ? inHour.reduce((a, b) => a + b, 0) / inHour.length : cur;
+            if (v != null) out[h] = v + this._extra();
+          }
+          if (Object.keys(out).length < 20) for (const h of Object.keys(out)) delete out[h];
+        }
         this._priceHist[dateStr] = Object.keys(out).length ? out : false;
         this._render();
       })
@@ -2616,19 +2639,26 @@ class Familietavle extends HTMLElement {
           return [];
         });
     try {
-      // v1.40: to rækker: "Senest spillet" (Music Assistants egen historik) og "Favoritter" (+ faste playlister fra config).
-      const limit = m.playlist_limit || 8;
-      const rlimit = m.recent_limit ?? 6;
-      const [fav, maRecent, spRecent] = await Promise.all([call({ favorite: true, limit }), rlimit ? call({ order_by: "last_played_desc", limit: rlimit }) : [], rlimit ? this._mSpotifyRecent(m, rlimit) : []]);
-      const rseen = new Set();
-      const recent = [...spRecent, ...maRecent].filter((i) => i && i.uri && !rseen.has(i.uri) && !rseen.has("n:" + i.name) && rseen.add(i.uri) && rseen.add("n:" + i.name));
+      // v1.49: hele biblioteket hentes (til favorit-hjerter og "Alle mine playlister").
+      // Senest spillet: op til 4 fra Spotify og 4 fra SoundCloud. Favoritter: kun playlister med hjerte i Music Assistant.
+      const limit = m.playlist_limit || 12;
+      const per = m.recent_per_source ?? 4;
+      const [lib, maRecent, spRecent] = await Promise.all([call({ limit: 500 }), per ? call({ order_by: "last_played_desc", limit: 60 }) : [], per ? this._mSpotifyRecent(m, per + 2) : []]);
+      this._mLib = lib;
+      const L = (i) => this._mLibOf(i) || i;
+      const seen = new Set();
+      const uniq = (i) => i && i.uri && !seen.has(i.uri) && !seen.has("n:" + this._mNorm(i.name)) && seen.add(i.uri) && seen.add("n:" + this._mNorm(i.name));
+      const recSp = [...spRecent, ...maRecent].map(L).filter((i) => this._mSource(i) === "spotify").filter(uniq).slice(0, per);
+      const recSc = maRecent.map(L).filter((i) => this._mSource(i) === "soundcloud").filter(uniq).slice(0, per);
       const pinned = (m.playlists || []).map((x) => (typeof x === "string" ? { uri: x } : x));
-      const all = [...recent, ...fav];
-      const rec = recent.slice(0, rlimit);
-      const favs = pinned.map((p) => ({ ...(all.find((i) => i.uri === p.uri) || { uri: p.uri, name: p.name || p.uri }), ...(p.name ? { name: p.name } : {}) }));
-      for (const i of fav) if (favs.length < limit && !favs.some((x) => x.uri === i.uri)) favs.push(i);
-      this._mLists = [...rec, ...favs];
-      this._mSplit = rec.length;
+      const favs = pinned.map((p) => ({ ...(lib.find((i) => i.uri === p.uri) || { uri: p.uri, name: p.name || p.uri }), ...(p.name ? { name: p.name } : {}) }));
+      for (const i of lib) if (i.favorite && favs.length < limit && !favs.some((x) => x.uri === i.uri)) favs.push(i);
+      this._mSecs = [
+        ["Senest spillet · Spotify", recSp],
+        ["Senest spillet · SoundCloud", recSc],
+        ["Favoritter", favs],
+      ];
+      this._mLists = [...recSp, ...recSc, ...favs];
       this._mListsAt = Date.now();
     } finally {
       this._mLoading = false;
@@ -2702,8 +2732,66 @@ class Familietavle extends HTMLElement {
     if (/^soundcloud/.test(uri)) return "soundcloud";
     const img = String(i.image || "");
     if (/scdn\.co|spotifycdn\.com/.test(img)) return "spotify";
+    // v1.49: Music Assistants egne lister (Infinite Mix, Random …) deler ét billede fra MA's imageproxy.
+    if (/imageproxy\/55fac4899e170b4c/.test(img) || /^(All favorited tracks|Recently (added|played) tracks|Random (Album|Artist) \(from library\)|Infinite Mix \(.*\)|\d+ Random tracks \(from library\))$/.test(String(i.name || ""))) return "builtin";
+    if (/\/imageproxy\//.test(img)) return "soundcloud";
     if (/sndcdn\.com/.test(img) || !img) return "soundcloud";
     return "";
+  }
+
+  _mNorm(t) {
+    return String(t || "").toLowerCase().replace(/\s+/g, " ").trim();
+  }
+
+  // v1.49: samme playliste i biblioteket (library://playlist/N), fundet ud fra uri eller navn.
+  _mLibOf(i) {
+    const lib = this._mLib || [];
+    if (!i) return null;
+    return lib.find((x) => x.uri === i.uri) || lib.find((x) => this._mNorm(x.name) === this._mNorm(i.name)) || null;
+  }
+
+  _mFavOn() {
+    const rc = (this._hass && this._hass.services && this._hass.services.rest_command) || {};
+    const m = this._config.music || {};
+    return !!(rc[m.favorite_add || "ma_favorit_til"] && rc[m.favorite_remove || "ma_favorit_fra"]);
+  }
+
+  _mHeart(i, ref) {
+    if (!this._mFavOn()) return "";
+    const li = this._mLibOf(i);
+    const on = !!(li ? li.favorite : i.favorite);
+    return `<button class="plfav ${on ? "on" : ""}" data-mfav="${ref}" aria-label="${on ? "Fjern fra favoritter" : "Gør til favorit"}" aria-pressed="${on}"><ha-icon icon="mdi:${on ? "heart" : "heart-outline"}"></ha-icon></button>`;
+  }
+
+  // Tryk på hjertet: rest_command → Music Assistants API (music/favorites/add_item / remove_item).
+  async _mToggleFav(i) {
+    const m = this._config.music || {};
+    const li = this._mLibOf(i);
+    const on = !!(li ? li.favorite : i.favorite);
+    const id = li && (/^library:\/\/playlist\/(\d+)$/.exec(li.uri) || [])[1];
+    if (on && !id) return this._toast("Playlisten kunne ikke findes i Music Assistants bibliotek.");
+    if (li) li.favorite = !on;
+    i.favorite = !on;
+    this._render();
+    try {
+      await this._hass.callService("rest_command", on ? m.favorite_remove || "ma_favorit_fra" : m.favorite_add || "ma_favorit_til", on ? { item_id: id } : { uri: (li && li.uri) || i.uri });
+    } catch (e) {
+      console.warn("Familietavle: favorit", e);
+      if (li) li.favorite = on;
+      i.favorite = on;
+      this._toast("Favoritten kunne ikke gemmes i Music Assistant.");
+    }
+    setTimeout(() => { this._mListsAt = 0; this._mFetchPlaylists(); }, 1500);
+  }
+
+  _mRef(i) {
+    this._mRefs = this._mRefs || [];
+    return this._mRefs.push(i) - 1;
+  }
+
+  _mTile(i) {
+    const k = this._mRef(i);
+    return `<div class="plw"><button class="pl ${this._mSource(i)}" data-mref="${k}"><b class="plbox">${this._mImg(i.image, "plimg")}${this._mBadge(i)}</b><span>${esc(String(i.name || "").trim())}</span></button>${this._mHeart(i, k)}</div>`;
   }
 
   // v1.46.1: SoundCloud lægger hele beskrivelsen i albumfeltet. Vis kun første linje, højst 60 tegn.
@@ -2714,7 +2802,7 @@ class Familietavle extends HTMLElement {
 
   _mBadge(i) {
     const src = this._mSource(i);
-    if (!src) return "";
+    if (!src || src === "builtin") return "";
     return `<i class="plsrc ${src}" title="${src === "spotify" ? "Spotify" : "SoundCloud"}"><ha-icon icon="mdi:${src}"></ha-icon></i>`;
   }
 
@@ -2739,8 +2827,11 @@ class Familietavle extends HTMLElement {
     const group = this._mGroup(t).map((id) => this._musicPlayers().find((p) => p.entity === id)).filter(Boolean);
     const where = group.length > 1 ? group.map((p) => this._mName(p)).join(", ") : this._mName(t);
     const ctl = (svc, icon, label, cls) => `<button class="mctl ${cls || ""}" data-mctl="${svc}" aria-label="${label}"><ha-icon icon="${icon}"></ha-icon></button>`;
+    const lead = this._st(this._mGroup(t)[0]) || st;
+    const shuf = !!(lead && lead.attributes.shuffle);
+    const party = this._mPartyOn() ? `<button class="mini mparty" data-mparty><ha-icon icon="mdi:party-popper"></ha-icon>Party</button>` : "";
     return `<div class="card nowcard">
-      <div class="chead"><h2>Spiller nu</h2><span class="sub">${esc(where)}</span></div>
+      <div class="chead"><h2>Spiller nu</h2><span class="sub">${esc(where)}</span>${party}</div>
       <div class="now">
         ${this._mImg(hasMedia ? a.entity_picture_local || a.entity_picture : "", "cover")}
         <div class="nowtxt">
@@ -2750,6 +2841,7 @@ class Familietavle extends HTMLElement {
             ${ctl("media_previous_track", "mdi:skip-previous", "Forrige")}
             ${ctl("media_play_pause", playing ? "mdi:pause" : "mdi:play", playing ? "Pause" : "Afspil", "mplay")}
             ${ctl("media_next_track", "mdi:skip-next", "Næste")}
+            <button class="mctl mshuf ${shuf ? "on" : ""}" data-mshuffle="${shuf ? 1 : 0}" aria-label="Bland" aria-pressed="${shuf}" title="${shuf ? "Bland er slået til" : "Bland er slået fra"}"><ha-icon icon="mdi:${shuf ? "shuffle" : "shuffle-disabled"}"></ha-icon></button>
           </div>
         </div>
       </div>
@@ -2794,11 +2886,7 @@ class Familietavle extends HTMLElement {
     const pl = lists == null
       ? `<div class="empty">Henter playlister …</div>`
       : lists.length
-      ? (() => {
-          const sp = this._mSplit || 0;
-          const grid = (from, to) => `<div class="plgrid">${lists.slice(from, to).map((i, k) => `<button class="pl ${this._mSource(i)}" data-mplay="${from + k}"><b class="plbox">${this._mImg(i.image, "plimg")}${this._mBadge(i)}</b><span>${esc(i.name)}</span></button>`).join("")}</div>`;
-          return (sp ? `<div class="plsub">Senest spillet</div>${grid(0, sp)}` : "") + (lists.length > sp ? `${sp ? '<div class="plsub">Favoritter</div>' : ""}${grid(sp, lists.length)}` : "");
-        })()
+      ? (this._mSecs || []).filter(([, its]) => its.length).map(([label, its]) => `<div class="plsub">${esc(label)}</div><div class="plgrid">${its.map((i) => this._mTile(i)).join("")}</div>`).join("")
       : `<div class="empty">Ingen playlister fundet i Music Assistant.</div>`;
     // v1.47: søg i Music Assistant (bibliotek + Spotify + SoundCloud).
     const q = this._mQ || "";
@@ -2816,14 +2904,14 @@ class Familietavle extends HTMLElement {
             return groups
               .map(([src, label]) => {
                 const its = r.items.map((i, k) => [i, k]).filter(([i]) => (this._mSource(i) || "") === src).slice(0, per);
-                return its.length ? `<div class="plsub">${label}</div><div class="plgrid">${its.map(([i, k]) => `<button class="pl ${this._mSource(i)}" data-msplay="${k}"><b class="plbox">${this._mImg(i.image, "plimg")}${this._mBadge(i)}</b><span>${esc(i.name.trim())}</span></button>`).join("")}</div>` : "";
+                return its.length ? `<div class="plsub">${label}</div><div class="plgrid">${its.map(([i]) => this._mTile(i)).join("")}</div>` : "";
               })
               .join("");
           })()
         : `<div class="empty">Ingen playlister fundet for "${esc(q.trim())}".</div>`;
     }
     return `<div class="card grow">
-      <div class="chead"><h2>Playlister</h2><span class="sub">Spiller i ${esc(this._mName(t))}${this._mGroup(t).length > 1 ? " + gruppe" : ""}</span></div>
+      <div class="chead"><h2>Playlister</h2><span class="sub">Spiller i ${esc(this._mName(t))}${this._mGroup(t).length > 1 ? " + gruppe" : ""}</span><button class="mini mall" data-mallopen><ha-icon icon="mdi:playlist-music"></ha-icon>Alle mine playlister</button></div>
       ${box}
       ${body}
     </div>`;
@@ -3032,8 +3120,112 @@ class Familietavle extends HTMLElement {
   _renderMusic() {
     const t = this._musicTarget();
     if (!t) return `<div class="card"><div class="empty">Ingen Musik-side sat op endnu (music: i dashboardets YAML).</div></div>`;
+    this._mRefs = [];
     return `<section class="col">${this._renderNowPlaying(t)}${this._renderSpeakers(t)}${this._renderRadio(t)}</section>
-      <section class="col">${this._renderPicks(t)}</section>`;
+      <section class="col">${this._renderPicks(t)}</section>${this._mAllOpen ? this._renderMAll() : ""}${this._mParty ? this._renderParty(t) : ""}`;
+  }
+
+  // v1.49: "Alle mine playlister" – hele Music Assistant-biblioteket, delt i Spotify og SoundCloud.
+  _renderMAll() {
+    const lib = this._mLib;
+    const tab = this._mAllTab || "spotify";
+    const its = (lib || []).filter((i) => this._mSource(i) === tab).sort((a, b) => !!b.favorite - !!a.favorite || String(a.name).localeCompare(String(b.name), "da"));
+    const n = (src) => (lib || []).filter((i) => this._mSource(i) === src).length;
+    const rows = lib == null
+      ? `<div class="empty">Henter playlister …</div>`
+      : its.length
+      ? its.map((i) => { const k = this._mRef(i); return `<div class="mrow"><button class="mrowplay" data-mref="${k}" data-mclose>${this._mImg(i.image, "mrimg")}<span>${esc(String(i.name).trim())}</span></button>${this._mHeart(i, k)}</div>`; }).join("")
+      : `<div class="empty">Ingen playlister fra ${tab === "spotify" ? "Spotify" : "SoundCloud"}.</div>`;
+    return `<div class="overlay" data-mallclose><div class="modal mallmodal" role="dialog" aria-modal="true" aria-label="Alle mine playlister">
+      <div class="chead"><h2>Alle mine playlister</h2><button class="mini" data-mallclosebtn>Luk</button></div>
+      <div class="mtabs">${[["spotify", "Spotify"], ["soundcloud", "SoundCloud"]].map(([k, l]) => `<button class="mtab ${k} ${tab === k ? "on" : ""}" data-malltab="${k}"><ha-icon icon="mdi:${k}"></ha-icon>${l}<span>${n(k)}</span></button>`).join("")}</div>
+      <div class="mrows">${rows}</div>
+    </div></div>`;
+  }
+
+  _mPartyOn() {
+    const rc = (this._hass && this._hass.services && this._hass.services.rest_command) || {};
+    return !!rc[(this._config.music || {}).party_url || "ma_party_url"];
+  }
+
+  async _mPartyLoad() {
+    const m = this._config.music || {};
+    const p = this._mParty;
+    if (!p) return;
+    p.loading = true;
+    try {
+      const r = await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "rest_command", service: m.party_url || "ma_party_url", service_data: {}, return_response: true });
+      let c = r && r.response ? r.response.content : null;
+      if (c && typeof c === "object") c = c.result ?? null;
+      p.url = typeof c === "string" && /^https?:\/\//.test(c) ? c : null;
+      p.err = r && r.response && r.response.status >= 400 ? "Music Assistant svarede med fejl " + r.response.status : null;
+    } catch (e) {
+      console.warn("Familietavle: party/url", e);
+      p.err = "Kunne ikke hente Party-linket fra Music Assistant.";
+    }
+    try {
+      const lead = this._mGroup(this._musicTarget())[0];
+      const q = await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "music_assistant", service: "get_queue", service_data: { entity_id: lead }, return_response: true });
+      const qq = q && q.response && q.response[lead];
+      p.next = qq && qq.next_item ? qq.next_item.media_item || { name: qq.next_item.name } : null;
+    } catch (e) {
+      p.next = null;
+    }
+    p.loading = false;
+    const lst = this._st(this._mGroup(this._musicTarget())[0]);
+    p.lastTitle = lst && lst.attributes.media_title;
+    if (this._mParty === p) this._render();
+  }
+
+  async _mPartySet(on) {
+    const m = this._config.music || {};
+    const p = this._mParty;
+    if (!p || p.busy) return;
+    p.busy = true;
+    this._render();
+    try {
+      await this._hass.callService("rest_command", m.party_toggle || "ma_party_til_fra", { til: on });
+    } catch (e) {
+      console.warn("Familietavle: party til/fra", e);
+      this._toast("Gæsteadgang kunne ikke ændres i Music Assistant.");
+    }
+    setTimeout(async () => { await this._mPartyLoad(); p.busy = false; this._render(); }, 1200);
+  }
+
+  _renderParty(t) {
+    const p = this._mParty;
+    const st = this._st(this._mGroup(t)[0]) || this._st(t.entity);
+    const a = (st && st.attributes) || {};
+    const has = st && (st.state === "playing" || st.state === "paused") && !this._isInput(st) && a.media_title;
+    const rc = (this._hass.services && this._hass.services.rest_command) || {};
+    const canToggle = !!rc[(this._config.music || {}).party_toggle || "ma_party_til_fra"];
+    const on = !!p.url;
+    const local = on && /^https?:\/\/(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|[^/]*\.local\b)/.test(p.url);
+    const qr = on ? ftQrSvg(p.url) : "";
+    const cover = has ? a.entity_picture_local || a.entity_picture : "";
+    const nx = p.next;
+    if (!p.loading && has && p.lastTitle !== a.media_title) {
+      p.lastTitle = a.media_title;
+      setTimeout(() => this._mParty === p && this._mPartyLoad(), 800);
+    }
+    return `<div class="party" role="dialog" aria-modal="true" aria-label="Party">
+      <div class="pbg" ${cover && !/^http:\/\/(10\.|192\.168\.)/.test(cover) ? `style="background-image:url('${esc(cover)}')"` : ""}></div>
+      <div class="ptopbar">
+        ${canToggle ? `<button class="ptoggle ${on ? "on" : ""}" data-mpartyset="${on ? 0 : 1}" ${p.busy ? "disabled" : ""}><span class="sw ${on ? "on" : ""}"></span>Gæsteadgang ${on ? "slået til" : "slået fra"}</button>` : ""}
+        <button class="pclose" data-mpartyclose aria-label="Luk"><ha-icon icon="mdi:close"></ha-icon></button>
+      </div>
+      <div class="pbody">
+        <div class="pqr">
+          ${p.loading && !on ? `<div class="pmsg">Henter …</div>` : on ? `<div class="qrbox">${qr}</div><div class="pqrtxt">Scan og vælg musik</div>${local ? `<div class="pqrsub">Kræver vores Wi-Fi</div>` : ""}` : `<div class="pmsg"><ha-icon icon="mdi:qrcode-remove"></ha-icon><b>Gæsteadgang er slået fra</b>${canToggle ? "Slå den til øverst, så kommer QR-koden frem." : "Slå Guest Access til i Music Assistant › Party (øverst til højre)."}${p.err ? `<small>${esc(p.err)}</small>` : ""}</div>`}
+        </div>
+        <div class="pnow">
+          ${this._mImg(cover, "pcover")}
+          <div class="ptitle">${esc(has ? a.media_title : "Ingen musik lige nu")}</div>
+          <div class="partist">${esc(has ? a.media_artist || "" : "Start en playliste, eller lad gæsterne vælge")}</div>
+          ${nx ? `<div class="pnext"><span>Næste</span>${this._mImg(nx.image, "pnimg")}<div><b>${esc(nx.name || "")}</b><small>${esc(((nx.artists || []).map((x) => x.name)).join(", "))}</small></div></div>` : ""}
+        </div>
+      </div>
+    </div>`;
   }
 
   _bindMusic() {
@@ -3069,20 +3261,36 @@ class Familietavle extends HTMLElement {
         else this._svc("media_player", "join", { entity_id: lead.entity, group_members: [id] });
       })
     );
-    root.querySelectorAll("[data-mplay]").forEach((b) =>
+    root.querySelectorAll("[data-mref]").forEach((b) =>
       b.addEventListener("click", () => {
-        const i = (this._mLists || [])[Number(b.getAttribute("data-mplay"))];
+        const i = (this._mRefs || [])[Number(b.getAttribute("data-mref"))];
         if (!i) return;
+        if (b.hasAttribute("data-mclose")) { this._mAllOpen = false; this._render(); }
         this._mSvc("music_assistant", "play_media", { entity_id: lead.entity, media_id: i.uri, media_type: i.media_type || "playlist", enqueue: "replace" });
       })
     );
-    root.querySelectorAll("[data-msplay]").forEach((b) =>
-      b.addEventListener("click", () => {
-        const i = ((this._mRes && this._mRes.items) || [])[Number(b.getAttribute("data-msplay"))];
-        if (!i) return;
-        this._mSvc("music_assistant", "play_media", { entity_id: lead.entity, media_id: i.uri, media_type: i.media_type || "playlist", enqueue: "replace" });
+    root.querySelectorAll("[data-mfav]").forEach((b) =>
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const i = (this._mRefs || [])[Number(b.getAttribute("data-mfav"))];
+        if (i) this._mToggleFav(i);
       })
     );
+    root.querySelectorAll("[data-mshuffle]").forEach((b) => b.addEventListener("click", () => this._mSvc("media_player", "shuffle_set", { entity_id: lead.entity, shuffle: b.getAttribute("data-mshuffle") !== "1" })));
+    const mao = root.querySelector("[data-mallopen]");
+    if (mao) mao.addEventListener("click", () => { this._mAllOpen = true; this._render(); });
+    const mac = root.querySelector("[data-mallclose]");
+    if (mac) {
+      mac.addEventListener("click", (e) => { if (e.target === mac) { this._mAllOpen = false; this._render(); } });
+      mac.querySelector("[data-mallclosebtn]").addEventListener("click", () => { this._mAllOpen = false; this._render(); });
+    }
+    root.querySelectorAll("[data-malltab]").forEach((b) => b.addEventListener("click", () => { this._mAllTab = b.getAttribute("data-malltab"); this._render(); }));
+    const mpo = root.querySelector("[data-mparty]");
+    if (mpo) mpo.addEventListener("click", () => { this._mParty = { loading: true }; this._render(); this._mPartyLoad(); });
+    const mpc = root.querySelector("[data-mpartyclose]");
+    if (mpc) mpc.addEventListener("click", () => { this._mParty = null; this._render(); });
+    const mps = root.querySelector("[data-mpartyset]");
+    if (mps) mps.addEventListener("click", () => this._mPartySet(mps.getAttribute("data-mpartyset") === "1"));
     const msi = root.getElementById("msearch");
     if (msi) {
       msi.addEventListener("input", () => {
@@ -3252,6 +3460,7 @@ class Familietavle extends HTMLElement {
       const busy = s === "cleaning";
       const acts = unav ? "" : [
         busy ? this._act("Pause", () => this._svc("vacuum", "pause", { entity_id: id })) : this._act("Start", () => this._svc("vacuum", "start", { entity_id: id }), t.confirm || `Start ${name.toLowerCase()}?`, "go"),
+        !busy && t.rooms !== false && id.startsWith("vacuum.roborock") ? this._act("Rum", () => this._rbOpen(id, name)) : "",
         s !== "docked" ? this._act("Hjem", () => this._svc("vacuum", "return_to_base", { entity_id: id })) : "",
         this._act("Find", () => this._svc("vacuum", "locate", { entity_id: id })),
       ].join("");
@@ -3276,20 +3485,91 @@ class Familietavle extends HTMLElement {
     return this._hTile({ icon: t.icon || st.attributes.icon || "mdi:information-outline", name, status: unav ? "Ikke tilgængelig" : s + unit, off: unav, more: id });
   }
 
+  // v1.49: Roborock – vælg rum og antal gennemløb. Rummene hentes fra roborock.get_maps (kortet, der er valgt i robotten).
+  async _rbOpen(id, name) {
+    this._rb = { id, name, sel: [], passes: 1, rooms: null };
+    this._render();
+    try {
+      const r = await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "roborock", service: "get_maps", target: { entity_id: id }, return_response: true });
+      const maps = ((r && r.response && r.response[id]) || {}).maps || [];
+      const obj = id.split(".")[1];
+      const selMap = Object.values(this._hass.states).find((x) => x.entity_id.startsWith(`select.${obj}_`) && (x.attributes.options || []).some((o) => maps.some((mm) => mm.name === o)));
+      const map = maps.find((mm) => selMap && mm.name === selMap.state && Object.keys(mm.rooms || {}).length) || maps.find((mm) => Object.keys(mm.rooms || {}).length);
+      if (this._rb && this._rb.id === id) {
+        this._rb.map = map ? map.name : "";
+        this._rb.rooms = map ? Object.entries(map.rooms).map(([k, v]) => ({ id: Number(k), name: v })).sort((a, b) => a.name.localeCompare(b.name, "da")) : [];
+        this._render();
+      }
+    } catch (e) {
+      console.warn("Familietavle: roborock.get_maps", e);
+      if (this._rb) { this._rb.rooms = []; this._rb.err = true; this._render(); }
+    }
+  }
+
+  _renderRb() {
+    const r = this._rb;
+    const n = r.sel.length;
+    const body = r.rooms == null
+      ? `<div class="empty">Henter rum …</div>`
+      : !r.rooms.length
+      ? `<div class="empty">${r.err ? "Rummene kunne ikke hentes fra robotten." : "Ingen rum fundet på kortet. Opdel kortet i Roborock-appen."}</div>`
+      : `<div class="rbrooms">${r.rooms.map((x) => `<button class="rbroom ${r.sel.includes(x.id) ? "on" : ""}" data-rbroom="${x.id}" aria-pressed="${r.sel.includes(x.id)}">${r.sel.includes(x.id) ? '<ha-icon icon="mdi:check"></ha-icon>' : ""}${esc(x.name)}</button>`).join("")}</div>
+         <div class="rbpass"><span>Gennemløb</span>${[1, 2, 3].map((k) => `<button class="rbp ${r.passes === k ? "on" : ""}" data-rbpass="${k}">${k}×</button>`).join("")}</div>`;
+    return `<div class="overlay" data-rbclose><div class="modal rbmodal" role="dialog" aria-modal="true">
+      <div class="chead"><h2>${esc(r.name)}: vælg rum</h2>${r.map ? `<span class="sub">Kort: ${esc(r.map)}</span>` : ""}</div>
+      ${body}
+      <div class="cbtns"><button class="hbtn" data-rbcancel>Annullér</button><button class="hbtn go" data-rbgo ${n ? "" : "disabled"}>${n ? `Start ${n} rum${r.passes > 1 ? ` · ${r.passes}×` : ""}` : "Vælg mindst ét rum"}</button></div>
+    </div></div>`;
+  }
+
+  _rbStart() {
+    const r = this._rb;
+    if (!r || !r.sel.length) return;
+    // Roborocks egen kommando: app_segment_clean med rum-id'er og antal gennemløb (repeat).
+    this._hass
+      .callService("vacuum", "send_command", { entity_id: r.id, command: "app_segment_clean", params: [{ segments: r.sel, repeat: r.passes }] })
+      .then(() => this._toast(`${r.name} starter: ${r.sel.length} rum, ${r.passes}×.`))
+      .catch((e) => { console.warn("Familietavle: app_segment_clean", e); this._toast("Rumrengøringen kunne ikke startes."); });
+    this._rb = null;
+    this._render();
+  }
+
   _renderHouse() {
     this._hActions = [];
     const h = this._config.house;
     if (!h || !(h.sections || []).length) return `<div class="card"><div class="empty">Ingen Hjemmet-side sat op endnu (house: i dashboardets YAML).</div></div>`;
-    return h.sections
+    return (this._rb ? this._renderRb() : "") + h.sections
       .map((sec) => `<section class="hsec card">
         <div class="chead"><h2>${esc(sec.title || "")}</h2></div>
-        <div class="hgrid">${(sec.tiles || []).map((t) => (t.type === "washer" ? this._tileWasher(t) : t.type === "dishwasher" ? this._tileDishwasher(t) : this._tileEntity(t))).join("")}</div>
+        <div class="hgrid">${this._hOrder(sec.tiles || []).map((t) => (t.type === "washer" ? this._tileWasher(t) : t.type === "dishwasher" ? this._tileDishwasher(t) : this._tileEntity(t))).join("")}</div>
       </section>`)
       .join("");
   }
 
+  // v1.49: robotstøvsugerens felter står side om side; plæneklipperen (lawn_mower) placeres til sidst, dvs. til højre.
+  _hOrder(tiles) {
+    const last = (t) => (t.entity && t.entity.startsWith("lawn_mower.") ? 1 : 0);
+    return tiles.map((t, i) => [t, i]).sort((a, b) => last(a[0]) - last(b[0]) || a[1] - b[1]).map((x) => x[0]);
+  }
+
   _bindHouse() {
     const root = this.shadowRoot;
+    const rb = root.querySelector("[data-rbclose]");
+    if (rb) {
+      const close = () => { this._rb = null; this._render(); };
+      rb.addEventListener("click", (e) => e.target === rb && close());
+      rb.querySelector("[data-rbcancel]").addEventListener("click", close);
+      const go = rb.querySelector("[data-rbgo]");
+      if (go) go.addEventListener("click", () => this._rbStart());
+      rb.querySelectorAll("[data-rbroom]").forEach((b) =>
+        b.addEventListener("click", () => {
+          const k = Number(b.getAttribute("data-rbroom"));
+          this._rb.sel = this._rb.sel.includes(k) ? this._rb.sel.filter((x) => x !== k) : [...this._rb.sel, k];
+          this._render();
+        })
+      );
+      rb.querySelectorAll("[data-rbpass]").forEach((b) => b.addEventListener("click", () => { this._rb.passes = Number(b.getAttribute("data-rbpass")); this._render(); }));
+    }
     root.querySelectorAll("[data-hact]").forEach((b) =>
       b.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -3399,7 +3679,7 @@ class Familietavle extends HTMLElement {
           </section>
           <section class="col">
             <div class="card grow">
-              <div class="chead"><h2>Næste ${this._config.days_ahead} dage</h2><button class="mini" data-opencal>Kalender ›</button></div>
+              <div class="chead ucal" data-opencal role="button" tabindex="0" aria-label="Åbn kalenderen"><h2>Næste ${this._config.days_ahead} dage</h2><ha-icon icon="mdi:chevron-right"></ha-icon></div>
               <div class="upcoming">${this._renderUpcoming(today)}</div>
             </div>
             ${this._chCfg() ? this._renderPriceMini() : ""}
@@ -3467,12 +3747,14 @@ class Familietavle extends HTMLElement {
       b.addEventListener("click", go);
       b.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), go()));
     });
-    this.shadowRoot.querySelectorAll("[data-opencal]").forEach((b) =>
-      b.addEventListener("click", () => {
+    this.shadowRoot.querySelectorAll("[data-opencal]").forEach((b) => {
+      const go = () => {
         this._calFilter = b.getAttribute("data-calperson") || "all";
         this._openPage("cal");
-      })
-    );
+      };
+      b.addEventListener("click", go);
+      if (b.tagName !== "BUTTON") b.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), go()));
+    });
     const cb = this.shadowRoot.querySelector("[data-calback]");
     if (cb) cb.addEventListener("click", () => this._openPage(this._calBack || null));
     this.shadowRoot.querySelectorAll("[data-calf]").forEach((b) =>
@@ -3684,14 +3966,103 @@ class Familietavle extends HTMLElement {
   l.rel = "stylesheet";
   l.href = "https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;500;600;700;800&display=swap";
   document.head.appendChild(l);
+  // v1.49: tal og ur i Inter (almindeligt nul uden streg). Kun cifrene hentes; resten af teksten bliver i Atkinson.
+  const d = document.createElement("link");
+  d.id = "ft-font-digits";
+  d.rel = "stylesheet";
+  d.href = "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&text=0123456789&display=swap";
+  document.head.appendChild(d);
 })();
+
+// v1.49: lille QR-koder til Party-skærmen (byte-tilstand, fejlrettelse M, version 1-6). Linket sendes ikke til nogen ekstern tjeneste.
+function ftQr(text) {
+  const data = Array.from(new TextEncoder().encode(text));
+  const ECC = [0, 10, 16, 26, 18, 24, 16], BLK = [0, 1, 1, 1, 2, 2, 4];
+  const raw = (v) => { let r = (16 * v + 128) * v + 64; if (v >= 2) { const n = Math.floor(v / 7) + 2; r -= (25 * n - 10) * n - 55; } return r; };
+  let ver = 1;
+  for (; ver <= 6; ver++) if (Math.floor(raw(ver) / 8) - ECC[ver] * BLK[ver] >= data.length + 2) break;
+  if (ver > 6) return null;
+  const cap = Math.floor(raw(ver) / 8) - ECC[ver] * BLK[ver];
+  const bits = [];
+  const put = (v, n) => { for (let i = n - 1; i >= 0; i--) bits.push((v >>> i) & 1); };
+  put(4, 4); put(data.length, 8); data.forEach((b) => put(b, 8));
+  put(0, Math.min(4, cap * 8 - bits.length));
+  while (bits.length % 8) bits.push(0);
+  const cw = [];
+  for (let i = 0; i < bits.length; i += 8) cw.push(bits.slice(i, i + 8).reduce((a, b) => (a << 1) | b, 0));
+  for (let p = 0xec; cw.length < cap; p ^= 0xec ^ 0x11) cw.push(p);
+  const mul = (x, y) => { let z = 0; for (let i = 7; i >= 0; i--) { z = (z << 1) ^ ((z >>> 7) * 0x11d); z ^= ((y >>> i) & 1) * x; } return z; };
+  const deg = ECC[ver], div = new Array(deg).fill(0);
+  div[deg - 1] = 1;
+  for (let i = 0, root = 1; i < deg; i++) { for (let j = 0; j < deg; j++) { div[j] = mul(div[j], root); if (j + 1 < deg) div[j] ^= div[j + 1]; } root = mul(root, 2); }
+  const rem = (d) => { const r = new Array(deg).fill(0); for (const b of d) { const f = b ^ r.shift(); r.push(0); for (let i = 0; i < deg; i++) r[i] ^= mul(div[i], f); } return r; };
+  const nb = BLK[ver], rawCw = Math.floor(raw(ver) / 8), nShort = nb - (rawCw % nb), shortLen = Math.floor(rawCw / nb);
+  const blocks = [];
+  for (let i = 0, k = 0; i < nb; i++) {
+    const dat = cw.slice(k, k + shortLen - deg + (i < nShort ? 0 : 1));
+    k += dat.length;
+    const e = rem(dat);
+    if (i < nShort) dat.push(0);
+    blocks.push(dat.concat(e));
+  }
+  const all = [];
+  for (let i = 0; i < blocks[0].length; i++) for (let j = 0; j < nb; j++) if (i !== shortLen - deg || j >= nShort) all.push(blocks[j][i]);
+  const size = ver * 4 + 17;
+  const m = Array.from({ length: size }, () => new Array(size).fill(false));
+  const fn = Array.from({ length: size }, () => new Array(size).fill(false));
+  const set = (x, y, v) => { m[y][x] = v; fn[y][x] = true; };
+  for (let i = 0; i < size; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+  for (const [cx, cy] of [[3, 3], [size - 4, 3], [3, size - 4]])
+    for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+      const x = cx + dx, y = cy + dy, d = Math.max(Math.abs(dx), Math.abs(dy));
+      if (x >= 0 && x < size && y >= 0 && y < size) set(x, y, d !== 2 && d !== 4);
+    }
+  if (ver >= 2) {
+    const p = [6, size - 7];
+    for (const ax of p) for (const ay of p) {
+      if ((ax === 6 && ay === 6) || (ax === 6 && ay === size - 7) || (ax === size - 7 && ay === 6)) continue;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) set(ax + dx, ay + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+    }
+  }
+  const fmt = (mask) => {
+    const d = (0 << 3) | mask; let r = d;
+    for (let i = 0; i < 10; i++) r = (r << 1) ^ ((r >>> 9) * 0x537);
+    const b = ((d << 10) | r) ^ 0x5412, bit = (i) => ((b >>> i) & 1) === 1;
+    for (let i = 0; i <= 5; i++) set(8, i, bit(i));
+    set(8, 7, bit(6)); set(8, 8, bit(7)); set(7, 8, bit(8));
+    for (let i = 9; i < 15; i++) set(14 - i, 8, bit(i));
+    for (let i = 0; i < 8; i++) set(size - 1 - i, 8, bit(i));
+    for (let i = 8; i < 15; i++) set(8, size - 15 + i, bit(i));
+    set(8, size - 8, true);
+  };
+  fmt(0);
+  let i = 0;
+  for (let right = size - 1; right >= 1; right -= 2) {
+    if (right === 6) right = 5;
+    for (let v = 0; v < size; v++) for (let j = 0; j < 2; j++) {
+      const x = right - j, up = ((right + 1) & 2) === 0, y = up ? size - 1 - v : v;
+      if (!fn[y][x] && i < all.length * 8) { m[y][x] = ((all[i >>> 3] >>> (7 - (i & 7))) & 1) === 1; i++; }
+    }
+  }
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (!fn[y][x] && (x + y) % 2 === 0) m[y][x] = !m[y][x];
+  return m;
+}
+
+function ftQrSvg(text) {
+  const m = ftQr(text);
+  if (!m) return `<div class="pmsg">Linket er for langt til QR-koden.</div>`;
+  const n = m.length;
+  let d = "";
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (m[y][x]) d += `M${x + 4} ${y + 4}h1v1h-1z`;
+  return `<svg viewBox="0 0 ${n + 8} ${n + 8}" shape-rendering="crispEdges" role="img" aria-label="QR-kode til Party"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+}
 
 const STYLE = `
 :host { display:block; }
 * { box-sizing:border-box; }
 .wrap {
   --bg:#f3efe8; --card:#fffdf9; --line:#e6e0d6; --text:#1d1b18; --muted:#8a8378; --soft:#f6f1e7;
-  --accent:#e7b94c; --accentbg:#fbf0d3; --hfont:'Atkinson Hyperlegible Next','Saira Condensed',system-ui,sans-serif; --bfont:'Atkinson Hyperlegible Next',Barlow,system-ui,sans-serif;
+  --accent:#e7b94c; --accentbg:#fbf0d3; --hfont:Inter,'Atkinson Hyperlegible Next','Saira Condensed',system-ui,sans-serif; --bfont:Inter,'Atkinson Hyperlegible Next',Barlow,system-ui,sans-serif;
   background:var(--bg); color:var(--text); font-family:var(--bfont);
   height:100vh; display:flex; flex-direction:column; padding:18px 18px 18px 22px; gap:16px; overflow:hidden;
 }
@@ -4481,6 +4852,87 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .plsrc.spotify { background:#1db954; }
 .plsrc.soundcloud { background:#ff5500; }
 .pl.soundcloud .plimg.noimg { background:linear-gradient(160deg, color-mix(in srgb, #ff5500 30%, var(--soft)), var(--soft)); color:#ff8a4c; }
+/* v1.49: personknapper som iPhone-knapper (afrundet firkant, ensfarvet, ingen glans) */
+.pbtn .circle { width:58px; height:52px; border-radius:15px; background:var(--pc); box-shadow:0 1px 2px rgba(0,0,0,.18), 0 3px 8px color-mix(in srgb, var(--pc) 28%, transparent); font-size:24px; letter-spacing:.01em; transition:transform .1s ease, filter .1s ease; }
+.pbtn:active .circle { transform:scale(.94); filter:brightness(.92); box-shadow:0 1px 2px rgba(0,0,0,.18); }
+.pbtn.on .circle { outline:3px solid var(--text); outline-offset:3px; transform:none; }
+.wrap.dark .pbtn .circle { box-shadow:0 1px 2px rgba(0,0,0,.5); }
+/* v1.49: Næste 30 dage – hele toppen åbner kalenderen */
+.chead.ucal { cursor:pointer; align-items:center; margin:-6px -8px 4px; padding:6px 8px; border-radius:12px; }
+.chead.ucal ha-icon { color:var(--muted); --mdc-icon-size:26px; }
+.chead.ucal:hover { background:var(--soft); }
+.chead.ucal:focus-visible { outline:3px solid var(--accent); outline-offset:0; }
+/* v1.49: musik – kolonner kan rulle i stedet for at kortene glider ind over hinanden */
+main.musicmain .col { overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+main.musicmain .col > .card { flex-shrink:0; }
+main.musicmain .col > .card.grow { flex:1 0 auto; }
+.nowcard .chead, .card .chead:has(.mall) { align-items:center; gap:10px; }
+.nowcard .chead .sub { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mini.mall, .mini.mparty { display:inline-flex; align-items:center; gap:6px; flex:none; font-size:14px; padding:7px 12px; --mdc-icon-size:18px; }
+.wrap .mini.mparty { background:var(--val); border-color:var(--val); color:#fff; }
+.card .chead:has(.mall) .sub { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mctl.mshuf { margin-left:6px; }
+.mctl.mshuf.on { background:color-mix(in srgb, var(--val) 15%, var(--card)); border-color:var(--val); color:var(--val); }
+.plw { position:relative; min-width:0; display:flex; }
+.plw .pl { flex:1; }
+.plfav { position:absolute; top:6px; left:6px; width:34px; height:34px; border-radius:50%; border:0; padding:0; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.42); color:#fff; cursor:pointer; --mdc-icon-size:20px; }
+.plfav.on { color:#ff4d6d; background:rgba(255,255,255,.92); }
+.plfav:active { transform:scale(.9); }
+.mallmodal { width:min(720px, 94vw); display:flex; flex-direction:column; max-height:88vh; overflow:hidden; }
+.mtabs { display:flex; gap:8px; margin-bottom:12px; }
+.mtab { flex:1; display:flex; align-items:center; justify-content:center; gap:8px; padding:11px; border-radius:12px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:700 15px var(--bfont); cursor:pointer; --mdc-icon-size:20px; }
+.mtab span { font-weight:600; color:var(--muted); }
+.mtab.spotify.on { background:#1db954; border-color:#1db954; color:#fff; }
+.mtab.soundcloud.on { background:#ff5500; border-color:#ff5500; color:#fff; }
+.mtab.on span { color:rgba(255,255,255,.85); }
+.mrows { overflow-y:auto; display:flex; flex-direction:column; gap:4px; min-height:0; }
+.mrow { position:relative; display:flex; align-items:center; }
+.mrowplay { flex:1; min-width:0; display:flex; align-items:center; gap:12px; padding:6px 48px 6px 6px; border-radius:12px; border:0; background:none; color:var(--text); font:600 15px/1.2 var(--bfont); text-align:left; cursor:pointer; }
+.mrowplay:hover { background:var(--soft); }
+.mrowplay span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mrimg { width:48px; height:48px; flex:0 0 48px; border-radius:8px; object-fit:cover; background:var(--soft); --mdc-icon-size:24px; }
+.mrow .plfav { top:50%; left:auto; right:6px; transform:translateY(-50%); background:var(--soft); color:var(--muted); }
+.mrow .plfav.on { color:#ff4d6d; }
+/* v1.49: Party-skærm */
+.party { position:fixed; inset:0; z-index:20; background:#0e0d0c; color:#fff; display:flex; flex-direction:column; overflow:hidden; }
+.pbg { position:absolute; inset:-40px; background:#1c1a17 center/cover; filter:blur(40px) brightness(.45); }
+.ptopbar, .pbody { position:relative; }
+.ptopbar { display:flex; justify-content:flex-end; align-items:center; gap:12px; padding:18px 22px; }
+.ptoggle { display:flex; align-items:center; gap:12px; padding:10px 16px; border-radius:999px; border:1px solid rgba(255,255,255,.25); background:rgba(0,0,0,.35); color:#fff; font:700 16px var(--bfont); cursor:pointer; }
+.ptoggle:disabled { opacity:.6; }
+.pclose { width:52px; height:52px; border-radius:50%; border:1px solid rgba(255,255,255,.25); background:rgba(0,0,0,.35); color:#fff; display:flex; align-items:center; justify-content:center; cursor:pointer; --mdc-icon-size:28px; }
+.pbody { flex:1; min-height:0; display:grid; grid-template-columns:1fr 1fr; gap:48px; align-items:center; padding:0 6vw 6vh; }
+.pqr { display:flex; flex-direction:column; align-items:center; gap:14px; }
+.qrbox { width:min(42vh, 36vw); aspect-ratio:1; border-radius:22px; overflow:hidden; background:#fff; box-shadow:0 20px 60px rgba(0,0,0,.5); }
+.qrbox svg { width:100%; height:100%; display:block; }
+.pqrtxt { font:800 30px var(--hfont); }
+.pqrsub { font-size:17px; color:rgba(255,255,255,.75); }
+.pmsg { display:flex; flex-direction:column; align-items:center; gap:8px; text-align:center; font-size:18px; color:rgba(255,255,255,.85); max-width:420px; --mdc-icon-size:64px; }
+.pmsg b { font:800 26px var(--hfont); color:#fff; }
+.pmsg small { color:#ffb4a8; }
+.pnow { display:flex; flex-direction:column; gap:10px; min-width:0; }
+.pcover { width:min(34vh, 28vw); aspect-ratio:1; height:auto; border-radius:20px; object-fit:cover; background:rgba(255,255,255,.08); box-shadow:0 20px 60px rgba(0,0,0,.5); --mdc-icon-size:80px; color:rgba(255,255,255,.5); }
+.party .ptitle { font:800 44px/1.05 var(--hfont); margin-top:12px; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+.partist { font-size:22px; color:rgba(255,255,255,.75); }
+.pnext { display:flex; align-items:center; gap:12px; margin-top:18px; padding:12px; border-radius:16px; background:rgba(255,255,255,.1); max-width:520px; }
+.pnext > span { font:700 13px var(--bfont); text-transform:uppercase; letter-spacing:.06em; color:rgba(255,255,255,.6); }
+.pnimg { width:52px; height:52px; flex:0 0 52px; border-radius:10px; object-fit:cover; --mdc-icon-size:26px; }
+.pnext div { min-width:0; display:flex; flex-direction:column; }
+.pnext b, .pnext small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pnext small { color:rgba(255,255,255,.7); }
+@media (max-width: 900px) { .pbody { grid-template-columns:1fr; gap:24px; overflow:auto; } .qrbox { width:min(70vw, 320px); } .pcover { width:120px; } .party .ptitle { font-size:28px; } }
+/* v1.49: Roborock rum */
+.rbmodal .chead { align-items:center; }
+.rbrooms { display:flex; flex-wrap:wrap; gap:10px; margin:6px 0 16px; }
+.rbroom { display:inline-flex; align-items:center; gap:6px; padding:12px 18px; border-radius:14px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:600 16px var(--bfont); cursor:pointer; --mdc-icon-size:18px; }
+.rbroom.on { background:var(--val); border-color:var(--val); color:#fff; }
+.rbpass { display:flex; align-items:center; gap:8px; margin-bottom:18px; }
+.rbpass > span { font-weight:600; color:var(--muted); margin-right:6px; }
+.rbp { min-width:60px; padding:11px 14px; border-radius:12px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:700 16px var(--bfont); cursor:pointer; }
+.rbp.on { background:var(--text); color:var(--card); border-color:var(--text); }
+.cbtns { display:flex; gap:10px; }
+.cbtns .hbtn { padding:14px; font-size:16px; }
+.cbtns .hbtn:disabled { opacity:.5; cursor:default; }
 `;
 
 if (!customElements.get("familie-tavle")) customElements.define("familie-tavle", Familietavle);
