@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.51.0";
+const FT_VERSION = "1.52.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -2846,7 +2846,7 @@ class Familietavle extends HTMLElement {
             ${ctl("media_next_track", "mdi:skip-next", "Næste")}
             <button class="mctl mshuf ${shuf ? "on" : ""}" data-mshuffle="${shuf ? 1 : 0}" aria-label="Bland" aria-pressed="${shuf}" title="${shuf ? "Bland er slået til" : "Bland er slået fra"}"><ha-icon icon="mdi:${shuf ? "shuffle" : "shuffle-disabled"}"></ha-icon></button>
           </div>
-        </div>
+        </div>${this._renderPartyCorner()}
       </div>
     </div>`;
   }
@@ -3125,7 +3125,7 @@ class Familietavle extends HTMLElement {
     if (!t) return `<div class="card"><div class="empty">Ingen Musik-side sat op endnu (music: i dashboardets YAML).</div></div>`;
     this._mRefs = [];
     return `<section class="col">${this._renderNowPlaying(t)}${this._renderSpeakers(t)}${this._renderRadio(t)}</section>
-      <section class="col ${this._mPcShow() ? "pcpad" : ""}">${this._renderPicks(t)}</section>${this._renderPartyCorner()}${this._mAllOpen ? this._renderMAll() : ""}${this._mParty ? this._renderParty(t) : ""}`;
+      <section class="col">${this._renderPicks(t)}</section>${this._mAllOpen ? this._renderMAll() : ""}${this._mParty ? this._renderParty(t) : ""}`;
   }
 
   // v1.49: "Alle mine playlister" – hele Music Assistant-biblioteket, delt i Spotify og SoundCloud.
@@ -3183,7 +3183,6 @@ class Familietavle extends HTMLElement {
     if (!this._mPcShow()) return "";
     const w = this._mWifi();
     return `<button class="pcorner" data-mparty aria-label="Party – tryk for at forstørre">
-      <div class="pchead"><ha-icon icon="mdi:party-popper"></ha-icon>Party<span>Tryk for stor</span></div>
       <div class="pcqrs">
         ${w ? `<div class="pcq"><div class="pcbox">${ftQrSvg(w.qr)}</div><b>1. Wi-Fi</b><small>${esc(w.ssid)}</small></div>` : ""}
         <div class="pcq"><div class="pcbox">${ftQrSvg(this._mPc.url)}</div><b>${w ? "2. " : ""}Vælg musik</b><small>Scan med kameraet</small></div>
@@ -3628,12 +3627,15 @@ class Familietavle extends HTMLElement {
     let out = "";
     if (t.kelvin !== false && modes.includes("color_temp")) {
       const lo = a.min_color_temp_kelvin || 2700, hi = a.max_color_temp_kelvin || 6500;
-      const cur = a.color_mode === "color_temp" && a.color_temp_kelvin ? a.color_temp_kelvin : null;
+      // v1.52: kelvin_reverse: true for lamper, hvis profil har varm/kold byttet om (skalaen vendes kun på tavlen).
+      const rev = !!t.kelvin_reverse;
+      const raw = a.color_mode === "color_temp" && a.color_temp_kelvin ? a.color_temp_kelvin : null;
+      const cur = raw && rev ? lo + hi - raw : raw;
       const v = cur || Math.round((lo + hi) / 2);
       const pos = Math.round(((v - lo) / (hi - lo)) * 100);
       out += `<div class="volrow lrow krow ${cur ? "" : "nok"}">
           <ha-icon icon="mdi:thermometer"></ha-icon>
-          <input type="range" min="${lo}" max="${hi}" step="100" value="${v}" data-hkelvin="${esc(id)}" aria-label="Farvetemperatur ${esc(t.name || a.friendly_name || id)}" ${unav ? "disabled" : ""} style="--v:${pos}%">
+          <input type="range" min="${lo}" max="${hi}" step="100" value="${v}" data-hkelvin="${esc(id)}" ${rev ? "data-rev" : ""} aria-label="Farvetemperatur ${esc(t.name || a.friendly_name || id)}" ${unav ? "disabled" : ""} style="--v:${pos}%">
           <span class="volnum knum">${cur ? cur + " K" : "–"}</span>
         </div>`;
     }
@@ -3656,7 +3658,8 @@ class Familietavle extends HTMLElement {
       r.addEventListener("input", () => { num.textContent = r.value + " K"; r.style.setProperty("--v", Math.round(((r.value - lo) / (hi - lo)) * 100) + "%"); });
       r.addEventListener("change", () => {
         this._mDrag = false;
-        this._svc("light", "turn_on", { entity_id: r.getAttribute("data-hkelvin"), color_temp_kelvin: Number(r.value) });
+        const v = Number(r.value);
+        this._svc("light", "turn_on", { entity_id: r.getAttribute("data-hkelvin"), color_temp_kelvin: r.hasAttribute("data-rev") ? lo + hi - v : v });
       });
     });
     root.querySelectorAll("[data-hcolor]").forEach((b) =>
@@ -5093,7 +5096,7 @@ main.musicmain .col > .card.grow { flex:1 0 auto; }
 .lcol { width:30px; height:30px; border-radius:50%; border:2px solid var(--line); background:var(--c); cursor:pointer; padding:0; }
 .lcol.on { box-shadow:0 0 0 3px var(--card), 0 0 0 5px var(--c); }
 .lcol:disabled { opacity:.4; }
-.pcorner { position:fixed; right:22px; bottom:96px; z-index:8; display:flex; flex-direction:column; gap:8px; padding:12px 14px; border-radius:20px; border:1px solid var(--line); background:var(--card); color:var(--text); box-shadow:0 14px 40px rgba(0,0,0,.28); cursor:pointer; font:inherit; text-align:left; }
+.pcorner { margin-left:auto; flex:none; align-self:center; display:flex; padding:0; border:0; background:none; color:var(--text); cursor:pointer; font:inherit; }
 .pchead { display:flex; align-items:center; gap:6px; font:800 16px var(--hfont); --mdc-icon-size:18px; color:var(--val); }
 .pchead span { margin-left:auto; padding-left:12px; font:600 12px var(--bfont); color:var(--muted); }
 .pcqrs { display:flex; gap:14px; }
@@ -5102,8 +5105,9 @@ main.musicmain .col > .card.grow { flex:1 0 auto; }
 .pcbox svg { width:100%; height:100%; display:block; }
 .pcq b { font-size:14px; }
 .pcq small { font-size:12px; color:var(--muted); max-width:130px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-main.musicmain .col.pcpad { padding-bottom:230px; }
-@media (max-width: 900px) { .pcorner { position:static; margin:0 auto; align-self:stretch; } .pcqrs { justify-content:center; } main.musicmain .col.pcpad { padding-bottom:0; } }
+.nowcard .now { flex-wrap:wrap; }
+.nowcard .nowtxt { flex:1 1 300px; min-width:min(300px, 100%); }
+@media (max-width: 600px) { .pcorner { margin:4px auto 0; flex-basis:100%; justify-content:center; } .pcbox { width:110px; height:110px; } }
 .pqrs { display:flex; gap:32px; align-items:flex-start; justify-content:center; flex-wrap:wrap; }
 .pqi { display:flex; flex-direction:column; align-items:center; gap:10px; }
 .pqrs .qrbox { width:min(34vh, 22vw); }
