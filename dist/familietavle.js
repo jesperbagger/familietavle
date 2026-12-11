@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.50.0";
+const FT_VERSION = "1.51.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -1114,8 +1114,11 @@ class Familietavle extends HTMLElement {
     const a = st.attributes;
     const warn = a.status && a.status !== "ok" ? `<div class="skwarn"><ha-icon icon="mdi:alert-outline"></ha-icon>${esc(a.message || "Skemaet kunne ikke opdateres.")}</div>` : "";
     const xTxt = { cancelled: "aflyst", substitute: "vikar" };
+    const sel = Math.min(this._sk3Day || 0, Math.max(0, days.length - 1));
+    const lbl = (day) => (sameDay(day, now) ? "I dag" : sameDay(day, addDays(now, 1)) ? "I morgen" : `${cap(DAY_LONG[day.getDay()])} ${day.getDate()}.`);
+    const tabs = days.length > 1 ? `<div class="sk3tabs">${days.map(({ day }, i) => `<button class="sk3tab ${i === sel ? "on" : ""}" data-sk3d="${i}">${lbl(day)}</button>`).join("")}</div>` : "";
     const cols = days
-      .map(({ day, blocks }) => {
+      .map(({ day, blocks }, di) => {
         const isToday = sameDay(day, now);
         const label = isToday ? "I dag" : sameDay(day, addDays(now, 1)) ? "I morgen" : `${cap(DAY_LONG[day.getDay()])} ${day.getDate()}.`;
         const rows = blocks
@@ -1126,10 +1129,10 @@ class Familietavle extends HTMLElement {
             return `<div class="sk3r ${cur ? "cur" : ""} ${past ? "past" : ""} ${b.x.includes("cancelled") ? "cancel" : ""}"><span>${this._hm2(b.s)}</span><b>${esc(b.t.join(" · "))}${tag.length ? ` <i>${esc(tag.join(", "))}</i>` : ""}</b></div>`;
           })
           .join("");
-        return `<div class="sk3c"><div class="sk3h ${isToday ? "today" : ""}">${label}</div>${rows}<div class="sk3f">Fri kl. ${this._hm2(blocks[blocks.length - 1].e)}</div></div>`;
+        return `<div class="sk3c ${di === sel ? "sel" : ""}"><div class="sk3h ${isToday ? "today" : ""}">${label}</div>${rows}<div class="sk3f">Fri kl. ${this._hm2(blocks[blocks.length - 1].e)}</div></div>`;
       })
       .join("");
-    return `<div class="card grow sk3card"><div class="chead"><h2>Skoleskema</h2></div>${warn}${cols ? `<div class="sk3">${cols}</div>` : `<div class="empty">Ingen timer de næste to uger.</div>`}</div>`;
+    return `<div class="card grow sk3card"><div class="chead"><h2>Skoleskema</h2></div>${warn}${cols ? `${tabs}<div class="sk3">${cols}</div>` : `<div class="empty">Ingen timer de næste to uger.</div>`}</div>`;
   }
 
   // I dag-boksen øverst i "Mine næste 30 dage".
@@ -3122,7 +3125,7 @@ class Familietavle extends HTMLElement {
     if (!t) return `<div class="card"><div class="empty">Ingen Musik-side sat op endnu (music: i dashboardets YAML).</div></div>`;
     this._mRefs = [];
     return `<section class="col">${this._renderNowPlaying(t)}${this._renderSpeakers(t)}${this._renderRadio(t)}</section>
-      <section class="col">${this._renderPicks(t)}</section>${this._mAllOpen ? this._renderMAll() : ""}${this._mParty ? this._renderParty(t) : ""}`;
+      <section class="col ${this._mPcShow() ? "pcpad" : ""}">${this._renderPicks(t)}</section>${this._renderPartyCorner()}${this._mAllOpen ? this._renderMAll() : ""}${this._mParty ? this._renderParty(t) : ""}`;
   }
 
   // v1.49: "Alle mine playlister" – hele Music Assistant-biblioteket, delt i Spotify og SoundCloud.
@@ -3143,6 +3146,51 @@ class Familietavle extends HTMLElement {
     </div></div>`;
   }
 
+  // v1.51: Wi-Fi-QR. Netværksnavn i config (music.wifi.ssid), kode fra en hjælper (music.wifi.password = input_text…).
+  _mWifi() {
+    const w = (this._config.music || {}).wifi;
+    if (!w || !w.ssid) return null;
+    const val = (x) => { if (!x) return ""; const st = /^[a-z_]+\.[a-z0-9_]+$/.test(x) ? this._st(x) : null; return st ? (["unknown", "unavailable"].includes(st.state) ? "" : st.state) : /^[a-z_]+\.[a-z0-9_]+$/.test(x) ? "" : x; };
+    const ssid = val(w.ssid), pw = val(w.password);
+    if (!ssid || (w.password && !pw)) return null;
+    const e = (x) => String(x).replace(/([\\;,:"])/g, "\\$1");
+    const sec = pw ? w.security || "WPA" : "nopass";
+    return { ssid, qr: `WIFI:T:${sec};S:${e(ssid)};${pw ? `P:${e(pw)};` : ""}${w.hidden ? "H:true;" : ""};` };
+  }
+
+  _mPcShow() {
+    const c = this._mPc;
+    return !!(c && c.url && this._config.music && this._config.music.party_corner !== false && !this._mParty);
+  }
+
+  async _mPcLoad() {
+    const m = this._config.music || {};
+    this._mPc = Object.assign(this._mPc || {}, { t: Date.now() });
+    try {
+      const r = await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "rest_command", service: m.party_url || "ma_party_url", service_data: {}, return_response: true });
+      let c = r && r.response ? r.response.content : null;
+      if (c && typeof c === "object") c = c.result ?? null;
+      const url = typeof c === "string" && /^https?:\/\//.test(c) ? c : null;
+      if (url !== this._mPc.url) { this._mPc.url = url; if (this._page === "music") this._render(); }
+    } catch (e) {
+      console.warn("Familietavle: party/url (hjørne)", e);
+    }
+  }
+
+  _renderPartyCorner() {
+    if (!this._mPartyOn() || (this._config.music || {}).party_corner === false) return "";
+    if (!this._mPc || Date.now() - this._mPc.t > 60000) setTimeout(() => this._mPcLoad(), 0);
+    if (!this._mPcShow()) return "";
+    const w = this._mWifi();
+    return `<button class="pcorner" data-mparty aria-label="Party – tryk for at forstørre">
+      <div class="pchead"><ha-icon icon="mdi:party-popper"></ha-icon>Party<span>Tryk for stor</span></div>
+      <div class="pcqrs">
+        ${w ? `<div class="pcq"><div class="pcbox">${ftQrSvg(w.qr)}</div><b>1. Wi-Fi</b><small>${esc(w.ssid)}</small></div>` : ""}
+        <div class="pcq"><div class="pcbox">${ftQrSvg(this._mPc.url)}</div><b>${w ? "2. " : ""}Vælg musik</b><small>Scan med kameraet</small></div>
+      </div>
+    </button>`;
+  }
+
   _mPartyOn() {
     const rc = (this._hass && this._hass.services && this._hass.services.rest_command) || {};
     return !!rc[(this._config.music || {}).party_url || "ma_party_url"];
@@ -3158,6 +3206,7 @@ class Familietavle extends HTMLElement {
       let c = r && r.response ? r.response.content : null;
       if (c && typeof c === "object") c = c.result ?? null;
       p.url = typeof c === "string" && /^https?:\/\//.test(c) ? c : null;
+      this._mPc = { url: p.url, t: Date.now() };
       p.err = r && r.response && r.response.status >= 400 ? "Music Assistant svarede med fejl " + r.response.status : null;
     } catch (e) {
       console.warn("Familietavle: party/url", e);
@@ -3202,6 +3251,7 @@ class Familietavle extends HTMLElement {
     const on = !!p.url;
     const local = on && /^https?:\/\/(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|[^/]*\.local\b)/.test(p.url);
     const qr = on ? ftQrSvg(p.url) : "";
+    const w = on ? this._mWifi() : null;
     const cover = has ? a.entity_picture_local || a.entity_picture : "";
     const nx = p.next;
     if (!p.loading && has && p.lastTitle !== a.media_title) {
@@ -3216,7 +3266,7 @@ class Familietavle extends HTMLElement {
       </div>
       <div class="pbody">
         <div class="pqr">
-          ${p.loading && !on ? `<div class="pmsg">Henter …</div>` : on ? `<div class="qrbox">${qr}</div><div class="pqrtxt">Scan og vælg musik</div>${local ? `<div class="pqrsub">Kræver vores Wi-Fi</div>` : ""}` : `<div class="pmsg"><ha-icon icon="mdi:qrcode-remove"></ha-icon><b>Gæsteadgang er slået fra</b>${canToggle ? "Slå den til øverst, så kommer QR-koden frem." : "Slå Guest Access til i Music Assistant › Party (øverst til højre)."}${p.err ? `<small>${esc(p.err)}</small>` : ""}</div>`}
+          ${p.loading && !on ? `<div class="pmsg">Henter …</div>` : on ? (w ? `<div class="pqrs"><div class="pqi"><div class="qrbox">${ftQrSvg(w.qr)}</div><div class="pqrtxt">1. Wi-Fi</div><div class="pqrsub">${esc(w.ssid)}</div></div><div class="pqi"><div class="qrbox">${qr}</div><div class="pqrtxt">2. Vælg musik</div><div class="pqrsub">Scan med kameraet</div></div></div>` : `<div class="qrbox">${qr}</div><div class="pqrtxt">Scan og vælg musik</div>${local ? `<div class="pqrsub">Kræver vores Wi-Fi</div>` : ""}`) : `<div class="pmsg"><ha-icon icon="mdi:qrcode-remove"></ha-icon><b>Gæsteadgang er slået fra</b>${canToggle ? "Slå den til øverst, så kommer QR-koden frem." : "Slå Guest Access til i Music Assistant › Party (øverst til højre)."}${p.err ? `<small>${esc(p.err)}</small>` : ""}</div>`}
         </div>
         <div class="pnow">
           ${this._mImg(cover, "pcover")}
@@ -3285,8 +3335,7 @@ class Familietavle extends HTMLElement {
       mac.querySelector("[data-mallclosebtn]").addEventListener("click", () => { this._mAllOpen = false; this._render(); });
     }
     root.querySelectorAll("[data-malltab]").forEach((b) => b.addEventListener("click", () => { this._mAllTab = b.getAttribute("data-malltab"); this._render(); }));
-    const mpo = root.querySelector("[data-mparty]");
-    if (mpo) mpo.addEventListener("click", () => { this._mParty = { loading: true }; this._render(); this._mPartyLoad(); });
+    root.querySelectorAll("[data-mparty]").forEach((mpo) => mpo.addEventListener("click", () => { this._mParty = { loading: true }; this._render(); this._mPartyLoad(); }));
     const mpc = root.querySelector("[data-mpartyclose]");
     if (mpc) mpc.addEventListener("click", () => { this._mParty = null; this._render(); });
     const mps = root.querySelector("[data-mpartyset]");
@@ -3463,7 +3512,7 @@ class Familietavle extends HTMLElement {
           <ha-icon icon="mdi:brightness-6"></ha-icon>
           <input type="range" min="1" max="100" step="1" value="${pct || 1}" data-hbright="${esc(id)}" aria-label="Lysstyrke ${esc(name)}" ${unav ? "disabled" : ""} style="--v:${pct}%">
           <span class="volnum">${pct}</span>
-        </div>
+        </div>${this._lightExtras(t, st, unav)}
       </div>`;
     }
     if (["switch", "light", "input_boolean", "fan"].includes(d)) {
@@ -3571,8 +3620,48 @@ class Familietavle extends HTMLElement {
     return tiles.map((t, i) => [t, i]).sort((a, b) => last(a[0]) - last(b[0]) || a[1] - b[1]).map((x) => x[0]);
   }
 
+  // v1.51: Kelvin-skyder (color_temp) og farveknapper (hs/rgb/xy) under lysstyrken.
+  _lightExtras(t, st, unav) {
+    const id = t.entity;
+    const a = st.attributes;
+    const modes = a.supported_color_modes || [];
+    let out = "";
+    if (t.kelvin !== false && modes.includes("color_temp")) {
+      const lo = a.min_color_temp_kelvin || 2700, hi = a.max_color_temp_kelvin || 6500;
+      const cur = a.color_mode === "color_temp" && a.color_temp_kelvin ? a.color_temp_kelvin : null;
+      const v = cur || Math.round((lo + hi) / 2);
+      const pos = Math.round(((v - lo) / (hi - lo)) * 100);
+      out += `<div class="volrow lrow krow ${cur ? "" : "nok"}">
+          <ha-icon icon="mdi:thermometer"></ha-icon>
+          <input type="range" min="${lo}" max="${hi}" step="100" value="${v}" data-hkelvin="${esc(id)}" aria-label="Farvetemperatur ${esc(t.name || a.friendly_name || id)}" ${unav ? "disabled" : ""} style="--v:${pos}%">
+          <span class="volnum knum">${cur ? cur + " K" : "–"}</span>
+        </div>`;
+    }
+    if (t.colors !== false && modes.some((m) => ["hs", "rgb", "rgbw", "rgbww", "xy"].includes(m))) {
+      const cols = [["Rød", 0, 100], ["Orange", 28, 100], ["Gul", 50, 100], ["Grøn", 120, 100], ["Turkis", 175, 100], ["Blå", 225, 100], ["Lilla", 275, 100], ["Pink", 325, 80]];
+      const hs = a.color_mode === "hs" || a.color_mode === "xy" || a.color_mode === "rgb" ? a.hs_color : null;
+      const near = (h) => hs && Math.min(Math.abs(hs[0] - h), 360 - Math.abs(hs[0] - h)) < 12 && hs[1] > 50;
+      out += `<div class="lcols">${cols.map(([n, h, sat]) => `<button class="lcol ${near(h) ? "on" : ""}" data-hcolor="${esc(id)}" data-h="${h}" data-s="${sat}" title="${n}" aria-label="${n}" style="--c:hsl(${h} ${sat}% 50%)" ${unav ? "disabled" : ""}></button>`).join("")}</div>`;
+    }
+    return out;
+  }
+
   _bindHouse() {
     const root = this.shadowRoot;
+    root.querySelectorAll("[data-hkelvin]").forEach((r) => {
+      const num = r.parentElement.querySelector(".volnum");
+      const lo = Number(r.min), hi = Number(r.max);
+      r.addEventListener("pointerdown", () => (this._mDrag = true));
+      r.addEventListener("pointercancel", () => (this._mDrag = false));
+      r.addEventListener("input", () => { num.textContent = r.value + " K"; r.style.setProperty("--v", Math.round(((r.value - lo) / (hi - lo)) * 100) + "%"); });
+      r.addEventListener("change", () => {
+        this._mDrag = false;
+        this._svc("light", "turn_on", { entity_id: r.getAttribute("data-hkelvin"), color_temp_kelvin: Number(r.value) });
+      });
+    });
+    root.querySelectorAll("[data-hcolor]").forEach((b) =>
+      b.addEventListener("click", () => this._svc("light", "turn_on", { entity_id: b.getAttribute("data-hcolor"), hs_color: [Number(b.getAttribute("data-h")), Number(b.getAttribute("data-s"))] }))
+    );
     root.querySelectorAll("[data-hbright]").forEach((r) => {
       const num = r.parentElement.querySelector(".volnum");
       r.addEventListener("pointerdown", () => (this._mDrag = true));
@@ -3839,6 +3928,7 @@ class Familietavle extends HTMLElement {
     this.shadowRoot.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => this._openPage(b.getAttribute("data-page"))));
     if (isHouse) this._bindHouse();
     if (isMusic) this._bindMusic();
+    this.shadowRoot.querySelectorAll("[data-sk3d]").forEach((b) => b.addEventListener("click", () => { this._sk3Day = Number(b.getAttribute("data-sk3d")); this._render(); }));
     if (isYear) {
       const pick = (m) => { this._ySel = m; this._render(); };
       this.shadowRoot.querySelectorAll("[data-ymonth]").forEach((g) => {
@@ -4083,7 +4173,7 @@ function ftQrSvg(text) {
   const n = m.length;
   let d = "";
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (m[y][x]) d += `M${x + 4} ${y + 4}h1v1h-1z`;
-  return `<svg viewBox="0 0 ${n + 8} ${n + 8}" shape-rendering="crispEdges" role="img" aria-label="QR-kode til Party"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+  return `<svg viewBox="0 0 ${n + 8} ${n + 8}" shape-rendering="crispEdges" role="img" aria-label="QR-kode"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
 }
 
 const STYLE = `
@@ -4968,6 +5058,57 @@ main.musicmain .col > .card.grow { flex:1 0 auto; }
 .lighttile .ltog .htxt { flex:1; min-width:0; }
 .lighttile .lrow input { --val:#e7a93c; }
 .lighttile.on .hico { color:#e7a93c; }
+/* v1.51 */
+@media (max-width: 900px) {
+  main.musicmain .col { overflow:visible; overscroll-behavior:auto; }
+  main.musicmain .col > .card.grow { flex:none; }
+}
+@media (max-width: 600px) {
+  .mctls { gap:8px; flex-wrap:wrap; }
+  .mctl { width:42px; height:42px; flex-basis:42px; --mdc-icon-size:22px; }
+  .mctl.mplay { width:52px; height:52px; flex-basis:52px; }
+  .nowcard .now { flex-wrap:wrap; }
+  .nowcard .nowtxt { min-width:0; flex:1 1 160px; }
+  .cover { width:88px; height:88px; flex-basis:88px; }
+  .ntitle { font-size:22px; }
+}
+.sk3tabs { display:none; }
+@media (max-width: 600px) {
+  .sk3tabs { display:flex; gap:6px; margin:0 0 10px; overflow-x:auto; }
+  .sk3tab { flex:none; padding:8px 14px; border-radius:999px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:700 15px var(--bfont); cursor:pointer; }
+  .sk3tab.on { background:var(--pc); border-color:var(--pc); color:#fff; }
+  .sk3 { grid-template-columns:minmax(0,1fr); overflow:visible; }
+  .sk3c { display:none; padding:0; }
+  .sk3c.sel { display:block; }
+  .sk3c + .sk3c { border-left:0; }
+  .sk3h { display:none; }
+  .sk3r { font-size:16px; grid-template-columns:48px minmax(0,1fr); padding:6px 6px; }
+  .sk3r span { font-size:14px; }
+  .sk3r b { white-space:normal; overflow:visible; }
+}
+.krow input { background:linear-gradient(90deg, #ffb46b, #fff3e0 50%, #cfe3ff); }
+.krow.nok .volnum { color:var(--muted); }
+.knum { min-width:58px; text-align:right; }
+.lcols { display:flex; flex-wrap:wrap; gap:8px; padding:2px 0 2px 30px; }
+.lcol { width:30px; height:30px; border-radius:50%; border:2px solid var(--line); background:var(--c); cursor:pointer; padding:0; }
+.lcol.on { box-shadow:0 0 0 3px var(--card), 0 0 0 5px var(--c); }
+.lcol:disabled { opacity:.4; }
+.pcorner { position:fixed; right:22px; bottom:96px; z-index:8; display:flex; flex-direction:column; gap:8px; padding:12px 14px; border-radius:20px; border:1px solid var(--line); background:var(--card); color:var(--text); box-shadow:0 14px 40px rgba(0,0,0,.28); cursor:pointer; font:inherit; text-align:left; }
+.pchead { display:flex; align-items:center; gap:6px; font:800 16px var(--hfont); --mdc-icon-size:18px; color:var(--val); }
+.pchead span { margin-left:auto; padding-left:12px; font:600 12px var(--bfont); color:var(--muted); }
+.pcqrs { display:flex; gap:14px; }
+.pcq { display:flex; flex-direction:column; align-items:center; gap:2px; }
+.pcbox { width:118px; height:118px; border-radius:10px; overflow:hidden; background:#fff; margin-bottom:4px; }
+.pcbox svg { width:100%; height:100%; display:block; }
+.pcq b { font-size:14px; }
+.pcq small { font-size:12px; color:var(--muted); max-width:130px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+main.musicmain .col.pcpad { padding-bottom:230px; }
+@media (max-width: 900px) { .pcorner { position:static; margin:0 auto; align-self:stretch; } .pcqrs { justify-content:center; } main.musicmain .col.pcpad { padding-bottom:0; } }
+.pqrs { display:flex; gap:32px; align-items:flex-start; justify-content:center; flex-wrap:wrap; }
+.pqi { display:flex; flex-direction:column; align-items:center; gap:10px; }
+.pqrs .qrbox { width:min(34vh, 22vw); }
+@media (max-width: 900px) { .pqrs .qrbox { width:min(60vw, 260px); } }
+
 `;
 
 if (!customElements.get("familie-tavle")) customElements.define("familie-tavle", Familietavle);
