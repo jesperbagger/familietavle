@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.53.0";
+const FT_VERSION = "1.54.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -2746,9 +2746,25 @@ class Familietavle extends HTMLElement {
     return p.name || this._st(p.entity)?.attributes.friendly_name || p.entity;
   }
 
+  // v1.54: MA's "Universal Player" kan ikke gruppere -> brug HEOS-entiteten (radio_entity), hvis den kan.
+  _mCanGroup(id) {
+    return !!((this._st(id)?.attributes.supported_features || 0) & 524288);
+  }
+
+  _mGrpEnt(p) {
+    if (!p) return null;
+    if (this._mCanGroup(p.entity) || !p.radio_entity || !this._mCanGroup(p.radio_entity)) return p.entity;
+    return p.radio_entity;
+  }
+
   _mGroup(p) {
-    const gm = this._st(p.entity)?.attributes.group_members || [];
-    return gm.length > 1 ? gm : [p.entity];
+    const ge = this._mGrpEnt(p);
+    const gm = this._st(ge)?.attributes.group_members || [];
+    if (gm.length < 2) return [p.entity];
+    if (ge === p.entity) return gm;
+    const ps = this._musicPlayers();
+    const out = gm.map((id) => (ps.find((x) => x.radio_entity === id) || {}).entity).filter(Boolean);
+    return out.length > 1 ? out : [p.entity];
   }
 
   _mStatus(st) {
@@ -3440,8 +3456,10 @@ class Familietavle extends HTMLElement {
     root.querySelectorAll("[data-mgroup]").forEach((b) =>
       b.addEventListener("click", () => {
         const id = b.getAttribute("data-mgroup");
-        if (this._mGroup(t).includes(id)) this._svc("media_player", "unjoin", { entity_id: id });
-        else this._svc("media_player", "join", { entity_id: lead.entity, group_members: [id] });
+        const ps = this._musicPlayers();
+        const ge = this._mGrpEnt(ps.find((x) => x.entity === id));
+        if (this._mGroup(t).includes(id)) this._svc("media_player", "unjoin", { entity_id: ge });
+        else this._svc("media_player", "join", { entity_id: this._mGrpEnt(lead), group_members: [ge] });
       })
     );
     root.querySelectorAll("[data-mref]").forEach((b) =>
