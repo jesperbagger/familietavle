@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.54.0";
+const FT_VERSION = "1.55.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -3026,8 +3026,17 @@ class Familietavle extends HTMLElement {
         </div>`;
       })
       .join("");
+    // v1.55: master-lydstyrke for gruppen (relativ, så forskellen mellem højttalerne bevares).
+    let master = "";
+    if (tg.length > 1) {
+      const mv = Math.round(Math.max(...tg.map((id) => this._st(id)?.attributes.volume_level || 0)) * 100);
+      master = `<div class="spkmaster"><span class="mlabel"><ha-icon icon="mdi:speaker-multiple"></ha-icon>Hele gruppen</span>
+        <div class="volrow"><ha-icon icon="${!mv ? "mdi:volume-off" : mv < 35 ? "mdi:volume-low" : mv < 70 ? "mdi:volume-medium" : "mdi:volume-high"}"></ha-icon>
+        <input type="range" min="0" max="100" step="1" value="${mv}" data-mmaster="${mv}" aria-label="Lydstyrke for hele gruppen" style="--v:${mv}%"><span class="volnum">${mv}</span></div></div>`;
+    }
     return `<div class="card">
       <div class="chead"><h2>Højttalere</h2><span class="sub">Tryk på en højttaler for at styre den</span></div>
+      ${master}
       <div class="spkgrid">${tiles}</div>
     </div>`;
   }
@@ -3453,6 +3462,23 @@ class Familietavle extends HTMLElement {
         this._svc("media_player", "volume_set", { entity_id: r.getAttribute("data-mvol"), volume_level: Number(r.value) / 100 });
       });
     });
+    const mm = root.querySelector("[data-mmaster]");
+    if (mm) {
+      const num = mm.parentElement.querySelector(".volnum");
+      mm.addEventListener("pointerdown", () => (this._mDrag = true));
+      mm.addEventListener("pointercancel", () => (this._mDrag = false));
+      mm.addEventListener("input", () => { num.textContent = mm.value; mm.style.setProperty("--v", mm.value + "%"); });
+      mm.addEventListener("change", () => {
+        this._mDrag = false;
+        const from = Number(mm.getAttribute("data-mmaster")) / 100;
+        const to = Number(mm.value) / 100;
+        for (const id of this._mGroup(t)) {
+          const v = this._st(id)?.attributes.volume_level || 0;
+          const nv = from > 0 ? Math.min(1, Math.max(0, v * (to / from))) : to;
+          this._svc("media_player", "volume_set", { entity_id: id, volume_level: Math.round(nv * 100) / 100 });
+        }
+      });
+    }
     root.querySelectorAll("[data-mgroup]").forEach((b) =>
       b.addEventListener("click", () => {
         const id = b.getAttribute("data-mgroup");
@@ -3706,7 +3732,9 @@ class Familietavle extends HTMLElement {
 
   // v1.49: Roborock – vælg rum og antal gennemløb. Rummene hentes fra roborock.get_maps (kortet, der er valgt i robotten).
   async _rbOpen(id, name) {
-    this._rb = { id, name, sel: [], passes: 1, rooms: null };
+    const obj0 = id.split(".")[1];
+    const modeSel = Object.values(this._hass.states).find((x) => x.entity_id.startsWith(`select.${obj0}_`) && (x.attributes.options || []).includes("vac_and_mop"));
+    this._rb = { id, name, sel: [], passes: 1, rooms: null, modeEnt: modeSel ? modeSel.entity_id : null, mode: modeSel && ["vacuum", "vac_and_mop", "mop"].includes(modeSel.state) ? modeSel.state : "vac_and_mop" };
     this._render();
     try {
       const r = await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "roborock", service: "get_maps", target: { entity_id: id }, return_response: true });
@@ -3733,7 +3761,8 @@ class Familietavle extends HTMLElement {
       : !r.rooms.length
       ? `<div class="empty">${r.err ? "Rummene kunne ikke hentes fra robotten." : "Ingen rum fundet på kortet. Opdel kortet i Roborock-appen."}</div>`
       : `<div class="rbrooms">${r.rooms.map((x) => `<button class="rbroom ${r.sel.includes(x.id) ? "on" : ""}" data-rbroom="${x.id}" aria-pressed="${r.sel.includes(x.id)}">${r.sel.includes(x.id) ? '<ha-icon icon="mdi:check"></ha-icon>' : ""}${esc(x.name)}</button>`).join("")}</div>
-         <div class="rbpass"><span>Gennemløb</span>${[1, 2, 3].map((k) => `<button class="rbp ${r.passes === k ? "on" : ""}" data-rbpass="${k}">${k}×</button>`).join("")}</div>`;
+         <div class="rbpass"><span>Gennemløb</span>${[1, 2, 3].map((k) => `<button class="rbp ${r.passes === k ? "on" : ""}" data-rbpass="${k}">${k}×</button>`).join("")}</div>
+         ${r.modeEnt ? `<div class="rbpass rbmode"><span>Gulvvask</span>${[["vacuum", "Uden"], ["vac_and_mop", "Med"], ["mop", "Kun vask"]].map(([k, l]) => `<button class="rbp ${r.mode === k ? "on" : ""}" data-rbmode="${k}">${l}</button>`).join("")}</div>` : ""}`;
     return `<div class="overlay" data-rbclose><div class="modal rbmodal" role="dialog" aria-modal="true">
       <div class="chead"><h2>${esc(r.name)}: vælg rum</h2>${r.map ? `<span class="sub">Kort: ${esc(r.map)}</span>` : ""}</div>
       ${body}
@@ -3745,9 +3774,13 @@ class Familietavle extends HTMLElement {
     const r = this._rb;
     if (!r || !r.sel.length) return;
     // Roborocks egen kommando: app_segment_clean med rum-id'er og antal gennemløb (repeat).
-    this._hass
-      .callService("vacuum", "send_command", { entity_id: r.id, command: "app_segment_clean", params: [{ segments: r.sel, repeat: r.passes }] })
-      .then(() => this._toast(`${r.name} starter: ${r.sel.length} rum, ${r.passes}×.`))
+    // v1.55: sæt rengøringstilstand (med/uden gulvvask) først, hvis den er ændret.
+    const cur = r.modeEnt ? this._st(r.modeEnt)?.state : null;
+    const pre = r.modeEnt && cur !== r.mode ? this._hass.callService("select", "select_option", { entity_id: r.modeEnt, option: r.mode }) : Promise.resolve();
+    const modeTxt = r.modeEnt ? { vacuum: ", uden gulvvask", vac_and_mop: ", med gulvvask", mop: ", kun gulvvask" }[r.mode] : "";
+    pre
+      .then(() => this._hass.callService("vacuum", "send_command", { entity_id: r.id, command: "app_segment_clean", params: [{ segments: r.sel, repeat: r.passes }] }))
+      .then(() => this._toast(`${r.name} starter: ${r.sel.length} rum, ${r.passes}×${modeTxt}.`))
       .catch((e) => { console.warn("Familietavle: app_segment_clean", e); this._toast("Rumrengøringen kunne ikke startes."); });
     this._rb = null;
     this._render();
@@ -3842,6 +3875,7 @@ class Familietavle extends HTMLElement {
         })
       );
       rb.querySelectorAll("[data-rbpass]").forEach((b) => b.addEventListener("click", () => { this._rb.passes = Number(b.getAttribute("data-rbpass")); this._render(); }));
+      rb.querySelectorAll("[data-rbmode]").forEach((b) => b.addEventListener("click", () => { this._rb.mode = b.getAttribute("data-rbmode"); this._render(); }));
     }
     root.querySelectorAll("[data-hact]").forEach((b) =>
       b.addEventListener("click", (ev) => {
@@ -4860,6 +4894,8 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .mctl { width:56px; height:56px; flex:0 0 56px; padding:0; border-radius:50%; border:1px solid var(--line); background:var(--soft); color:var(--text); display:flex; align-items:center; justify-content:center; cursor:pointer; --mdc-icon-size:30px; }
 .mctl.mplay { width:72px; height:72px; flex:0 0 72px; background:var(--val); border-color:var(--val); color:#fff; --mdc-icon-size:40px; }
 .spkgrid { display:grid; grid-template-columns:repeat(2, 1fr); gap:12px; }
+.spkmaster { border:2px solid var(--val); border-radius:16px; padding:10px 16px 2px; margin-bottom:12px; background:var(--soft); }
+.spkmaster .mlabel { display:flex; align-items:center; gap:8px; font-weight:700; --mdc-icon-size:20px; }
 .spk { display:flex; flex-direction:column; gap:10px; background:var(--soft); border:1px solid var(--line); border-radius:16px; padding:12px 14px; }
 .spk.sel { border:2px solid var(--val); background:color-mix(in srgb, var(--val) 8%, var(--card)); padding:11px 13px; }
 .spk.ing { border-color:color-mix(in srgb, var(--val) 45%, var(--line)); }
