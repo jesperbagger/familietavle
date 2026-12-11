@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.52.0";
+const FT_VERSION = "1.53.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -286,6 +286,17 @@ class Familietavle extends HTMLElement {
   set hass(hass) {
     const first = !this._hass;
     this._hass = hass;
+    // v1.53: genindlæs siden, når en ny version af kortet er installeret (update.familietavle skifter installed_version).
+    if (this._config.auto_reload !== false) {
+      const up = hass.states[this._config.update_entity || "update.familietavle"];
+      const iv = up && up.attributes.installed_version;
+      if (iv) {
+        if (this._ftIv == null) this._ftIv = iv;
+        else if (iv !== this._ftIv && !this._ftReload) {
+          this._ftReload = setTimeout(() => location.reload(), 8000);
+        }
+      }
+    }
     const c = this._config;
     const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : []), ...this._energyEntities(), ...this._musicEntities(), ...this._ciEntities(), ...this._chLists()];
     const sig = watch.map((e) => {
@@ -307,6 +318,7 @@ class Familietavle extends HTMLElement {
 
   connectedCallback() {
     this._clock = setInterval(() => this._tick(), 15000);
+    this._sec = setInterval(() => this._secTick(), 1000);
     const ms = (this._config?.refresh_minutes || 5) * 60000;
     this._refresh = setInterval(() => this._load(), ms);
     if (this._hass && !this._unsubWeather) this._subscribeWeather();
@@ -315,6 +327,7 @@ class Familietavle extends HTMLElement {
 
   disconnectedCallback() {
     clearInterval(this._clock);
+    clearInterval(this._sec);
     clearInterval(this._refresh);
     if (this._unsubWeather) {
       this._unsubWeather.then((u) => u && u()).catch(() => {});
@@ -591,17 +604,26 @@ class Familietavle extends HTMLElement {
     return Math.floor((startOfDay(new Date()) - startOfDay(t.due)) / 86400000);
   }
 
-  _chRow(t, key) {
+  // v1.53: rund ✓-boks ved ikonet (forsiden). Klaret = flueben i personens farve.
+  _chBox(id, doneKey) {
+    if (doneKey !== undefined) {
+      const p = this._person(doneKey);
+      return `<span class="chbox on" style="--bc:${p ? p.color : "#2c9a5a"}" title="${esc(p ? "Klaret af " + p.name : "Klaret")}"><ha-icon icon="mdi:check-bold"></ha-icon></span>`;
+    }
+    return `<button class="chbox" data-chok="${id}" aria-label="Markér som klaret"><ha-icon icon="mdi:check-bold"></ha-icon></button>`;
+  }
+
+  _chRow(t, key, front) {
     const late = this._chLate(t);
     const busy = this._chBusy === t.id;
     const takeBtn = !key && !t.who.length ? `<button class="chtake" data-chtake="${t.id}">Tag den</button>` : "";
     // Som Stigs: 1 dag = tal på ikonet, 2 dage = flamme (og øverst via sortering), 4 dage = striber.
     return `<div class="chrow ${late >= 4 ? "late" : ""} ${busy ? "busy" : ""}">
-      <span class="chico"><ha-icon icon="${this._chIcon(t.name)}"></ha-icon>${late >= 1 ? `<span class="chlate" title="${late} ${late === 1 ? "dag" : "dage"} over">${late}</span>` : ""}${late >= 2 ? `<ha-icon class="chfire" icon="mdi:fire"></ha-icon>` : ""}</span>
+      ${front ? this._chBox(t.id) : ""}<span class="chico"><ha-icon icon="${this._chIcon(t.name)}"></ha-icon>${late >= 1 ? `<span class="chlate" title="${late} ${late === 1 ? "dag" : "dage"} over">${late}</span>` : ""}${late >= 2 ? `<ha-icon class="chfire" icon="mdi:fire"></ha-icon>` : ""}</span>
       <span class="chname"><b>${esc(t.name)}</b>${t.desc ? `<small>${esc(t.desc.split("\n")[0].slice(0, 70))}</small>` : ""}</span>
       ${this._chBadges(t.who)}
       ${takeBtn}
-      <button class="chok" data-chok="${t.id}" title="Markér som udført" aria-label="Udført: ${esc(t.name)}"><ha-icon icon="mdi:check-bold"></ha-icon></button>
+      ${front ? "" : `<button class="chok" data-chok="${t.id}" title="Markér som udført" aria-label="Udført: ${esc(t.name)}"><ha-icon icon="mdi:check-bold"></ha-icon></button>`}
     </div>`;
   }
 
@@ -689,23 +711,27 @@ class Familietavle extends HTMLElement {
     const helpPanel = this._chHelpOpen
       ? `<div class="chhelp">${this._config.people.map((p) => `<span><span class="chwho" style="background:${p.color}">${esc(p.key)}</span>${esc(p.name)} <b>${(this._chHelp || {})[p.key] || 0}</b></span>`).join("")}</div>`
       : "";
+    const front = !pageKey;
     const doneRows = done
       .map((d) => {
         const p = this._config.people.find((x) => x.key === d.key);
+        if (front) return `<div class="chrow done">${this._chBox(d.id, d.key || null)}<span class="chico"><ha-icon icon="${this._chIcon(d.name)}"></ha-icon></span><span class="chname"><s>${esc(d.name)}</s></span><span class="chby" style="color:${p ? p.color : "var(--muted)"}">${esc(p ? p.name : "")}${d.at ? ` · ${hm(d.at)}` : ""}</span></div>`;
         return `<div class="chrow done"><span class="chico"><ha-icon icon="mdi:check"></ha-icon></span><span class="chname"><s>${esc(d.name)}</s></span><span class="chby" style="color:${p ? p.color : "var(--muted)"}">${esc(p ? p.name : "")}${d.at ? ` · ${hm(d.at)}` : ""}</span></div>`;
       })
       .join("");
     const nextRows = next
-      .map((t) => `<div class="chrow soon"><span class="chico"><ha-icon icon="${this._chIcon(t.name)}"></ha-icon></span><span class="chname">${esc(t.name)}</span>${this._chBadges(t.who)}<span class="chday">${startOfDay(t.due) - eod === 0 ? "i morgen" : `${DAY_LONG[t.due.getDay()]} ${t.due.getDate()}.`}</span></div>`)
+      .map((t) => `<div class="chrow soon ${this._chBusy === t.id ? "busy" : ""}">${front ? this._chBox(t.id) : ""}<span class="chico"><ha-icon icon="${this._chIcon(t.name)}"></ha-icon></span><span class="chname">${esc(t.name)}</span>${this._chBadges(t.who)}<span class="chday">${startOfDay(t.due) - eod === 0 ? "i morgen" : `${DAY_LONG[t.due.getDay()]} ${t.due.getDate()}.`}</span></div>`)
       .join("");
     return `<div class="card chcard">
-      <div class="chead"><h2>${esc(c.title || "Fælles opgaver")}</h2><span class="sub">${total ? `${done.length} af ${total} klaret` : ""}</span></div>
+      ${front && this._yCfg && (this._config.buttons || []).some((b) => b.page === "year")
+        ? `<div class="chead ucal" data-page="year" role="button" tabindex="0" aria-label="Åbn årshjulet"><h2>${esc(c.title || "Fælles opgaver")}</h2><span class="sub">${total ? `${done.length} af ${total} klaret` : ""}</span>${this._staleTag(this._hass.states[c.all].state === "unavailable" ? this._hass.states[c.all].last_changed : null, 0)}<ha-icon icon="mdi:chevron-right"></ha-icon></div>`
+        : `<div class="chead"><h2>${esc(c.title || "Fælles opgaver")}</h2><span class="sub">${total ? `${done.length} af ${total} klaret` : ""}</span></div>`}
       ${total ? `<div class="chbar">${segs}</div>` : ""}
       <button class="chhelpbtn" data-chhelp>${helpers.length} af ${nPeople} har hjulpet de sidste 7 dage ${this._chHelpOpen ? "‹" : "›"}</button>
       ${helpPanel}
       ${pageKey ? this._chMyWeek(pageKey) : ""}
       <div class="chlist">
-        ${todayList.map((t) => this._chRow(t, null)).join("")}
+        ${todayList.map((t) => this._chRow(t, null, front)).join("")}
         ${doneRows}
         ${!todayList.length && !done.length ? `<div class="empty">Ingen fælles opgaver i dag.</div>` : ""}
         ${nextRows ? `<div class="chsub">De næste dage</div>${nextRows}` : ""}
@@ -716,6 +742,14 @@ class Familietavle extends HTMLElement {
   _renderChPick() {
     const pk = this._chPick;
     const t = this._chTasks().find((x) => x.id === pk.id) || (pk.name ? { name: pk.name } : null);
+    if (pk.sure) {
+      const p = this._person(pk.sure);
+      return `<div class="overlay" data-chpickclose><div class="modal chpick" role="dialog" aria-modal="true">
+        <h2>Er du sikker?</h2>
+        <p class="chsure"><span class="chwho big" style="background:${p.color}">${esc(p.key)}</span><span>«${esc(t ? t.name : "")}» er klaret af <b>${esc(p.name)}</b>.</span></p>
+        <div class="addbtns"><button class="soft big" data-chpickcancel>Nej</button><button class="bdark big" data-chsureyes>Ja</button></div>
+      </div></div>`;
+    }
     const q = pk.mode === "take" ? `Hvem tager «${esc(t ? t.name : "")}»?` : `Hvem lavede «${esc(t ? t.name : "")}»?`;
     const ppl = this._config.people.filter((p) => this._chIdOf(p.key) != null);
     return `<div class="overlay" data-chpickclose><div class="modal chpick" role="dialog" aria-modal="true">
@@ -757,7 +791,11 @@ class Familietavle extends HTMLElement {
     q("[data-chok]").forEach((b) =>
       b.addEventListener("click", () => {
         const id = Number(b.getAttribute("data-chok"));
-        if (pageKey) return this._chAct("done", id, pageKey);
+        if (pageKey) {
+          const t = this._chTasks().find((x) => x.id === id);
+          this._confirm = { confirm: `Er du sikker? «${t ? t.name : "Opgaven"}» er klaret.`, run: () => this._chAct("done", id, pageKey) };
+          return this._render();
+        }
         this._chPick = { mode: "done", id };
         this._render();
       })
@@ -785,7 +823,13 @@ class Familietavle extends HTMLElement {
       const ov = this.shadowRoot.querySelector("[data-chpickclose]");
       ov.addEventListener("click", (e) => { if (e.target === ov) { this._chPick = null; this._render(); } });
       this.shadowRoot.querySelector("[data-chpickcancel]").addEventListener("click", () => { this._chPick = null; this._render(); });
-      q("[data-chpickp]").forEach((b) => b.addEventListener("click", () => this._chAct(this._chPick.mode, this._chPick.id, b.getAttribute("data-chpickp"))));
+      q("[data-chpickp]").forEach((b) => b.addEventListener("click", () => {
+        const k = b.getAttribute("data-chpickp");
+        if (this._chPick.mode === "done") { this._chPick = { ...this._chPick, sure: k }; this._render(); return; }
+        this._chAct(this._chPick.mode, this._chPick.id, k);
+      }));
+      const sy = this.shadowRoot.querySelector("[data-chsureyes]");
+      if (sy) sy.addEventListener("click", () => this._chAct("done", this._chPick.id, this._chPick.sure));
     }
   }
 
@@ -917,6 +961,65 @@ class Familietavle extends HTMLElement {
     }
     const el = this.shadowRoot && this.shadowRoot.getElementById("clock");
     if (el) el.textContent = hm(now).replace(".", ":");
+    // Skift til "I morgen"-visning / nyt tema uden at vente på en HA-opdatering.
+    const sig = `${now.getHours() >= Number(this._config.evening_from ?? 19)}|${this._season(now)}`;
+    if (this._tickSig && this._tickSig !== sig) this._render();
+    this._tickSig = sig;
+  }
+
+  _secTick() {
+    const el = this.shadowRoot && this.shadowRoot.getElementById("nycd");
+    if (!el) return;
+    const now = new Date();
+    const ms = new Date(now.getFullYear() + 1, 0, 1) - now;
+    if (ms <= 0 || now.getMonth() === 0) return this._render();
+    const sec = Math.floor(ms / 1000);
+    el.textContent = `${Math.floor(sec / 3600)}:${pad(Math.floor((sec % 3600) / 60))}:${pad(sec % 60)}`;
+  }
+
+  /* ---------- v1.53: jule- og nytårstema + nedtællinger ---------- */
+  _season(now) {
+    if (this._config.season === false) return "";
+    const m = now.getMonth(), d = now.getDate();
+    if (m === 11 && d <= 27) return "xmas";
+    if ((m === 11 && d >= 28) || (m === 0 && d === 1)) return "ny";
+    return "";
+  }
+
+  _cdChip(icon, big, small, extra) {
+    return `<div class="wchip cdchip"><span class="cdico">${icon}${extra || ""}</span><div><b>${big}</b><span>${small}</span></div></div>`;
+  }
+
+  _countdowns(now) {
+    const today = startOfDay(now);
+    const days = (d) => Math.round((startOfDay(d) - today) / 86400000);
+    const out = [];
+    const se = this._season(now);
+    const m = now.getMonth(), d = now.getDate(), y = now.getFullYear();
+    if (se === "xmas") {
+      const n = days(new Date(y, 11, 24));
+      const lage = d <= 24 ? `<span class="cdlage" title="Julekalender">${d}</span>` : "";
+      if (n > 1) out.push(this._cdChip("🎄", `${n} dage`, "til juleaften", lage));
+      else if (n === 1) out.push(this._cdChip("🎄", "I morgen", "er det juleaften", lage));
+      else if (n === 0) out.push(this._cdChip("🎁", "Glædelig jul!", "Juleaften i dag", lage));
+      else out.push(this._cdChip("⭐", "God jul", `${d}. juledag`.replace("25.", "1.").replace("26.", "2.").replace("27.", "3.")));
+    } else if (se === "ny") {
+      if (m === 0) out.push(this._cdChip("🎆", `Godt nytår ${y}!`, "Velkommen til det nye år"));
+      else if (d < 31) { const n = days(new Date(y, 11, 31)); out.push(this._cdChip("🎆", n === 1 ? "I morgen" : `${n} dage`, n === 1 ? "er det nytårsaften" : "til nytårsaften")); }
+      else if (now.getHours() < 20) out.push(this._cdChip("🥂", "Nytårsaften", `i aften · ${y + 1} om lidt`));
+      else {
+        const sec = Math.max(0, Math.floor((new Date(y + 1, 0, 1) - now) / 1000));
+        out.push(this._cdChip("🎆", `<span id="nycd">${Math.floor(sec / 3600)}:${pad(Math.floor((sec % 3600) / 60))}:${pad(sec % 60)}</span>`, `til ${y + 1}`));
+      }
+    }
+    for (const c of this._config.countdowns || []) {
+      if (!c || !c.date || !c.name) continue;
+      const n = days(new Date(c.date + "T12:00:00"));
+      if (n < 0 || n > Number(c.from_days ?? 30)) continue;
+      const ic = c.emoji ? esc(c.emoji) : `<ha-icon icon="${esc(c.icon || "mdi:calendar-star")}"></ha-icon>`;
+      out.push(this._cdChip(ic, n === 0 ? "I dag" : n === 1 ? "I morgen" : `${n} dage`, n === 0 ? esc(c.name) : `til ${esc(c.name)}`));
+    }
+    return out.join("");
   }
 
   /* ---------- visning ---------- */
@@ -959,7 +1062,34 @@ class Familietavle extends HTMLElement {
     return this._events.filter((e) => e.start < next && e.end > day);
   }
 
-  _renderToday(today) {
+  // v1.53: affald i morgen (skraldespand ud i aften) + vejret i morgen tidlig, vist øverst i "I morgen".
+  _renderTomorrowExtras(day) {
+    const out = [];
+    for (const w of this._wasteOn(day)) out.push(`<span class="tmchip waste"><ha-icon icon="${esc(w.icon)}"></ha-icon>${esc(w.title)} tømmes · stil spanden ud i aften</span>`);
+    this._subscribeHourly();
+    const fc = this._hourly || [];
+    const morning = fc.find((f) => { const d = new Date(f.datetime); return sameDay(d, day) && d.getHours() >= 7; });
+    if (morning) out.push(`<span class="tmchip"><ha-icon icon="mdi:weather-partly-cloudy"></ha-icon>Kl. 7–8: ${Math.round(morning.temperature)}°${morning.precipitation ? ` · ${String(morning.precipitation).replace(".", ",")} mm` : ""}</span>`);
+    return out.length ? `<div class="tmrow">${out.join("")}</div>` : "";
+  }
+
+  // v1.53: "data fra i går kl. 14" når en kilde er gammel. Tom streng når data er friske.
+  _staleTxt(when, maxH) {
+    if (!when) return "";
+    const d = when instanceof Date ? when : new Date(String(when).length === 10 ? when + "T12:00:00" : when);
+    if (isNaN(d) || Date.now() - d.getTime() < maxH * 3600e3) return "";
+    const today = startOfDay(new Date());
+    const dd = startOfDay(d);
+    const day = sameDay(dd, today) ? "i dag" : sameDay(dd, addDays(today, -1)) ? "i går" : `${d.getDate()}. ${MONTH_SHORT[d.getMonth()]}`;
+    return String(when).length === 10 ? `Data fra ${day}` : `Data fra ${day} kl. ${hm(d)}`;
+  }
+
+  _staleTag(when, maxH) {
+    const t = this._staleTxt(when, maxH);
+    return t ? `<span class="stale" title="Kilden er ikke opdateret"><ha-icon icon="mdi:clock-alert-outline"></ha-icon>${esc(t)}</span>` : "";
+  }
+
+  _renderToday(today, isTomorrow) {
     const evs = this._onDay(today).filter((e) => e.kind === "event" || e.kind === "work");
     const rows = [{ key: null, name: "Fælles", color: "var(--muted)" }, ...this._config.people];
     return rows
@@ -969,7 +1099,7 @@ class Familietavle extends HTMLElement {
         const schoolChip = sd.length ? `<span class="chip school"><b>${this._hm2(sd[0].s)}–${this._hm2(sd[sd.length - 1].e)}</b> Skole</span>` : "";
         const items = mine.length || schoolChip
           ? schoolChip + mine.map((e) => `<span class="chip ${e.info ? "info" : ""}"><b>${esc(this._timeLabel(e, today))}</b> ${this._infoIc(e)}${esc(e.title)}</span>`).join("")
-          : `<span class="none">Intet i dag</span>`;
+          : `<span class="none">${isTomorrow ? "Intet i morgen" : "Intet i dag"}</span>`;
         return `<div class="prow" style="--pc:${p.color}">
           <div class="pname">${esc(p.name)}${p.key && this._ciP(p.key) ? `<span class="pstars">${this._ciStar(p.key)}${this._ciStatus(p.key)}</span>` : ""}</div>
           <div class="pitems">${items}</div>
@@ -1020,7 +1150,10 @@ class Familietavle extends HTMLElement {
     const st = ent && this._st(ent);
     if (!st || ["unknown", "unavailable"].includes(st.state)) return "";
     const a = st.attributes;
-    if (a.updated && a.updated.slice(0, 10) !== ymd(new Date())) return "";
+    if (a.updated && a.updated.slice(0, 10) !== ymd(new Date())) {
+      const h = new Date().getHours();
+      return h >= 8 && h < 18 && new Date().getDay() % 6 ? `<div class="kgpill stalepill"><ha-icon icon="mdi:clock-alert-outline"></ha-icon><span>Komme/gå: ${esc(this._staleTxt(a.updated, 0))}</span></div>` : "";
+    }
     const t = (x) => (x ? this._hm2(x) : "");
     const where = this._schoolSt(key) ? "skole" : "institution";
     let icon = "mdi:account-clock-outline";
@@ -1132,7 +1265,7 @@ class Familietavle extends HTMLElement {
         return `<div class="sk3c ${di === sel ? "sel" : ""}"><div class="sk3h ${isToday ? "today" : ""}">${label}</div>${rows}<div class="sk3f">Fri kl. ${this._hm2(blocks[blocks.length - 1].e)}</div></div>`;
       })
       .join("");
-    return `<div class="card grow sk3card"><div class="chead"><h2>Skoleskema</h2></div>${warn}${cols ? `${tabs}<div class="sk3">${cols}</div>` : `<div class="empty">Ingen timer de næste to uger.</div>`}</div>`;
+    return `<div class="card grow sk3card"><div class="chead"><h2>Skoleskema</h2>${this._staleTag(a.updated || st.last_updated, 3)}</div>${warn}${cols ? `${tabs}<div class="sk3">${cols}</div>` : `<div class="empty">Ingen timer de næste to uger.</div>`}</div>`;
   }
 
   // I dag-boksen øverst i "Mine næste 30 dage".
@@ -1983,7 +2116,7 @@ class Familietavle extends HTMLElement {
     const year = this._num(u.year_total);
     const bars = hours.map((k, h) => `<div class="bar use"><i style="height:${Math.max(2, ((k || 0) / max) * 100)}%"></i>${h % 6 === 0 ? `<span class="bl">${pad(h)}</span>` : ""}</div>`).join("");
     return `<div class="card usage">
-      <div class="chead"><h2>Forbrug</h2><span class="sub">Fra Eloverblik, 1–3 døgn forsinket</span></div>
+      <div class="chead"><h2>Forbrug</h2>${this._staleTag(date, 96) || `<span class="sub">Fra Eloverblik, 1–3 døgn forsinket</span>`}</div>
       <div class="ustats">
         <div class="pstat"><span>Brugt ${esc(dayTxt)}</span><b>${this._num(u.day_total)?.toFixed(1).replace(".", ",") ?? "–"} kWh</b></div>
         <div class="pstat"><span>Pris for dagen, ca.${fixedM ? " inkl. abonnement" : ""}</span><b>${cost != null ? `${Math.round(cost).toLocaleString("da-DK")} kr.` : prices === false ? "Ingen prisdata" : "Beregner …"}</b></div>
@@ -2215,7 +2348,8 @@ class Familietavle extends HTMLElement {
     const pp = this._person(key);
     if (!rw || (this._ciPoints(key) || 0) < rw.points) return;
     this._confirm = {
-      confirm: `${pp ? pp.name : ""} vil bruge ${rw.points} point på «${rw.name}». En voksen skal trykke Ja.`,
+      pin: true,
+      confirm: `${pp ? pp.name : ""} vil bruge ${rw.points} point på «${rw.name}». ${this._config.adult_pin ? "En voksen skal taste koden." : "En voksen skal trykke Ja."}`,
       run: () => {
         const r = this._ciRaw(key);
         const wk = this._ciWeekKey();
@@ -3079,7 +3213,7 @@ class Familietavle extends HTMLElement {
       return `<span class="ystat ok"><ha-icon icon="mdi:check"></ha-icon>${esc(p ? p.name : "Klaret")}</span>`;
     }
     if (this._chBusy === t.id) return `<span class="ystat">…</span>`;
-    if (t.due < until) return `<button class="ydone ${t.due < today ? "late" : ""}" data-ychok="${t.id}">Klaret</button>`;
+    if (t.due < until && t.due < addDays(today, Number((this._yCfg() || {}).done_days_before ?? 14) + 1)) return `<button class="ydone ${t.due < today ? "late" : ""}" data-ychok="${t.id}">Klaret</button>`;
     return `<span class="ystat" title="Næste gang"><ha-icon icon="mdi:check"></ha-icon>${t.due.getDate()}. ${MONTHS[t.due.getMonth()].slice(0, 3)}${t.due.getFullYear() !== today.getFullYear() ? ` ${t.due.getFullYear()}` : ""}</span>`;
   }
 
@@ -3125,7 +3259,7 @@ class Familietavle extends HTMLElement {
     if (!t) return `<div class="card"><div class="empty">Ingen Musik-side sat op endnu (music: i dashboardets YAML).</div></div>`;
     this._mRefs = [];
     return `<section class="col">${this._renderNowPlaying(t)}${this._renderSpeakers(t)}${this._renderRadio(t)}</section>
-      <section class="col">${this._renderPicks(t)}</section>${this._mAllOpen ? this._renderMAll() : ""}${this._mParty ? this._renderParty(t) : ""}`;
+      <section class="col">${this._renderPicks(t)}</section>${this._mPcShow() ? `<div class="pcmobile">${this._renderPartyCorner()}</div>` : ""}${this._mAllOpen ? this._renderMAll() : ""}${this._mParty ? this._renderParty(t) : ""}`;
   }
 
   // v1.49: "Alle mine playlister" – hele Music Assistant-biblioteket, delt i Spotify og SoundCloud.
@@ -3710,6 +3844,19 @@ class Familietavle extends HTMLElement {
   }
 
   _renderConfirm() {
+    const c = this._confirm;
+    if (c.pin && this._config.adult_pin) {
+      const n = (c.typed || "").length;
+      const len = String(this._config.adult_pin).length;
+      const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "", "0", "⌫"];
+      return `<div class="overlay" data-cfx><div class="modal cmodal pinmodal">
+        <div class="ctext">${esc(c.confirm)}</div>
+        <div class="pinlbl">${c.bad ? "Forkert kode – prøv igen" : "Voksen-kode"}</div>
+        <div class="pindots ${c.bad ? "bad" : ""}">${Array.from({ length: len }, (_, i) => `<i class="${i < n ? "on" : ""}"></i>`).join("")}</div>
+        <div class="pinpad">${keys.map((k) => (k ? `<button data-pin="${k}">${k}</button>` : `<span></span>`)).join("")}</div>
+        <div class="addbtns"><button class="soft big" data-cfno>Annullér</button></div>
+      </div></div>`;
+    }
     return `<div class="overlay" data-cfx><div class="modal cmodal">
       <div class="ctext">${esc(this._confirm.confirm)}</div>
       <div class="addbtns"><button class="soft big" data-cfno>Nej</button><button class="bdark big" data-cfyes>Ja</button></div>
@@ -3726,11 +3873,25 @@ class Familietavle extends HTMLElement {
     root.querySelector("[data-cfx]").addEventListener("click", (e) => {
       if (e.target === e.currentTarget) close();
     });
-    root.querySelector("[data-cfyes]").addEventListener("click", () => {
+    const yes = root.querySelector("[data-cfyes]");
+    if (yes) yes.addEventListener("click", () => {
       const a = this._confirm;
       close();
       a.run();
     });
+    root.querySelectorAll("[data-pin]").forEach((b) => b.addEventListener("click", () => {
+      const c = this._confirm;
+      const k = b.getAttribute("data-pin");
+      const pin = String(this._config.adult_pin);
+      c.bad = false;
+      c.typed = k === "⌫" ? (c.typed || "").slice(0, -1) : ((c.typed || "") + k).slice(0, pin.length);
+      if (c.typed.length === pin.length) {
+        if (c.typed === pin) { close(); c.run(); return; }
+        c.typed = "";
+        c.bad = true;
+      }
+      this._render();
+    }));
   }
 
   _render() {
@@ -3788,13 +3949,18 @@ class Familietavle extends HTMLElement {
          <div class="date">${cap(DAY_LONG[now.getDay()])} ${now.getDate()}. ${MONTHS[now.getMonth()]}<span>uge ${isoWeek(now)} · ${now.getFullYear()}</span></div>`;
     const headerRight = isSub ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : isCal ? `<div class="pills">${cal.pills}</div>` : pageP ? `<div class="hright">${this._renderCiHead(pageP.key)}<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div></div>` : `<div class="tquick">${this._carChip()}</div>`;
 
+    // v1.53: om aftenen (fra evening_from, standard kl. 19) viser forsidens I dag-kort morgendagen.
+    const eveFrom = this._config.evening_from === false ? 99 : Number(this._config.evening_from ?? 19);
+    const eve = now.getHours() >= eveFrom;
+    const tday = eve ? addDays(today, 1) : today;
     const mainHome = `
           <section class="col">
-            <div class="card grow">
-              <div class="chead"><h2>I dag</h2><span class="kgchips">${this._renderKgChips()}</span><span class="sub">${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTH_SHORT[now.getMonth()]}</span></div>
+            <div class="card grow ${eve ? "tomorrow" : ""}">
+              <div class="chead"><h2>${eve ? "I morgen" : "I dag"}</h2>${eve ? "" : `<span class="kgchips">${this._renderKgChips()}</span>`}<span class="sub">${DAY_LONG[tday.getDay()]} ${tday.getDate()}. ${MONTH_SHORT[tday.getMonth()]}</span></div>
               ${this._renderPresence(now)}
               ${this._renderMessage(true)}
-              <div class="people">${this._renderToday(today)}</div>
+              ${eve ? this._renderTomorrowExtras(tday) : ""}
+              <div class="people">${this._renderToday(tday, eve)}</div>
             </div>
             ${this._renderWork(today)}
           </section>
@@ -3838,10 +4004,10 @@ class Familietavle extends HTMLElement {
 
     this.shadowRoot.innerHTML = `
       <style>${STYLE}</style>
-      <div class="wrap ${dark ? "dark" : "light"} ${this._config.font === "classic" ? "classic" : ""} ${this._config.style === "flat" ? "" : "glow"}">
+      <div class="wrap ${dark ? "dark" : "light"} ${this._config.font === "classic" ? "classic" : ""} ${this._config.style === "flat" ? "" : "glow"} ${!isCal && !isSub && !pageP ? this._season(now) : ""}">
         <header class="${!isCal && !isSub && !pageP ? "top" : ""}"${pageP ? ` style="--pc:${pageP.color}"` : ""}>
           ${headerLeft}
-          ${isCal || isSub ? "" : pageP ? banner : `<div class="bannerrow">${banner}${wasteB}</div>`}
+          ${isCal || isSub ? "" : pageP ? banner : `<div class="bannerrow">${banner}${this._countdowns(now)}${wasteB}</div>`}
           ${headerRight}
         </header>
         <main class="${isCal ? "calmain" : isHouse ? "housemain" : isEnergy ? "energymain" : isMusic ? "musicmain" : isYear ? "yearmain" : isWeather ? "weathermain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
@@ -4057,10 +4223,15 @@ class Familietavle extends HTMLElement {
         this._shop("update_item", { item: cb.getAttribute("data-uid"), status: cb.checked ? "completed" : "needs_action" })
       )
     );
+    const wishAsk = (txt, run) => {
+      if (!this._config.adult_pin) return run();
+      this._confirm = { pin: true, confirm: txt, run };
+      this._render();
+    };
     all("[data-wish-ok]", (b) =>
-      b.addEventListener("click", () => this._shop("update_item", { item: b.getAttribute("data-wish-ok"), rename: b.getAttribute("data-wish-txt") }))
+      b.addEventListener("click", () => wishAsk(`Køb «${b.getAttribute("data-wish-txt")}»?`, () => this._shop("update_item", { item: b.getAttribute("data-wish-ok"), rename: b.getAttribute("data-wish-txt") })))
     );
-    all("[data-wish-no]", (b) => b.addEventListener("click", () => this._shop("remove_item", { item: b.getAttribute("data-wish-no") })));
+    all("[data-wish-no]", (b) => b.addEventListener("click", () => wishAsk("Sig nej tak til ønsket?", () => this._shop("remove_item", { item: b.getAttribute("data-wish-no") }))));
     if (q("[data-clear-done]")) q("[data-clear-done]").addEventListener("click", () => this._shop("remove_completed_items", {}));
   }
 
@@ -5112,6 +5283,54 @@ main.musicmain .col > .card.grow { flex:1 0 auto; }
 .pqi { display:flex; flex-direction:column; align-items:center; gap:10px; }
 .pqrs .qrbox { width:min(34vh, 22vw); }
 @media (max-width: 900px) { .pqrs .qrbox { width:min(60vw, 260px); } }
+
+/* v1.53 */
+.pcmobile { display:none; }
+@media (max-width: 600px) {
+  .nowcard .pcorner { display:none; }
+  .pcmobile { display:block; grid-column:1 / -1; }
+  .pcmobile .pcorner { display:flex; margin:0 auto; padding:14px; border-radius:20px; background:var(--card); border:1px solid var(--line); }
+}
+.chbox { width:34px; height:34px; flex:0 0 34px; border-radius:50%; border:2px solid var(--line); background:var(--card); color:transparent; display:flex; align-items:center; justify-content:center; cursor:pointer; padding:0; --mdc-icon-size:20px; }
+.chbox:hover { border-color:var(--muted); color:var(--line); }
+.chbox.on { background:var(--bc); border-color:var(--bc); color:#fff; cursor:default; }
+.chrow.soon .chbox { width:30px; height:30px; flex-basis:30px; }
+.chrow.done .chico { background:var(--soft); border:1px solid var(--line); color:var(--muted); }
+.chcard .chead.ucal .sub { margin-left:8px; }
+.chcard .chead.ucal ha-icon:last-child { margin-left:auto; }
+.chsure { display:flex; align-items:center; gap:12px; font-size:18px; margin:4px 0 18px; }
+.stale { display:inline-flex; align-items:center; gap:4px; margin-left:auto; padding:3px 10px; border-radius:999px; background:var(--soft); color:var(--muted); font:600 12.5px var(--bfont); --mdc-icon-size:15px; white-space:nowrap; }
+.kgpill.stalepill { opacity:.7; }
+.tmrow { display:flex; flex-wrap:wrap; gap:8px; margin:2px 0 10px; }
+.tmchip { display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:999px; background:var(--soft); font-weight:600; font-size:15px; --mdc-icon-size:18px; }
+.tmchip.waste { background:color-mix(in srgb, #3f9b3a 18%, transparent); }
+.card.tomorrow > .chead h2 { color:var(--val); }
+.pinmodal { text-align:center; }
+.pinlbl { margin-top:14px; font-weight:700; color:var(--muted); }
+.pindots { display:flex; justify-content:center; gap:14px; margin:12px 0 16px; }
+.pindots i { width:16px; height:16px; border-radius:50%; border:2px solid var(--text); }
+.pindots i.on { background:var(--text); }
+.pindots.bad i { border-color:#d43c3c; }
+.pinpad { display:grid; grid-template-columns:repeat(3, 72px); gap:10px; justify-content:center; margin-bottom:16px; }
+.pinpad button { height:60px; border-radius:16px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:700 24px var(--bfont); cursor:pointer; }
+
+/* v1.53: jul (1.–27. dec) og nytår (28. dec–1. jan) på forsiden. Ingen animation. */
+.cdchip .cdico { width:40px; height:40px; flex:0 0 40px; border-radius:12px; display:flex; align-items:center; justify-content:center; font-size:24px; background:var(--card); --mdc-icon-size:24px; }
+.cdchip { position:relative; }
+.cdchip .cdico { position:relative; }
+.cdlage { position:absolute; bottom:-6px; right:-8px; min-width:22px; height:20px; font-size:12px !important; padding:0 4px; box-sizing:border-box; border-radius:8px; background:#c8323b; color:#fff; font:800 14px var(--hfont); display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,.2); }
+#nycd { font-variant-numeric:tabular-nums; }
+.wrap.glow.xmas { --val:#b8262f; background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='260' height='260'><g fill='%23fff' fill-opacity='.85'><circle cx='20' cy='30' r='2'/><circle cx='90' cy='12' r='1.4'/><circle cx='150' cy='60' r='2.4'/><circle cx='230' cy='25' r='1.6'/><circle cx='60' cy='110' r='1.5'/><circle cx='200' cy='120' r='2'/><circle cx='120' cy='160' r='1.3'/><circle cx='30' cy='200' r='2.2'/><circle cx='170' cy='215' r='1.5'/><circle cx='245' cy='180' r='1.2'/><circle cx='100' cy='240' r='1.8'/></g><g stroke='%23fff' stroke-width='1.2' stroke-linecap='round'><path d='M110 70v14M103 77h14M105 72l10 10M115 72l-10 10'/><path d='M225 245v12M219 251h12M221 247l8 8M229 247l-8 8'/><path d='M40 155v10M35 160h10'/></g></svg>") repeat, radial-gradient(1400px 700px at 50% -15%, #f6f9fb 0%, #dde6ee 55%, #d0dbe5 100%); }
+.wrap.glow.xmas.dark { --snowa:.14; --val:#e2b955; --accent:#e2b955; --card:#163126; --card2:#0f2219; --line:rgba(170,220,180,.15); --glowtop:#1f4232; --glowmid:#163124; --glowedge:#0b1c13;
+  background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='260' height='260'><g fill='%23fff' fill-opacity='.16'><circle cx='20' cy='30' r='2'/><circle cx='90' cy='12' r='1.4'/><circle cx='150' cy='60' r='2.4'/><circle cx='230' cy='25' r='1.6'/><circle cx='60' cy='110' r='1.5'/><circle cx='200' cy='120' r='2'/><circle cx='120' cy='160' r='1.3'/><circle cx='30' cy='200' r='2.2'/><circle cx='170' cy='215' r='1.5'/><circle cx='245' cy='180' r='1.2'/><circle cx='100' cy='240' r='1.8'/></g><g stroke='%23fff' stroke-opacity='.16' stroke-width='1.2' stroke-linecap='round'><path d='M110 70v14M103 77h14M105 72l10 10M115 72l-10 10'/><path d='M225 245v12M219 251h12M221 247l8 8M229 247l-8 8'/><path d='M40 155v10M35 160h10'/></g></svg>") repeat, radial-gradient(1400px 760px at 50% -20%, #173526 0%, #0b1f15 55%, #06120c 100%); }
+.wrap.xmas header.top { position:relative; }
+.wrap.xmas header.top::after { content:""; position:absolute; left:14px; right:14px; top:-4px; height:26px; background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='26'><path d='M0 6 Q30 22 60 6 T120 6' fill='none' stroke='%232f6b3a' stroke-width='7' stroke-linecap='round'/><path d='M0 6 Q30 22 60 6 T120 6' fill='none' stroke='%23468a4f' stroke-width='3' stroke-dasharray='2 5'/><circle cx='30' cy='19' r='4.5' fill='%23c8323b'/><circle cx='90' cy='19' r='4.5' fill='%23d9a63a'/><circle cx='60' cy='7' r='2.5' fill='%23f3d27a'/></svg>") repeat-x center top / 120px 26px; pointer-events:none; opacity:.9; }
+.wrap.xmas .cdchip .cdico { background:color-mix(in srgb, #c8323b 14%, var(--card)); }
+.wrap.glow.ny { --val:#a77a1e; --accent:#c99a2e; background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><g fill='%23b8922f' fill-opacity='.35'><path d='M30 20l2 6 6 2-6 2-2 6-2-6-6-2 6-2z'/><path d='M160 70l1.5 4.5 4.5 1.5-4.5 1.5-1.5 4.5-1.5-4.5-4.5-1.5 4.5-1.5z'/><path d='M90 160l2 6 6 2-6 2-2 6-2-6-6-2 6-2z'/><circle cx='200' cy='30' r='1.5'/><circle cx='60' cy='90' r='1.2'/><circle cx='190' cy='190' r='1.6'/><circle cx='120' cy='40' r='1'/></g></svg>") repeat, radial-gradient(1400px 700px at 50% -15%, #f7f5ef 0%, #e4e2dc 55%, #d6d3cb 100%); }
+.wrap.glow.ny.dark { --val:#e8c66a; --accent:#e8c66a; --card:#161a33; --card2:#0e1126; --line:rgba(232,198,106,.16); --glowtop:#232848; --glowmid:#181c38; --glowedge:#0b0d1f;
+  background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><g fill='%23e8c66a' fill-opacity='.35'><path d='M30 20l2 6 6 2-6 2-2 6-2-6-6-2 6-2z'/><path d='M160 70l1.5 4.5 4.5 1.5-4.5 1.5-1.5 4.5-1.5-4.5-4.5-1.5 4.5-1.5z'/><path d='M90 160l2 6 6 2-6 2-2 6-2-6-6-2 6-2z'/><circle cx='200' cy='30' r='1.5'/><circle cx='60' cy='90' r='1.2'/><circle cx='190' cy='190' r='1.6'/><circle cx='120' cy='40' r='1'/></g></svg>") repeat, radial-gradient(1400px 760px at 50% -20%, #1b2046 0%, #0c0f26 55%, #05060f 100%); }
+.wrap.ny header.top { position:relative; border-top:3px solid #d9b45a; }
+.wrap.ny .cdchip .cdico { background:color-mix(in srgb, #d9b45a 22%, var(--card)); }
 
 `;
 
