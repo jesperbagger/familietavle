@@ -1,5 +1,9 @@
 # Familietavle
 
+**[Se hele beskrivelsen med skærmbilleder](docs/BESKRIVELSE.md)**
+
+![Forsiden](docs/billeder/01-forside.jpg)
+
 Custom Lovelace-kort (`custom:familie-tavle`) til Home Assistant: familiens forside med i dag pr. person, de næste 30 dage, vejr og besked til alle. Ingen eksterne afhængigheder.
 
 - `dist/familietavle.js` – selve kortet

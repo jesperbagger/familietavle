@@ -1,0 +1,166 @@
+# Familietavlen – en familietavle i Home Assistant
+
+Familietavlen er en vægskærm i Home Assistant, der samler familiens dag på ét sted: kalender, opgaver, vejr, skole, energi, musik og hjemmets apparater. Den er bygget som ét eget Lovelace-kort på fire dage (7.–11. dec 2026, v1.0 til v1.55) og er inspireret af Stig Færchs offentlige [infoskærm-guide](https://github.com/stigfaerch/infoskaerm-guide).
+
+![Forsiden om dagen](billeder/01-forside.jpg)
+
+> Alle navne og data i beskrivelsen og på billederne er fiktive. Billederne er taget fra en testside med testdata.
+
+## Indhold
+- [Overblik](#overblik)
+- [Teknik](#teknik)
+- [Forsiden](#forsiden)
+- [Siderne](#siderne)
+- [Design og temaer](#design-og-temaer)
+- [Automationer og scripts](#automationer-og-scripts)
+- [Sikkerhed, drift og lærdomme](#sikkerhed-drift-og-lærdomme)
+- [Senere](#senere)
+
+## Overblik
+
+Familien i eksemplet:
+
+| Person | Rolle | Farve | Kalender |
+| --- | --- | --- | --- |
+| Mads | Far | Blå | Præfiks "MA" i den fælles kalender |
+| Line | Mor | Rød | Præfiks "LI" i den fælles kalender, vagter genkendes på titel |
+| Oskar (8 år) | Barn, 2. klasse | Grøn | Egen Google-kalender + præfiks |
+| Ella (5 år) | Barn, børnehave | Lilla | Egen Google-kalender + præfiks |
+
+Principper:
+
+- **Data live fra HA.** Intet kopieres ind i kortet. Navne, farver og datoer ligger i dashboardets config, aldrig i koden.
+- **Hele kortet er en knap.** Et tryk på et kort åbner dets side, uden små pile-knapper.
+- **Voksne bekræfter.** Handlinger, der koster noget eller ikke kan fortrydes, har en "Er du sikker?"-dialog, nogle også en voksen-PIN.
+- **Private ting forbliver private.** Voksnes egne kalendere vises ikke, kun aftaler med præfiks i den fælles kalender.
+
+## Teknik
+
+Tavlen kører på Home Assistant OS på en lille mini-pc (Intel i5, 8 GB RAM) med Nabu Casa til fjernadgang. Selve tavlen er ét custom-kort (`custom:familie-tavle`) skrevet i ren JavaScript med shadow DOM og uden build-trin.
+
+- **Distribution:** Kortet ligger i dette repo og installeres via HACS som "Dashboard"-type. Al personlig config ligger kun i HA-dashboardet (se [dashboard.example.yaml](../dashboard.example.yaml)).
+- **Dashboard:** Et separat dashboard i kiosk-tilstand med ét panel-view, der kun indeholder kortet. Undersider er sider inde i kortet, ikke HA-views.
+- **Udvikling:** Hver version testes på en lokal testside med en simuleret `hass` og tages i skærmbilleder med Playwright, før den pushes.
+- **AI som udvikler:** Claude har skrevet koden og lavet HA-ændringerne via en MCP-server. Hver ændring i HA og hver installation kræver et udtrykkeligt ja fra en voksen.
+
+Integrationer, tavlen henter data fra:
+
+| Område | Integration |
+| --- | --- |
+| Kalendere | Google Calendar (fuld integration, eget Google Cloud-projekt) |
+| Opgaver og point | Donetick (selvhostet app) + HACS-integration |
+| Skole | Aula via et lille script på en ekstern server, der skubber skema og komme/gå til HA |
+| Vejr | Met.no (time- og dagsprognose) |
+| Elpris og forbrug | Energi Data Service + Eloverblik |
+| Fjernvarme | Dansk Fjernvarme (eForsyning) |
+| Biler | Officiel Škoda-integration + VW Group EU Data Act |
+| Elbillader | Zaptec (kun data) |
+| Musik | Music Assistant (Spotify + SoundCloud) på Denon HEOS-højttalere |
+| Hvidevarer | Home Connect (opvasker), Electrolux (vaskemaskine) |
+| Robotter | Roborock (støvsuger), Landroid (plæneklipper) |
+| Lys | Shelly, LEDVANCE (lokal Tuya-variant) |
+| Indkøb | HA's indbyggede to-do-liste |
+
+## Forsiden
+
+Forsiden svarer på "hvad sker der i dag, og hvem skal hvad?" uden et eneste tryk.
+
+- **Topbjælke:** stort ur, dato og ugenummer og dagens citat i børnehøjde. Til højre ligger chips med nedtællinger (jul, nytår, egne som vinterferie) og affaldschips, når en spand skal ud i morgen eller i overmorgen.
+- **I dag:** besked til alle (alle kan rette den med et tryk) og en række pr. person med dagens aftaler. Børnene har point og komme/gå-tider fra Aula ved navnet. Efter kl. 19 skifter boksen til **I morgen** med affald, der skal ud, og vejret næste morgen.
+- **Arbejde:** vagter de næste 7 dage, genkendt på titlen "Dagvagt" eller "Nattevagt".
+- **Næste 30 dage:** kommende aftaler grupperet pr. uge, med en farvet prik pr. person. Fødselsdage vises med alder.
+- **Vejr:** nu-temperatur og tre dage frem. Et tryk åbner vejrsiden.
+- **Fælles opgaver:** dagens og de næste 7 dages opgaver fra Donetick. En rund ✓-boks lader en vælge, hvem der klarede opgaven, med "Er du sikker?" bagefter. Boksen fyldes så med personens farve. "Tag den" melder sig på en opgave.
+- **Personknapper** i højre side åbner hver persons side. **Bundbjælken** åbner Hjemmet, Energi, Musik, Årshjul, Indkøb og Kalender.
+
+I december får forsiden et jule- og nytårstema. Lyst tema bruges om dagen og mørkt om aftenen efter solen.
+
+![Forsiden om aftenen med juletema og I morgen-visning](billeder/02-forside-aften.jpg)
+
+## Siderne
+
+Alle sider åbnes inde i kortet og vender selv tilbage til forsiden efter 2 minutter uden tryk.
+
+### Personsider
+Hver person har en side i sin farve. Venstre kolonne har vejret, skoleskemaet for 3 skoledage (fra Aula, på mobil én dag ad gangen) og belønninger. I midten står personens egne næste 30 dage med en i dag-boks og "Godt at vide" med 3 nye fakta om dagen. Til højre ligger Mine opgaver, Mine pligter og Fælles opgaver med en prikrække for de sidste 7 dage.
+
+![Personside](billeder/04-personside-oskar.jpg)
+
+### Tjek ind (børnene)
+Et dagligt tjek ind i op til 6 trin: humør, dagens pligter, quiz på "Godt at vide" og belønninger. Det giver point og en stribe af dage i træk. Børn, der ikke læser endnu, får pligterne som billeder. Belønninger koster point, og "Brug" kræver en voksen-PIN. Der er også et fælles mål for hele familien. Point ligger i HA-hjælpere (`counter` og `input_text`).
+
+![Tjek ind, trin 1: humør](billeder/12-tjekind-ella.jpg)
+
+### Kalender
+En 6-ugers oversigt med filter pr. person. Den samler den fælles kalender, børnenes egne kalendere, helligdage, fødselsdage og affaldstømning. Personer genkendes på et præfiks i titlen ("Oskar: Fodbold").
+
+![Kalender](billeder/03-kalender.jpg)
+
+### Årshjul
+Et hjul med årets 12 måneder og de tilbagevendende opgaver skrevet ind i hver måned. Ved siden af står Denne måned, Næste måned og Fast rytme. Opgaverne styres i Donetick og kan klares op til 14 dage før tid.
+
+![Årshjul](billeder/05-aarshjul.jpg)
+
+### Hjemmet
+Apparater og lys: vaskemaskine og opvasker med "vask billigt", støvsugerrobot (start, find, rumvalg med antal gennemløb og med/uden gulvvask), plæneklipper og lys med lysstyrke-, Kelvin- og farvevalg.
+
+![Hjemmet](billeder/06-hjemmet.jpg)
+
+### Energi
+Timepris på strøm som søjlegraf fra grøn til rød, med tillæg og afgifter regnet med, og billigste periode fremhævet. Forbrug pr. time fra Eloverblik, fjernvarme, biler og elbillader.
+
+![Energi](billeder/07-energi.jpg)
+
+### Musik
+Spiller nu, højttalere med egen lydstyrke, en samlet skyder for en gruppe og "Spil med her". Playlister fra Spotify og SoundCloud (senest spillet, favoritter, søgning) og radio. Party-tilstand viser to QR-koder: gæste-Wi-Fi og en til at vælge musik.
+
+![Musik](billeder/08-musik.jpg)
+
+### Vejr
+Temperatur og nedbør de næste 24 timer som graf, en 7-dagesprognose og detaljer.
+
+![Vejr](billeder/09-vejr.jpg)
+
+### Indkøb
+Indkøbsliste med et katalog på 357 varer i 15 kategorier og søgning. "Vi mangler" går direkte på listen. "Jeg ønsker" bliver et ønske, som en voksen godkender med PIN.
+
+![Indkøb](billeder/10-indkob.jpg)
+
+## Design og temaer
+
+- **Lyst og mørkt:** lyst om dagen, mørkt om aftenen styret af solen (`sun.sun`).
+- **Skrift:** Atkinson Hyperlegible Next, fordi I og l ikke ligner hinanden. Tal står i en anden skrift uden nul med streg.
+- **Personfarver** går igen i prikker, knapper, ✓-bokse og personsider.
+- **Sæson:** juletema 1.–27. december og nytårstema 28. december–1. januar med nedtælling. Sneen er statisk og dæmpet.
+- **Mobil:** under 600 px bliver alt én kolonne.
+
+<img src="billeder/11-mobil-forside.jpg" alt="Forsiden på mobil" width="320">
+
+## Automationer og scripts
+
+| Navn | Hvad den gør |
+| --- | --- |
+| Opvask når strømmen er billigst | Finder det billigste vindue inden for 12 timer ud fra timepriser og programmets varighed og sætter udskudt start. |
+| Vask billigst / annullér | Det samme for vaskemaskinen. |
+| Skema ikke opdateret | Push til en voksen, hvis skoleskemaet ikke er opdateret i 2 timer. |
+| Besked når barnet går fra skole | Push, når Aula melder "gået" i samværsperioder. |
+| Lys ved solnedgang | Lys tænder ved solnedgang og dæmpes langsomt ud om aftenen. |
+| Lys når man kommer hjem | Lamper udenfor tænder, når en voksen kommer hjem efter mørkets frembrud. |
+| Vask færdig / elbil færdig | Push, når vaskemaskinen eller opladningen er færdig. |
+
+## Sikkerhed, drift og lærdomme
+
+- **Hemmeligheder holdes ude af koden.** Repoet er offentligt, så navne, fødselsdage, Wi-Fi-kode og PIN står kun i HA.
+- **Voksen-PIN er ikke sikkerhed.** Den holder børnene fra at bruge point eller godkende ønsker, men tavlen er logget ind som én bruger.
+- **AI med fuld adgang skal bekræftes.** Hver ændring og installation kræver et udtrykkeligt ja.
+- **Tavlen genindlæser selv** efter en ny version. Vent 5–6 minutter efter et push, før der installeres: GitHub cacher filer i 5 minutter.
+- **Forældede data markeres** med en grå "opdateret kl. ..."-markering.
+- **Integrationer ændrer sig.** En opdatering af Music Assistant gav højttalerne nye ID'er og fjernede grupperingen. Tavlen grupperer nu via HEOS.
+- **Donetick tillader kun én ansvarlig** pr. opgave, så fælles voksenopgaver vises som to personer via config.
+
+## Senere
+
+- Kort over plæneklipperens spor over haven.
+- 3D-visning af huset under Hjemmet.
+- Kiosk-genstart og natdæmpning, når vægskærmen er købt.
+- "Tag den" som reservation, der udløber efter 24 timer.
