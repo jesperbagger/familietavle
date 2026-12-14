@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.55.0";
+const FT_VERSION = "1.56.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -1839,15 +1839,41 @@ class Familietavle extends HTMLElement {
     return `<span class="wlogo" style="background:${esc(w.color)};${size ? `width:${size}px;height:${size}px;--mdc-icon-size:${Math.round(size * 0.62)}px` : ""}"><ha-icon icon="${esc(w.icon)}"></ha-icon></span>`;
   }
 
+  // v1.56: dagens citat i toppen vises kun, hvis det kan stå pænt på højst to linjer ved siden af chipsene.
+  _fitTop() {
+    const h = this.shadowRoot && this.shadowRoot.querySelector("header.top");
+    if (!h) return;
+    // Er der ikke plads til chipsene på én linje, rykkes de ned på en linje for sig selv.
+    h.classList.remove("hwrap");
+    const row = h.querySelector(".bannerrow");
+    if (row && getComputedStyle(row).display === "flex") {
+      const need = [...row.children].filter((c) => !c.classList.contains("bquote")).reduce((a, c) => a + c.offsetWidth + 12, 0);
+      if (need > row.clientWidth + 12) h.classList.add("hwrap");
+    }
+    const q = h.querySelector(".bquote");
+    if (!q || h.classList.contains("hwrap")) return;
+    q.classList.remove("qoff");
+    const t = q.querySelector(".qline");
+    if (!t) return;
+    if (t.clientWidth < 240 || t.scrollHeight > t.clientHeight + 2) q.classList.add("qoff");
+  }
+
   _wasteBanner(today) {
     const w = this._config.waste;
     if (!w) return "";
     const n = w.days_before ?? 2;
     const words = ["i dag", "i morgen", "i overmorgen"];
     let html = "";
-    for (let i = 0; i <= n; i++)
-      for (const e of this._wasteOn(addDays(today, i)))
-        html += `<div class="wchip">${this._wasteIcon(e, 40)}<div><b>${esc(e.title)}</b><span>tømmes ${words[i] || `om ${i} dage`}</span></div></div>`;
+    // v1.56: flere tømninger samme dag samles i én chip, så toppen ikke fyldes op.
+    for (let i = 0; i <= n; i++) {
+      const list = this._wasteOn(addDays(today, i));
+      if (!list.length) continue;
+      const when = words[i] || `om ${i} dage`;
+      const icons = `<span class="wicons">${list.map((e) => this._wasteIcon(e, 40)).join("")}</span>`;
+      html += list.length === 1
+        ? `<div class="wchip">${icons}<div><b>${esc(list[0].title)}</b><span>tømmes ${when}</span></div></div>`
+        : `<div class="wchip">${icons}<div><b>Tømning ${when}</b><span>${list.map((e) => esc(e.title)).join(" · ")}</span></div></div>`;
+    }
     return html;
   }
 
@@ -3961,7 +3987,7 @@ class Familietavle extends HTMLElement {
       ? `<div class="banner"><ha-icon icon="${celebrations[0].kind === "birthday" ? "mdi:cake-variant" : "mdi:flag-variant"}"></ha-icon>
           <div>${celebrations.map((e) => `<div>${esc(e.title)}</div>`).join("")}</div></div>`
       : this._quoteCfg() && this._quoteOf(today)
-      ? `<div class="banner quiet bquote"><ha-icon icon="mdi:format-quote-open"></ha-icon><div>${esc(this._quoteOf(today))}</div></div>`
+      ? `<div class="banner quiet bquote"><ha-icon icon="mdi:format-quote-open"></ha-icon><div class="qline">${esc(this._quoteOf(today))}</div></div>`
       : `<div class="banner quiet">${esc(this._config.title)}</div>`;
     const wasteB = this._wasteBanner(today);
 
@@ -4146,6 +4172,8 @@ class Familietavle extends HTMLElement {
       if (Math.abs(window.scrollY - winY) > 2) window.scrollTo(0, winY);
     }
     this._renderedPage = this._page || null;
+    if (!this._fitBound) { this._fitBound = true; window.addEventListener("resize", () => this._fitTop()); }
+    requestAnimationFrame(() => this._fitTop());
     this.shadowRoot.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => this._openPage(b.getAttribute("data-page"))));
     if (isHouse) this._bindHouse();
     if (isMusic) this._bindMusic();
@@ -5386,6 +5414,41 @@ main.musicmain .col > .card.grow { flex:1 0 auto; }
 .wrap.ny header.top { position:relative; border-top:3px solid #d9b45a; }
 .wrap.ny .cdchip .cdico { background:color-mix(in srgb, #d9b45a 22%, var(--card)); }
 
+
+/* v1.56: ryddeligere top: ens chips, ingen ombrydning, citat på maks. to linjer, lyskæde der går hele vejen. */
+header.top .bannerrow { justify-content:flex-end; gap:12px; }
+header.top .bannerrow .banner.bquote { flex:1 1 auto; min-width:0; justify-content:flex-start; font-size:18px; line-height:1.25; padding-right:8px; }
+header.top .bannerrow .banner.bquote ha-icon { --mdc-icon-size:26px; }
+.bquote .qline { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; min-width:0; }
+header.top .bannerrow .banner.bquote.qoff { visibility:hidden; }
+header.top .tquick { margin-left:0; gap:12px; }
+header.top .wchip, header.top .qchip-top { flex:none; height:60px; box-sizing:border-box; padding:0 16px 0 10px; gap:12px; border-radius:16px; background:var(--soft); border:1px solid var(--line); display:flex; align-items:center; }
+header.top .wchip > div, header.top .qchip-top > div { min-width:0; white-space:nowrap; }
+header.top .wchip b, header.top .qchip-top b { display:block; font:800 20px/1.15 var(--hfont); white-space:nowrap; }
+header.top .wchip b { color:var(--text); }
+header.top .wchip span:not(.cdico):not(.cdlage):not(.wicons), header.top .qchip-top > div > span { display:block; font-size:13px; line-height:1.3; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:230px; }
+header.top .cdchip .cdico, header.top .qchip-top > ha-icon { width:40px; height:40px; flex:0 0 40px; border-radius:12px; display:flex; align-items:center; justify-content:center; background:var(--card); font-size:24px; }
+header.top .qchip-top > ha-icon { --mdc-icon-size:26px; }
+.wicons { display:flex; flex:none; align-items:center; gap:4px; }
+.wicons img.wimg, .wicons .wlogo { width:40px !important; height:40px !important; min-width:40px; max-width:none; flex:0 0 40px; object-fit:cover; display:block; margin:0; border-radius:11px; box-sizing:border-box; }
+.wrap.xmas header.top::after { left:30px; right:30px; top:0; height:22px; opacity:1;
+  background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='96' height='22'><path d='M0 2 Q24 13 48 2 T96 2' fill='none' stroke='%23234d2c' stroke-width='2.2' stroke-linecap='round'/><g stroke='%232c5f37' stroke-width='1.2'><path d='M24 7.6v2.4M72 7.6v2.4'/></g><rect x='21.5' y='9' width='5' height='3' rx='1' fill='%23586b5c'/><rect x='69.5' y='9' width='5' height='3' rx='1' fill='%23586b5c'/><ellipse cx='24' cy='16' rx='4' ry='5.2' fill='%23d23a3f'/><ellipse cx='72' cy='16' rx='4' ry='5.2' fill='%23e3ae3c'/><ellipse cx='22.6' cy='14.3' rx='1.1' ry='1.7' fill='%23fff' fill-opacity='.55'/><ellipse cx='70.6' cy='14.3' rx='1.1' ry='1.7' fill='%23fff' fill-opacity='.55'/></svg>") repeat-x left top / 96px 22px; background-repeat:round no-repeat; }
+.wrap.xmas header.top { padding-top:24px; }
+.wrap.xmas.dark header.top::after { filter:brightness(1.25); }
+@media (max-width: 1500px) { header.top .bannerrow .banner.bquote { font-size:16px; } header.top .wchip span:not(.cdico):not(.cdlage):not(.wicons), header.top .qchip-top > div > span { max-width:170px; } }
+header.top.hwrap { flex-wrap:wrap; row-gap:12px; }
+header.top.hwrap .bannerrow { order:3; flex:1 1 100%; justify-content:flex-start; flex-wrap:wrap; }
+header.top.hwrap .tquick { margin-left:auto; }
+header.top.hwrap .bannerrow .banner.bquote { display:none; }
+@media (max-width: 600px) {
+  header.top .bannerrow, header.top.hwrap .bannerrow { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  header.top .tquick, header.top.hwrap .tquick { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:0; }
+  header.top .wchip, header.top .qchip-top { width:auto; min-width:0; padding:0 10px 0 8px; gap:10px; }
+  header.top .bannerrow .wchip:has(.wicons > :nth-child(2)) { grid-column:1 / -1; }
+  header.top .bannerrow .banner { grid-column:1 / -1; }
+  header.top .wchip span:not(.cdico):not(.cdlage):not(.wicons), header.top .qchip-top > div > span { max-width:none; }
+  header.top .wchip b, header.top .qchip-top b { font-size:18px; overflow:hidden; text-overflow:ellipsis; }
+}
 `;
 
 if (!customElements.get("familie-tavle")) customElements.define("familie-tavle", Familietavle);
