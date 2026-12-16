@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.59.1";
+const FT_VERSION = "1.59.2";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -1073,21 +1073,24 @@ class Familietavle extends HTMLElement {
     const wu = (ws && ws.attributes.wind_speed_unit) || "m/s";
     const dly = (this._forecast || []).find((f) => sameDay(new Date(f.datetime), day));
     const n1 = (v) => String(Math.round(v * 10) / 10).replace(".", ",");
+    // v1.59.2: alt vejr for i morgen på én linje: dagens vejr · Kl. 7–8: vejrtype · UV/solcreme.
+    this._subscribeHourly();
+    const fc = this._hourly || [];
+    const parts = [];
     if (dly) {
-      const parts = [WEATHER_TEXT[dly.condition] || ""];
+      parts.push(WEATHER_TEXT[dly.condition] || "");
       if (dly.temperature != null) parts.push(dly.templow != null ? `${Math.round(dly.templow)}–${Math.round(dly.temperature)}°` : `${Math.round(dly.temperature)}°`);
       if (dly.precipitation) parts.push(`${n1(dly.precipitation)} mm${dly.precipitation_probability != null ? ` (${Math.round(dly.precipitation_probability)} %)` : ""}`);
       const ms = this._wMs(dly.wind_speed, wu); const gust = this._wMs(dly.wind_gust_speed, wu);
       if (ms != null) parts.push(`vind ${Math.round(ms)}${gust != null && gust > ms + 2 ? ` (stød ${Math.round(gust)})` : ""} m/s`);
-      out.push(`<span class="tmchip"><ha-icon icon="${WEATHER_ICON[dly.condition] || "mdi:weather-cloudy"}"></ha-icon>${parts.filter(Boolean).join(" · ")}</span>`);
     }
-    this._subscribeHourly();
-    const fc = this._hourly || [];
+    const morning = fc.find((f) => { const d = new Date(f.datetime); return sameDay(d, day) && d.getHours() >= 7; });
+    if (morning && WEATHER_TEXT[morning.condition]) parts.push(`Kl. 7–8: ${WEATHER_TEXT[morning.condition].toLowerCase()}`);
     const uvs = [dly && dly.uv_index, ...fc.filter((f) => sameDay(new Date(f.datetime), day)).map((f) => f.uv_index)].filter((v) => v != null && !isNaN(v));
     const uv = uvs.length ? Math.max(...uvs) : null;
-    if (uv != null && uv >= 3) out.push(`<span class="tmchip uv"><ha-icon icon="mdi:weather-sunny-alert"></ha-icon>UV ${n1(uv)} · husk solcreme</span>`);
-    const morning = fc.find((f) => { const d = new Date(f.datetime); return sameDay(d, day) && d.getHours() >= 7; });
-    if (morning) out.push(`<span class="tmchip"><ha-icon icon="mdi:weather-partly-cloudy"></ha-icon>Kl. 7–8: ${Math.round(morning.temperature)}°${morning.precipitation ? ` · ${String(morning.precipitation).replace(".", ",")} mm` : ""}</span>`);
+    if (uv != null && uv >= 3) parts.push(`<b class="uvw">UV ${n1(uv)} · husk solcreme</b>`);
+    const txt = parts.filter(Boolean);
+    if (txt.length) out.push(`<span class="tmchip wx"><ha-icon icon="${WEATHER_ICON[(dly || morning || {}).condition] || "mdi:weather-cloudy"}"></ha-icon><span>${txt.join(" · ")}</span></span>`);
     return out.length ? `<div class="tmrow">${out.join("")}</div>` : "";
   }
 
@@ -5671,7 +5674,9 @@ main.musicmain .col > .card.grow { flex:1 0 auto; }
 .tmrow { display:flex; flex-wrap:wrap; gap:8px; margin:2px 0 10px; }
 .tmchip { display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:999px; background:var(--soft); font-weight:600; font-size:15px; --mdc-icon-size:18px; }
 .tmchip.waste { background:color-mix(in srgb, #3f9b3a 18%, transparent); }
-.tmchip.uv { background:color-mix(in srgb, #f2a900 26%, transparent); }
+.tmchip.wx { white-space:nowrap; max-width:100%; overflow:hidden; }
+.tmchip.wx > span { overflow:hidden; text-overflow:ellipsis; }
+.tmchip .uvw { color:#b77900; font-weight:700; }
 .card.tomorrow > .chead h2 { color:var(--val); }
 .pinmodal { text-align:center; }
 .pinlbl { margin-top:14px; font-weight:700; color:var(--muted); }
