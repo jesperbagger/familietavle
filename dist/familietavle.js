@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.58.0";
+const FT_VERSION = "1.59.1";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -941,7 +941,7 @@ class Familietavle extends HTMLElement {
       this._unsubHourly = this._hass.connection.subscribeMessage(
         (msg) => {
           this._hourly = msg.forecast || [];
-          if (this._page === "weather") this._render();
+          if (this._page === "weather" || !this._page || this._page === "home") this._render();
         },
         { type: "weather/subscribe_forecast", forecast_type: "hourly", entity_id: w }
       );
@@ -1067,8 +1067,25 @@ class Familietavle extends HTMLElement {
   _renderTomorrowExtras(day) {
     const out = [];
     for (const w of this._wasteOn(day)) out.push(`<span class="tmchip waste"><ha-icon icon="${esc(w.icon)}"></ha-icon>${esc(w.title)} tømmes · stil spanden ud i aften</span>`);
+    // v1.59: hele dagens vejr fra dagsprognosen + UV-advarsel (fra UV 3 anbefales solcreme).
+    this._subscribeWeather();
+    const ws = this._hass && this._hass.states[this._config.weather];
+    const wu = (ws && ws.attributes.wind_speed_unit) || "m/s";
+    const dly = (this._forecast || []).find((f) => sameDay(new Date(f.datetime), day));
+    const n1 = (v) => String(Math.round(v * 10) / 10).replace(".", ",");
+    if (dly) {
+      const parts = [WEATHER_TEXT[dly.condition] || ""];
+      if (dly.temperature != null) parts.push(dly.templow != null ? `${Math.round(dly.templow)}–${Math.round(dly.temperature)}°` : `${Math.round(dly.temperature)}°`);
+      if (dly.precipitation) parts.push(`${n1(dly.precipitation)} mm${dly.precipitation_probability != null ? ` (${Math.round(dly.precipitation_probability)} %)` : ""}`);
+      const ms = this._wMs(dly.wind_speed, wu); const gust = this._wMs(dly.wind_gust_speed, wu);
+      if (ms != null) parts.push(`vind ${Math.round(ms)}${gust != null && gust > ms + 2 ? ` (stød ${Math.round(gust)})` : ""} m/s`);
+      out.push(`<span class="tmchip"><ha-icon icon="${WEATHER_ICON[dly.condition] || "mdi:weather-cloudy"}"></ha-icon>${parts.filter(Boolean).join(" · ")}</span>`);
+    }
     this._subscribeHourly();
     const fc = this._hourly || [];
+    const uvs = [dly && dly.uv_index, ...fc.filter((f) => sameDay(new Date(f.datetime), day)).map((f) => f.uv_index)].filter((v) => v != null && !isNaN(v));
+    const uv = uvs.length ? Math.max(...uvs) : null;
+    if (uv != null && uv >= 3) out.push(`<span class="tmchip uv"><ha-icon icon="mdi:weather-sunny-alert"></ha-icon>UV ${n1(uv)} · husk solcreme</span>`);
     const morning = fc.find((f) => { const d = new Date(f.datetime); return sameDay(d, day) && d.getHours() >= 7; });
     if (morning) out.push(`<span class="tmchip"><ha-icon icon="mdi:weather-partly-cloudy"></ha-icon>Kl. 7–8: ${Math.round(morning.temperature)}°${morning.precipitation ? ` · ${String(morning.precipitation).replace(".", ",")} mm` : ""}</span>`);
     return out.length ? `<div class="tmrow">${out.join("")}</div>` : "";
@@ -2257,6 +2274,7 @@ class Familietavle extends HTMLElement {
     const charging = this._isCharging(c);
     if (soc == null && c.status && /waiting|empty_snapshots/i.test(this._st(c.status)?.state || ""))
       return `<button class="qchip-top" data-page="energy"><ha-icon icon="mdi:car-side"></ha-icon><div><b>–</b><span>${esc(c.name || "Bil")} · venter på data</span></div></button>`;
+    if (soc == null) return ""; // v1.59: skjul chippen når batteriet er utilgængeligt (ingen "– %").
     return `<button class="qchip-top" data-page="energy"><ha-icon icon="${charging ? "mdi:car-electric" : "mdi:car-side"}"></ha-icon>
       <div><b>${soc ?? "–"} %</b><span>${esc(c.name || "Bil")}${range != null ? ` · ${Math.round(range)} km` : ""}${charging ? " · lader" : ""}</span></div></button>`;
   }
@@ -5653,6 +5671,7 @@ main.musicmain .col > .card.grow { flex:1 0 auto; }
 .tmrow { display:flex; flex-wrap:wrap; gap:8px; margin:2px 0 10px; }
 .tmchip { display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:999px; background:var(--soft); font-weight:600; font-size:15px; --mdc-icon-size:18px; }
 .tmchip.waste { background:color-mix(in srgb, #3f9b3a 18%, transparent); }
+.tmchip.uv { background:color-mix(in srgb, #f2a900 26%, transparent); }
 .card.tomorrow > .chead h2 { color:var(--val); }
 .pinmodal { text-align:center; }
 .pinlbl { margin-top:14px; font-weight:700; color:var(--muted); }
@@ -5703,7 +5722,7 @@ header.top .qchip-top > ha-icon { --mdc-icon-size:26px; }
 .wicons { display:flex; flex:none; align-items:center; gap:4px; }
 .wicons img.wimg, .wicons .wlogo { width:40px !important; height:40px !important; min-width:40px; max-width:none; flex:0 0 40px; object-fit:cover; display:block; margin:0; border-radius:11px; box-sizing:border-box; }
 .wrap.xmas header.top::after { left:30px; right:30px; top:0; height:22px; opacity:1;
-  background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='96' height='22'><path d='M0 2 Q24 13 48 2 T96 2' fill='none' stroke='%23234d2c' stroke-width='2.2' stroke-linecap='round'/><g stroke='%232c5f37' stroke-width='1.2'><path d='M24 7.6v2.4M72 7.6v2.4'/></g><rect x='21.5' y='9' width='5' height='3' rx='1' fill='%23586b5c'/><rect x='69.5' y='9' width='5' height='3' rx='1' fill='%23586b5c'/><ellipse cx='24' cy='16' rx='4' ry='5.2' fill='%23d23a3f'/><ellipse cx='72' cy='16' rx='4' ry='5.2' fill='%23e3ae3c'/><ellipse cx='22.6' cy='14.3' rx='1.1' ry='1.7' fill='%23fff' fill-opacity='.55'/><ellipse cx='70.6' cy='14.3' rx='1.1' ry='1.7' fill='%23fff' fill-opacity='.55'/></svg>") repeat-x left top / 96px 22px; background-repeat:round no-repeat; }
+  background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='96' height='22'><path d='M0 2 Q24 13 48 2 Q72 13 96 2' fill='none' stroke='%23234d2c' stroke-width='2.2' stroke-linecap='round'/><g stroke='%232c5f37' stroke-width='1.2'><path d='M24 7.6v2.4M72 7.6v2.4'/></g><rect x='21.5' y='9' width='5' height='3' rx='1' fill='%23586b5c'/><rect x='69.5' y='9' width='5' height='3' rx='1' fill='%23586b5c'/><ellipse cx='24' cy='16' rx='4' ry='5.2' fill='%23d23a3f'/><ellipse cx='72' cy='16' rx='4' ry='5.2' fill='%23e3ae3c'/><ellipse cx='22.6' cy='14.3' rx='1.1' ry='1.7' fill='%23fff' fill-opacity='.55'/><ellipse cx='70.6' cy='14.3' rx='1.1' ry='1.7' fill='%23fff' fill-opacity='.55'/></svg>") repeat-x left top / 96px 22px; background-repeat:round no-repeat; }
 .wrap.xmas header.top { padding-top:24px; }
 .wrap.xmas.dark header.top::after { filter:brightness(1.25); }
 @media (max-width: 1500px) { header.top .bannerrow .banner.bquote { font-size:16px; } header.top .wchip span:not(.cdico):not(.cdlage):not(.wicons), header.top .qchip-top > div > span { max-width:170px; } }
