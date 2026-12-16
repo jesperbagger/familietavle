@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.57.0";
+const FT_VERSION = "1.58.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -326,6 +326,7 @@ class Familietavle extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._kbHide();
     clearInterval(this._clock);
     clearInterval(this._sec);
     clearInterval(this._refresh);
@@ -1759,6 +1760,267 @@ class Familietavle extends HTMLElement {
       } catch (e) {}
       window.scrollTo(0, 0);
     }
+  }
+
+  /* ---------- v1.58: skærmtastatur til touchskærm uden tastatur ---------- */
+  // keyboard: true = altid, false = aldrig, ellers (standard) pr. skærm: slås til i den skjulte skærm-menu
+  // eller med ?ft_keyboard=1 i adressen. Valget gemmes i browseren på den skærm.
+  _kbOn() {
+    const c = this._config.keyboard;
+    if (c === true || c === false) return c;
+    try {
+      const m = /[?&]ft_keyboard=([01])/.exec(location.search);
+      if (m) localStorage.setItem("ft_keyboard", m[1]);
+      return localStorage.getItem("ft_keyboard") === "1";
+    } catch (e) {
+      return false;
+    }
+  }
+
+  _kbSet(on) {
+    try { localStorage.setItem("ft_keyboard", on ? "1" : "0"); } catch (e) {}
+    if (!on) this._kbHide();
+  }
+
+  _kbIsText(el) {
+    return !!el && el.id && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && /^(text|search)$/.test(el.type)));
+  }
+
+  _kbAfterRender() {
+    const root = this.shadowRoot;
+    if (!this._kbBound) {
+      this._kbBound = true;
+      root.addEventListener("focusin", (e) => { if (this._kbOn() && this._kbIsText(e.target)) this._kbShow(e.target.id); });
+      root.addEventListener("pointerdown", (e) => {
+        const t = e.composedPath()[0];
+        if (this._kbOn() && this._kbIsText(t)) this._kbShow(t.id);
+      });
+      root.addEventListener("focusout", () => {
+        clearTimeout(this._kbOutT);
+        this._kbOutT = setTimeout(() => { if (!this._kbIsText(this.shadowRoot.activeElement)) this._kbHide(); }, 150);
+      });
+    }
+    if (!this._kbOn()) return this._kbHide();
+    // Undertryk et eventuelt indbygget skærmtastatur, så der ikke kommer to.
+    root.querySelectorAll("input[type=text], input[type=search], textarea").forEach((el) => el.setAttribute("inputmode", "none"));
+    if (this._kbEl && this._kbEl.isConnected && !this._kbIsText(root.activeElement) && !root.getElementById(this._kbTarget)) this._kbHide();
+  }
+
+  _kbShow(id) {
+    this._kbTarget = id;
+    if (!this._kbEl || !this._kbEl.isConnected) this._kbBuild();
+    this._kbEl.style.display = "block";
+    this._kbShift = !(this._kbField() || {}).value;
+    this._kbDraw();
+    const h = this._kbEl.offsetHeight || 320;
+    const w = this.shadowRoot.querySelector(".wrap");
+    this._kbVisible = true;
+    this._kbH = h;
+    if (w) { w.classList.add("kbopen"); w.style.setProperty("--kbh", h + "px"); }
+    const f = this._kbField();
+    if (f) {
+      const r = f.getBoundingClientRect();
+      if (r.bottom > innerHeight - h - 10) f.scrollIntoView({ block: "center" });
+    }
+  }
+
+  _kbHide() {
+    this._kbVisible = false;
+    if (this._kbEl) this._kbEl.style.display = "none";
+    const w = this.shadowRoot && this.shadowRoot.querySelector(".wrap");
+    if (w) w.classList.remove("kbopen");
+  }
+
+  _kbField() {
+    return this._kbTarget ? this.shadowRoot.getElementById(this._kbTarget) : null;
+  }
+
+  _kbBuild() {
+    const host = document.createElement("div");
+    host.setAttribute("data-familietavle-keyboard", "");
+    host.style.cssText = "position:fixed;left:0;right:0;bottom:0;z-index:2147483000;display:none;";
+    const sr = host.attachShadow({ mode: "open" });
+    sr.innerHTML = `<style>${KB_STYLE}</style><div class="kb" part="kb"></div>`;
+    document.body.appendChild(host);
+    this._kbEl = host;
+    const kb = sr.querySelector(".kb");
+    // pointerdown + preventDefault: fokus bliver i tekstfeltet, og tasten reagerer med det samme.
+    kb.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      const b = e.composedPath().find((x) => x.dataset && x.dataset.k != null);
+      if (!b) return;
+      b.classList.add("down");
+      const k = b.dataset.k;
+      this._kbPress(k);
+      if (k === "back") {
+        clearTimeout(this._kbRep);
+        const rep = () => { this._kbPress("back"); this._kbRep = setTimeout(rep, 70); };
+        this._kbRep = setTimeout(rep, 450);
+      }
+    });
+    const up = () => {
+      clearTimeout(this._kbRep);
+      kb.querySelectorAll(".down").forEach((x) => x.classList.remove("down"));
+    };
+    kb.addEventListener("pointerup", up);
+    kb.addEventListener("pointercancel", up);
+    kb.addEventListener("pointerleave", up);
+    kb.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
+
+  _kbDraw() {
+    const kb = this._kbEl.shadowRoot.querySelector(".kb");
+    const sym = this._kbSym;
+    const up = this._kbShift;
+    const digits = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "back"];
+    const rows = sym
+      ? [digits, ["!", "?", "@", "#", "&", "/", "(", ")", "=", "+", "*"], [":", ";", '"', "'", "%", "€", "<", ">", "_", "~", "°"], ["abc", "hide", "space", "enter"]]
+      : [digits, ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "å"], ["a", "s", "d", "f", "g", "h", "j", "k", "l", "æ", "ø"], ["shift", "z", "x", "c", "v", "b", "n", "m", ",", ".", "-"], ["sym", "hide", "space", "enter"]];
+    const lab = { back: "⌫", shift: "⇧", sym: "?!#", abc: "abc", hide: "⌄ Skjul", space: "mellemrum", enter: "OK" };
+    kb.innerHTML = rows
+      .map((r) => `<div class="row">${r.map((k) => {
+        const txt = lab[k] || (up && k.length === 1 ? k.toUpperCase() : k);
+        const cls = k.length > 1 ? ` w-${k}${k === "shift" && up ? " on" : ""}` : "";
+        return `<button type="button" class="key${cls}" data-k="${esc(k)}">${esc(txt)}</button>`;
+      }).join("")}</div>`)
+      .join("");
+  }
+
+  _kbPress(k) {
+    this._armReturn();
+    if (k === "hide") {
+      const f = this._kbField();
+      this._kbHide();
+      if (f) f.blur();
+      return;
+    }
+    if (k === "shift") { this._kbShift = !this._kbShift; return this._kbDraw(); }
+    if (k === "sym" || k === "abc") { this._kbSym = k === "sym"; return this._kbDraw(); }
+    let t = this._kbField();
+    if (!t) return this._kbHide();
+    if (this.shadowRoot.activeElement !== t) t.focus();
+    if (k === "enter") {
+      t.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+      return;
+    }
+    const v = t.value;
+    let s = t.selectionStart ?? v.length;
+    const e = t.selectionEnd ?? v.length;
+    let ins = k === "space" ? " " : k;
+    if (k === "back") {
+      if (s === e && s > 0) s--;
+      ins = "";
+    } else if (this._kbShift && !this._kbSym) ins = ins.toUpperCase();
+    const max = t.maxLength > 0 ? t.maxLength : Infinity;
+    if (ins && v.length - (e - s) + ins.length > max) return;
+    t.value = v.slice(0, s) + ins + v.slice(e);
+    const pos = s + ins.length;
+    try { t.setSelectionRange(pos, pos); } catch (x) {}
+    t.dispatchEvent(new Event("input", { bubbles: true }));
+    // Stort bogstav efter tom tekst og efter ". ", "! " og "? ".
+    const nv = (this._kbField() || t).value.slice(0, pos);
+    const auto = !nv || /[.!?]\s$/.test(nv);
+    if (k.length === 1 || k === "space" || k === "back") {
+      const want = auto && !this._kbSym;
+      if (want !== this._kbShift) { this._kbShift = want; this._kbDraw(); }
+    }
+    // Kortet kan have tegnet feltet om: sørg for at fokus er i det nye felt.
+    t = this._kbField();
+    if (t && this.shadowRoot.activeElement !== t) t.focus();
+  }
+
+  /* ---------- v1.58: skjult skærm-menu (hold fingeren på uret i 3 sekunder) ---------- */
+  _bindAdmin() {
+    const root = this.shadowRoot;
+    if (!this._admWin) {
+      this._admWin = true;
+      const stop = () => clearTimeout(this._admT);
+      window.addEventListener("pointerup", stop);
+      window.addEventListener("pointercancel", stop);
+    }
+    root.querySelectorAll("#clock").forEach((el) => {
+      el.addEventListener("pointerdown", () => {
+        clearTimeout(this._admT);
+        this._admT = setTimeout(() => this._adminAsk(), Number(this._config.admin_hold_seconds || 3) * 1000);
+      });
+      el.addEventListener("contextmenu", (e) => e.preventDefault());
+    });
+    const ov = root.querySelector("[data-admclose]");
+    if (!ov) return;
+    const close = () => { this._admin = false; this._admMsg = ""; this._render(); };
+    ov.addEventListener("click", (e) => { if (e.target === ov) close(); });
+    root.querySelectorAll("[data-admx]").forEach((b) => b.addEventListener("click", close));
+    root.querySelectorAll("[data-adm]").forEach((b) => b.addEventListener("click", () => this._adminDo(b.getAttribute("data-adm"))));
+  }
+
+  _adminAsk() {
+    if (this._admin) return;
+    const open = () => { this._admin = true; this._admMsg = ""; this._render(); };
+    if (!this._config.adult_pin) return open();
+    this._confirm = { pin: true, confirm: "Skærm-menu", run: open };
+    this._render();
+  }
+
+  _kioskCfg() {
+    return this._config.kiosk || {};
+  }
+
+  _renderAdmin() {
+    const k = this._kioskCfg();
+    const kb = this._kbOn();
+    const kbFixed = this._config.keyboard === true || this._config.keyboard === false;
+    const btn = (act, icon, txt, sub, cls) => `<button class="admbtn ${cls || ""}" data-adm="${act}"><ha-icon icon="${icon}"></ha-icon><span><b>${txt}</b>${sub ? `<small>${sub}</small>` : ""}</span></button>`;
+    const rows = [
+      btn("reload", "mdi:refresh", "Genindlæs tavlen", "Henter siden på ny"),
+      kbFixed ? "" : btn("kb", kb ? "mdi:keyboard-off-outline" : "mdi:keyboard-outline", kb ? "Slå skærmtastatur fra" : "Slå skærmtastatur til", "Gælder kun denne skærm"),
+      btn("ha", "mdi:application-cog-outline", "Vis Home Assistants menuer", "Til at redigere dashboardet"),
+      k.exit ? btn("exit", "mdi:exit-to-app", "Afslut kiosk", "Lukker browseren, så skrivebordet kommer frem") : "",
+      k.start ? btn("start", "mdi:play-circle-outline", "Start kiosk igen", "Åbner tavlen på skærmen igen") : "",
+      k.reboot ? btn("reboot", "mdi:restart", "Genstart skærmen", "", "warn") : "",
+      k.poweroff ? btn("poweroff", "mdi:power", "Sluk skærmen", "Tænd igen med knappen på computeren", "warn") : "",
+    ].join("");
+    const hint = k.exit || k.reboot || k.poweroff ? "" : `<div class="admhint">Afslut kiosk, genstart og sluk vises, når <code>kiosk:</code> er sat op i dashboardets konfiguration.</div>`;
+    return `<div class="overlay" data-admclose><div class="modal admmodal" role="dialog" aria-modal="true" aria-label="Skærm-menu">
+      <div class="mhead"><h2>Skærm-menu</h2><button class="x" data-admx aria-label="Luk">×</button></div>
+      <div class="admgrid">${rows}</div>
+      ${hint}
+      ${this._admMsg ? `<div class="admmsg">${esc(this._admMsg)}</div>` : ""}
+      <div class="foot">Familietavle v${FT_VERSION}</div>
+    </div></div>`;
+  }
+
+  _adminDo(act) {
+    const k = this._kioskCfg();
+    if (act === "reload") return location.reload();
+    if (act === "kb") {
+      this._kbSet(!this._kbOn());
+      this._admMsg = this._kbOn() ? "Skærmtastaturet er slået til på denne skærm." : "Skærmtastaturet er slået fra på denne skærm.";
+      return this._render();
+    }
+    if (act === "ha") {
+      location.href = location.pathname + "?disable_km";
+      return;
+    }
+    const svc = k[act];
+    if (!svc) return;
+    const run = async () => {
+      const [d, s] = String(svc).split(".");
+      this._admin = true;
+      this._admMsg = "Sender …";
+      this._render();
+      try {
+        await this._hass.callService(d, s, k.data || {});
+        this._admMsg = act === "exit" ? "Kiosk lukkes." : act === "start" ? "Tavlen startes på skærmen." : act === "reboot" ? "Skærmen genstarter." : "Skærmen slukker.";
+      } catch (e) {
+        this._admMsg = `Det lykkedes ikke: ${e && e.message ? e.message : e}`;
+      }
+      this._render();
+    };
+    if (act === "start") return run();
+    const q = { exit: "Afslut kiosk? Skrivebordet kommer frem, og tavlen er væk, til den startes igen.", reboot: "Genstart skærmen?", poweroff: "Sluk skærmen? Den tændes igen med knappen på computeren." }[act];
+    this._admin = false;
+    this._confirm = { confirm: q, run };
+    this._render();
   }
 
   _armReturn() {
@@ -4084,7 +4346,7 @@ class Familietavle extends HTMLElement {
 
     this.shadowRoot.innerHTML = `
       <style>${STYLE}</style>
-      <div class="wrap ${dark ? "dark" : "light"} ${this._config.font === "classic" ? "classic" : ""} ${this._config.style === "flat" ? "" : "glow"} ${!isCal && !isSub && !pageP ? this._season(now) : ""}">
+      <div ${this._kbVisible ? `style="--kbh:${this._kbH || 330}px" ` : ""}class="wrap ${this._kbVisible ? "kbopen" : ""} ${dark ? "dark" : "light"} ${this._config.font === "classic" ? "classic" : ""} ${this._config.style === "flat" ? "" : "glow"} ${!isCal && !isSub && !pageP ? this._season(now) : ""}">
         <header class="${!isCal && !isSub && !pageP ? "top" : ""}"${pageP ? ` style="--pc:${pageP.color}"` : ""}>
           ${headerLeft}
           ${isCal || isSub ? "" : pageP ? banner : `<div class="bannerrow">${banner}${this._countdowns(now)}${wasteB}</div>`}
@@ -4100,6 +4362,7 @@ class Familietavle extends HTMLElement {
         ${this._chPick ? this._renderChPick() : ""}
         ${pageP && this._rwOpen === pageP.key ? `<div class="overlay" data-rwclose style="--pc:${pageP.color}"><div class="modal rwmodal" role="dialog" aria-modal="true">${this._renderRewards(pageP.key)}<button class="mini" data-rwclosebtn>Luk</button></div></div>` : ""}
         ${this._ciw ? this._renderCiWizard() : ""}
+        ${this._admin ? this._renderAdmin() : ""}
         ${this._confirm ? this._renderConfirm() : ""}
       </div>`;
 
@@ -4226,6 +4489,8 @@ class Familietavle extends HTMLElement {
     if (pageP) this.shadowRoot.querySelectorAll(".cicard [data-ci]").forEach((b) => b.addEventListener("click", () => this._ciToggle(pageP.key, b.getAttribute("data-ci"))));
     this._bindChores(pageP ? pageP.key : null);
     if (this._confirm) this._bindConfirm();
+    this._bindAdmin();
+    this._kbAfterRender();
   }
 
   _bindShopping(keepVal, keepFocus) {
@@ -5455,6 +5720,35 @@ header.top.hwrap .bannerrow .banner.bquote { display:none; }
   header.top .wchip span:not(.cdico):not(.cdlage):not(.wicons), header.top .qchip-top > div > span { max-width:none; }
   header.top .wchip b, header.top .qchip-top b { font-size:18px; overflow:hidden; text-overflow:ellipsis; }
 }
+/* v1.58: skærm-menu og plads til skærmtastaturet */
+.wrap.kbopen .overlay { padding-bottom:var(--kbh, 330px); }
+.wrap.kbopen .modal { max-height:calc(100vh - var(--kbh, 330px) - 24px); }
+.admmodal { width:min(560px, 94vw); }
+#clock { user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+.admgrid { display:grid; gap:10px; }
+.admbtn { display:flex; align-items:center; gap:14px; width:100%; text-align:left; padding:14px 16px; border-radius:14px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:600 17px var(--bfont); cursor:pointer; }
+.admbtn ha-icon { --mdc-icon-size:28px; flex:0 0 auto; }
+.admbtn span { display:flex; flex-direction:column; gap:2px; }
+.admbtn small { font-weight:400; font-size:13px; color:var(--muted); }
+.admbtn.warn ha-icon { color:#d43c3c; }
+.admhint { margin-top:12px; font-size:13px; color:var(--muted); }
+.admhint code { font-size:12px; }
+.admmsg { margin-top:12px; padding:10px 12px; border-radius:12px; background:var(--accentbg); color:var(--text); font-size:15px; }
+`;
+
+// v1.58: skærmtastaturets eget udseende (ligger i sin egen shadow-DOM nederst på siden).
+const KB_STYLE = `
+:host { all:initial; }
+.kb { box-sizing:border-box; margin:0 auto; max-width:1180px; padding:10px 10px calc(10px + env(safe-area-inset-bottom)); background:rgba(22,26,30,.96); border-radius:18px 18px 0 0; box-shadow:0 -10px 40px rgba(0,0,0,.35); font-family:Inter,'Atkinson Hyperlegible Next',Barlow,system-ui,sans-serif; user-select:none; -webkit-user-select:none; touch-action:manipulation; }
+.row { display:flex; gap:7px; margin:7px 0; }
+.key { flex:1 1 0; min-width:0; height:clamp(48px, 7.2vh, 70px); border:0; border-radius:12px; background:#3a4048; color:#fff; font-family:inherit; font-weight:600; font-size:clamp(20px, 2.8vh, 28px); line-height:1; cursor:pointer; box-shadow:0 2px 0 rgba(0,0,0,.45); touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+.key.down { background:#5c6670; transform:translateY(1px); box-shadow:none; }
+.w-back, .w-shift, .w-sym, .w-abc, .w-hide { background:#2a2f35; font-size:clamp(15px, 2.1vh, 20px); }
+.w-shift.on { background:#e7b94c; color:#1d1b18; }
+.w-space { flex:5 1 0; }
+.w-enter { flex:1.6 1 0; background:#2f6fd6; }
+.w-enter.down { background:#4a86e8; }
+.w-hide { flex:1.4 1 0; }
 `;
 
 if (!customElements.get("familie-tavle")) customElements.define("familie-tavle", Familietavle);
