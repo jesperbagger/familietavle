@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.58.0";
+const FT_VERSION = "1.59.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -5703,7 +5703,7 @@ header.top .qchip-top > ha-icon { --mdc-icon-size:26px; }
 .wicons { display:flex; flex:none; align-items:center; gap:4px; }
 .wicons img.wimg, .wicons .wlogo { width:40px !important; height:40px !important; min-width:40px; max-width:none; flex:0 0 40px; object-fit:cover; display:block; margin:0; border-radius:11px; box-sizing:border-box; }
 .wrap.xmas header.top::after { left:30px; right:30px; top:0; height:22px; opacity:1;
-  background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='96' height='22'><path d='M0 2 Q24 13 48 2 T96 2' fill='none' stroke='%23234d2c' stroke-width='2.2' stroke-linecap='round'/><g stroke='%232c5f37' stroke-width='1.2'><path d='M24 7.6v2.4M72 7.6v2.4'/></g><rect x='21.5' y='9' width='5' height='3' rx='1' fill='%23586b5c'/><rect x='69.5' y='9' width='5' height='3' rx='1' fill='%23586b5c'/><ellipse cx='24' cy='16' rx='4' ry='5.2' fill='%23d23a3f'/><ellipse cx='72' cy='16' rx='4' ry='5.2' fill='%23e3ae3c'/><ellipse cx='22.6' cy='14.3' rx='1.1' ry='1.7' fill='%23fff' fill-opacity='.55'/><ellipse cx='70.6' cy='14.3' rx='1.1' ry='1.7' fill='%23fff' fill-opacity='.55'/></svg>") repeat-x left top / 96px 22px; background-repeat:round no-repeat; }
+  background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='96' height='22'><path d='M0 2 Q24 13 48 2 Q72 13 96 2' fill='none' stroke='%23234d2c' stroke-width='2.2' stroke-linecap='round'/><g stroke='%232c5f37' stroke-width='1.2'><path d='M24 7.6v2.4M72 7.6v2.4'/></g><rect x='21.5' y='9' width='5' height='3' rx='1' fill='%23586b5c'/><rect x='69.5' y='9' width='5' height='3' rx='1' fill='%23586b5c'/><ellipse cx='24' cy='16' rx='4' ry='5.2' fill='%23d23a3f'/><ellipse cx='72' cy='16' rx='4' ry='5.2' fill='%23e3ae3c'/><ellipse cx='22.6' cy='14.3' rx='1.1' ry='1.7' fill='%23fff' fill-opacity='.55'/><ellipse cx='70.6' cy='14.3' rx='1.1' ry='1.7' fill='%23fff' fill-opacity='.55'/></svg>") repeat-x left top / 96px 22px; background-repeat:round no-repeat; }
 .wrap.xmas header.top { padding-top:24px; }
 .wrap.xmas.dark header.top::after { filter:brightness(1.25); }
 @media (max-width: 1500px) { header.top .bannerrow .banner.bquote { font-size:16px; } header.top .wchip span:not(.cdico):not(.cdlage):not(.wicons), header.top .qchip-top > div > span { max-width:170px; } }
