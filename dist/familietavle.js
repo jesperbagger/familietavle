@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.59.3";
+const FT_VERSION = "1.60.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -2164,7 +2164,7 @@ class Familietavle extends HTMLElement {
   _energyEntities() {
     const e = this._config.energy || {};
     const u = e.usage || {};
-    return [e.price, u.day_total, u.year_total, ...this._cars().flatMap((c) => Object.values(c)), ...Object.values(e.charger || {}), ...Object.values(e.heat || {})].filter((x) => typeof x === "string" && x.includes("."));
+    return [e.price, u.day_total, u.year_total, ...this._cars().flatMap((c) => Object.values(c)), ...Object.values(e.charger || {}), ...Object.values((e.charger || {}).monta || {}), ...Object.values(e.heat || {})].filter((x) => typeof x === "string" && x.includes("."));
   }
 
   _num(id) {
@@ -2349,8 +2349,42 @@ class Familietavle extends HTMLElement {
         <span class="hico"><ha-icon icon="${charging ? "mdi:ev-station" : "mdi:ev-plug-type2"}"></ha-icon></span>
         <div class="htxt"><div class="hname">${esc(MODE[m] || (m || "–").replace(/_/g, " "))}</div><div class="hsub">${charging && kw != null ? `${kw.toFixed(1).replace(".", ",")} kW · ` : ""}Denne opladning ${sess != null ? sess.toFixed(1).replace(".", ",") : "–"} kWh</div></div>
       </div>
+      ${this._renderMonta(z.monta)}
       <div class="sub" style="margin-top:8px">Måler i alt: ${tot != null ? Math.round(tot).toLocaleString("da-DK") : "–"} kWh</div>
     </div>`;
+  }
+
+  // v1.60: start/stop af ladning via Monta-integrationen (nickknissen/hass-monta). Laderen styres af Monta (OCPP),
+  // så tavlen bruger Montas switch, aldrig laderens egen integration. Start og stop spørger altid først.
+  _renderMonta(mo) {
+    if (!mo || !mo.switch) return "";
+    const sw = this._st(mo.switch);
+    const st = mo.state ? this._st(mo.state)?.state : null;
+    const plug = mo.plug ? this._st(mo.plug)?.state : null;
+    const TXT = {
+      available: "Klar", busy: "Optaget", "busy-charging": "Lader", "busy-non-charging": "Tilsluttet, lader ikke",
+      "busy-scheduled": "Venter på planlagt ladning", "busy-non-released": "Færdig, kabel ikke frigivet", "busy-blocked": "Blokeret",
+      "busy-reserved": "Reserveret", passive: "Passiv", error: "Fejl", disconnected: "Offline", other: "Ukendt",
+    };
+    const unav = !sw || sw.state === "unavailable" || sw.state === "unknown" || st === "disconnected" || st === "error";
+    const open = sw && sw.state === "on";
+    const noCar = plug === "off";
+    let btn = "";
+    if (unav) btn = `<button class="hbtn" disabled>Monta svarer ikke</button>`;
+    else if (open)
+      btn = this._act(st === "busy-scheduled" ? "Annullér planlagt ladning" : "Stop ladning", () => this._montaSvc("turn_off", mo.switch),
+        st === "busy-scheduled" ? "Annullér den planlagte ladning? Bagefter kan du starte ladningen med det samme." : "Stop ladningen af bilen?");
+    else if (noCar) btn = `<button class="hbtn" disabled>Ingen bil tilsluttet</button>`;
+    else btn = this._act("Start ladning", () => this._montaSvc("turn_on", mo.switch), "Start ladning af bilen nu?", "go");
+    return `<div class="sub" style="margin-top:10px">Monta: ${esc(TXT[st] || (st || "–"))}${noCar ? " · ingen bil" : ""}</div>
+      <div class="hacts" style="margin-top:8px">${btn}</div>`;
+  }
+
+  _montaSvc(service, id) {
+    return this._hass.callService("switch", service, { entity_id: id }).catch((e) => {
+      console.warn("Familietavle: Monta", service, e);
+      this._toast(service === "turn_on" ? "Ladningen kunne ikke startes. Monta svarede: " + ((e && e.message) || e) : "Ladningen kunne ikke stoppes. Monta svarede: " + ((e && e.message) || e));
+    });
   }
 
   _extra() {
@@ -2469,6 +2503,7 @@ class Familietavle extends HTMLElement {
   }
 
   _renderEnergy() {
+    this._hActions = [];
     return `<section class="col">${this._renderPrice()}${this._renderUsage()}</section>
       <section class="col">${this._cars().map((c) => this._renderCar(c)).join("")}${this._renderCharger()}${this._renderHeat()}</section>`;
   }
@@ -4461,7 +4496,7 @@ class Familietavle extends HTMLElement {
     if (!this._fitBound) { this._fitBound = true; window.addEventListener("resize", () => this._fitTop()); }
     requestAnimationFrame(() => this._fitTop());
     this.shadowRoot.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => this._openPage(b.getAttribute("data-page"))));
-    if (isHouse) this._bindHouse();
+    if (isHouse || isEnergy) this._bindHouse(); // v1.60: Energi bruger samme knapper (Monta start/stop)
     if (isMusic) this._bindMusic();
     this.shadowRoot.querySelectorAll("[data-sk3d]").forEach((b) => b.addEventListener("click", () => { this._sk3Day = Number(b.getAttribute("data-sk3d")); this._render(); }));
     if (isYear) {
