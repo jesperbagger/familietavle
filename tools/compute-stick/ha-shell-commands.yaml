@@ -1,0 +1,7 @@
+# Indsæt i configuration.yaml i Home Assistant (findes der allerede en shell_command:-blok, så tilføj kun linjerne under den).
+# Ret <bruger> og <skærm-ip>. Nøglen laves som beskrevet i README.md.
+shell_command:
+  tavle_luk_kiosk: ssh -i /config/.ssh/tavle_ed25519 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/config/.ssh/known_hosts -o ConnectTimeout=5 <bruger>@<skærm-ip> luk
+  tavle_start_kiosk: ssh -i /config/.ssh/tavle_ed25519 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/config/.ssh/known_hosts -o ConnectTimeout=5 <bruger>@<skærm-ip> start
+  tavle_genstart: ssh -i /config/.ssh/tavle_ed25519 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/config/.ssh/known_hosts -o ConnectTimeout=5 <bruger>@<skærm-ip> genstart
+  tavle_sluk: ssh -i /config/.ssh/tavle_ed25519 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/config/.ssh/known_hosts -o ConnectTimeout=5 <bruger>@<skærm-ip> sluk
