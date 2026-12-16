@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.56.0";
+const FT_VERSION = "1.57.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -1981,7 +1981,7 @@ class Familietavle extends HTMLElement {
   }
 
   _isCharging(c) {
-    const st = String(this._st(c.charging_state)?.state || "").toLowerCase();
+    const st = String(this._st(c.charging_state)?.state || "").toLowerCase().replace(/^charge_state_/, "");
     return st === "charging" || this._st(c.charging)?.state === "on";
   }
 
@@ -2009,7 +2009,9 @@ class Familietavle extends HTMLElement {
     const tr = s(c.tracker);
     const where = tr === "home" ? "Hjemme" : tr === "not_home" ? "Ude" : tr && !["unknown", "unavailable"].includes(tr) ? tr : "Ukendt";
     const CS = { readyforcharging: "Klar til opladning", notreadyforcharging: "Ikke klar til opladning", chargepurposereachedandconservation: "Færdig, holder ladning", chargepurposereachedandnotconservationcharging: "Færdig", discharging: "Aflader", off: "Lader ikke", charging: "Lader", connect_cable: "Kabel ikke sat i", ready_for_charging: "Klar til opladning", conserving: "Holder ladning", not_ready_for_charging: "Ikke klar til opladning", charging_completed: "Færdig", error: "Fejl" };
-    const csRaw = s(c.charging_state);
+    // v1.57: Cupra/VW EU Data Act skriver fx "charge_state_not_ready_for_charging" – præfikset fjernes, så teksten bliver dansk.
+    const csRaw0 = s(c.charging_state);
+    const csRaw = csRaw0 && !["unknown", "unavailable"].includes(csRaw0) ? String(csRaw0).replace(/^charge_?state_?/i, "") : null;
     const cs = csRaw && CS[String(csRaw).toLowerCase().replace(/[_\s]/g, "")] ? String(csRaw).toLowerCase().replace(/[_\s]/g, "") : csRaw;
     const pw = this._num(c.charging_power);
     const ttf = s(c.time_to_full);
@@ -2038,8 +2040,8 @@ class Familietavle extends HTMLElement {
       <div class="batbar"><i style="width:${soc ?? 0}%"></i>${limit != null ? `<b style="left:${limit}%"></b>` : ""}</div>
       ${c.limit ? `<div class="sub batsub">Ladegrænse ${limit ?? "–"} %</div>` : ""}
       <div class="facts">
-        ${fact(cs === "charging" ? "mdi:battery-charging" : "mdi:ev-plug-type2", "Opladning", (CS[cs] || (cs || "–").replace(/_/g, " ")) + (pw ? ` · ${pw.toFixed(1).replace(".", ",")} kW` : "") + (ttfTxt ? ` · ${ttfTxt}` : ""))}
-        ${fact(locked ? "mdi:lock" : "mdi:lock-open-variant", "Lås", c.lock ? (locked ? "Låst" : "Ulåst") : "–", c.lock && !locked)}
+        ${fact(cs === "charging" ? "mdi:battery-charging" : "mdi:ev-plug-type2", "Opladning", (CS[cs] || (cs ? cs.charAt(0).toUpperCase() + cs.slice(1).replace(/_/g, " ") : "–")) + (pw ? ` · ${pw.toFixed(1).replace(".", ",")} kW` : "") + (ttfTxt ? ` · ${ttfTxt}` : ""))}
+        ${!c.lock ? "" : fact(locked ? "mdi:lock" : "mdi:lock-open-variant", "Lås", locked ? "Låst" : "Ulåst", !locked)}
         ${!(c.doors || c.windows || c.trunk || c.hood) ? "" : fact("mdi:car-door", "Døre og vinduer", open.length ? "Åben: " + open.join(", ") : "Alt lukket", open.length)}
         ${!c.climate ? "" : fact("mdi:air-conditioner", "Klima", clim && clim !== "off" && clim !== "unavailable" ? `Tændt${target ? ` · ${target} °C` : ""}` : "Slukket")}
         ${fact("mdi:counter", "Kilometerstand", odo != null ? Math.round(odo).toLocaleString("da-DK") + " km" : "–")}
@@ -5415,6 +5417,10 @@ main.musicmain .col > .card.grow { flex:1 0 auto; }
 .wrap.ny .cdchip .cdico { background:color-mix(in srgb, #d9b45a 22%, var(--card)); }
 
 
+/* v1.57: kolonner der scroller får luft til kortenes skygge (ingen afskårne kanter) og ingen synlig scrollbar. */
+main.energymain .col, main.musicmain .col, .col:has(> .rwcard), .col.pright { scrollbar-width:none; padding:6px 16px 28px; margin:-6px -16px -28px; }
+main.energymain .col::-webkit-scrollbar, main.musicmain .col::-webkit-scrollbar, .col:has(> .rwcard)::-webkit-scrollbar, .col.pright::-webkit-scrollbar { display:none; }
+@media (max-width: 900px) { main.energymain .col, main.musicmain .col, main.weathermain .col { padding:0; margin:0; } }
 /* v1.56: ryddeligere top: ens chips, ingen ombrydning, citat på maks. to linjer, lyskæde der går hele vejen. */
 header.top .bannerrow { justify-content:flex-end; gap:12px; }
 header.top .bannerrow .banner.bquote { flex:1 1 auto; min-width:0; justify-content:flex-start; font-size:18px; line-height:1.25; padding-right:8px; }
