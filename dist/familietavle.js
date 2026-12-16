@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.59.2";
+const FT_VERSION = "1.59.3";
 
 const FT_DEFAULTS = {
   title: "Familien",
