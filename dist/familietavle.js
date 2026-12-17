@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.60.0";
+const FT_VERSION = "1.60.1";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -2369,15 +2369,22 @@ class Familietavle extends HTMLElement {
     const unav = !sw || sw.state === "unavailable" || sw.state === "unknown" || st === "disconnected" || st === "error";
     const open = sw && sw.state === "on";
     const noCar = plug === "off";
-    let btn = "";
-    if (unav) btn = `<button class="hbtn" disabled>Monta svarer ikke</button>`;
-    else if (open)
-      btn = this._act(st === "busy-scheduled" ? "Annullér planlagt ladning" : "Stop ladning", () => this._montaSvc("turn_off", mo.switch),
-        st === "busy-scheduled" ? "Annullér den planlagte ladning? Bagefter kan du starte ladningen med det samme." : "Stop ladningen af bilen?");
-    else if (noCar) btn = `<button class="hbtn" disabled>Ingen bil tilsluttet</button>`;
-    else btn = this._act("Start ladning", () => this._montaSvc("turn_on", mo.switch), "Start ladning af bilen nu?", "go");
+    // v1.60.1: starter via API bogføres privat i Monta. Firmabilen lader via Montas laderegel (betalt af firmaet),
+    // så Start hedder "privat", og "Lad privat nu" afbryder en ventende/kørende regel-session og starter en privat (via script).
+    const lbl = mo.label || "Start ladning – privat";
+    const priv = mo.private_script;
+    const btns = [];
+    if (unav) btns.push(`<button class="hbtn" disabled>Monta svarer ikke</button>`);
+    else if (open) {
+      if (priv)
+        btns.push(this._act(mo.private_label || "Lad privat nu", () => this._runEntity(priv),
+          mo.private_confirm || "Stop den nuværende ladning og start en privat ladning i stedet? Brug kun dette til en privat bil – firmabilen mister ellers refusionen.", "go"));
+      btns.push(this._act(st === "busy-scheduled" ? "Annullér planlagt ladning" : "Stop ladning", () => this._montaSvc("turn_off", mo.switch),
+        st === "busy-scheduled" ? "Annullér den planlagte ladning?" : "Stop ladningen af bilen?"));
+    } else if (noCar) btns.push(`<button class="hbtn" disabled>Ingen bil tilsluttet</button>`);
+    else btns.push(this._act(lbl, () => this._montaSvc("turn_on", mo.switch), mo.confirm || "Start en privat ladning nu?", "go"));
     return `<div class="sub" style="margin-top:10px">Monta: ${esc(TXT[st] || (st || "–"))}${noCar ? " · ingen bil" : ""}</div>
-      <div class="hacts" style="margin-top:8px">${btn}</div>`;
+      <div class="hacts" style="margin-top:8px">${btns.join("")}</div>${mo.note ? `<div class="sub" style="margin-top:6px">${esc(mo.note)}</div>` : ""}`;
   }
 
   _montaSvc(service, id) {
