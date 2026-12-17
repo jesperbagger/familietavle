@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.60.1";
+const FT_VERSION = "1.61.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -3336,8 +3336,9 @@ class Familietavle extends HTMLElement {
     const lead = this._st(this._mGroup(t)[0]) || st;
     const shuf = !!(lead && lead.attributes.shuffle);
     const party = this._mPartyOn() ? `<button class="mini mparty" data-mparty><ha-icon icon="mdi:party-popper"></ha-icon>Party</button>` : "";
+    const queue = `<button class="mini mqueue" data-mqopen><ha-icon icon="mdi:playlist-music-outline"></ha-icon>Kø</button>`;
     return `<div class="card nowcard">
-      <div class="chead"><h2>Spiller nu</h2><span class="sub">${esc(where)}</span>${party}</div>
+      <div class="chead"><h2>Spiller nu</h2><span class="sub">${esc(where)}</span>${queue}${party}</div>
       <div class="now">
         ${this._mImg(hasMedia ? a.entity_picture_local || a.entity_picture : "", "cover")}
         <div class="nowtxt">
@@ -3637,7 +3638,7 @@ class Familietavle extends HTMLElement {
     if (!t) return `<div class="card"><div class="empty">Ingen Musik-side sat op endnu (music: i dashboardets YAML).</div></div>`;
     this._mRefs = [];
     return `<section class="col">${this._renderNowPlaying(t)}${this._renderSpeakers(t)}${this._renderRadio(t)}</section>
-      <section class="col">${this._renderPicks(t)}</section>${this._mPcShow() ? `<div class="pcmobile">${this._renderPartyCorner()}</div>` : ""}${this._mAllOpen ? this._renderMAll() : ""}${this._mParty ? this._renderParty(t) : ""}`;
+      <section class="col">${this._renderPicks(t)}</section>${this._mPcShow() ? `<div class="pcmobile">${this._renderPartyCorner()}</div>` : ""}${this._mAllOpen ? this._renderMAll() : ""}${this._mKoe ? this._renderMQueue() : ""}${this._mParty ? this._renderParty(t) : ""}`;
   }
 
   // v1.49: "Alle mine playlister" – hele Music Assistant-biblioteket, delt i Spotify og SoundCloud.
@@ -3656,6 +3657,157 @@ class Familietavle extends HTMLElement {
       <div class="mtabs">${[["spotify", "Spotify"], ["soundcloud", "SoundCloud"]].map(([k, l]) => `<button class="mtab ${k} ${tab === k ? "on" : ""}" data-malltab="${k}"><ha-icon icon="mdi:${k}"></ha-icon>${l}<span>${n(k)}</span></button>`).join("")}</div>
       <div class="mrows">${rows}</div>
     </div></div>`;
+  }
+
+  // v1.61: musikkøen. HA's music_assistant.get_queue giver kø-ID og nuværende plads; selve listen hentes fra
+  // Music Assistants API via rest_command (music.queue, standard ma_koe). Uden den vises kun "Næste" som før.
+  _mQSvc(key, def) {
+    const rc = (this._hass && this._hass.services && this._hass.services.rest_command) || {};
+    const name = (this._config.music || {})[key] || def;
+    return rc[name] ? name : null;
+  }
+
+  _mQItem(it, idx) {
+    const mi = (it && it.media_item) || {};
+    const img = it && it.image && it.image.path && it.image.remotely_accessible !== false ? it.image.path : (typeof mi.image === "string" ? mi.image : mi.image && mi.image.path) || "";
+    const artists = (mi.artists || []).map((x) => x && x.name).filter(Boolean).join(", ");
+    const uri = String(mi.uri || "");
+    return {
+      id: it.queue_item_id,
+      idx,
+      name: mi.name || it.name || "Ukendt nummer",
+      artist: artists,
+      image: img,
+      src: /^soundcloud/.test(uri) ? "soundcloud" : /^spotify/.test(uri) ? "spotify" : "",
+    };
+  }
+
+  async _mQFetch(entity, limit) {
+    const q = await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "music_assistant", service: "get_queue", service_data: { entity_id: entity }, return_response: true });
+    const qq = q && q.response && q.response[entity];
+    if (!qq) return null;
+    const cur = typeof qq.current_index === "number" ? qq.current_index : -1;
+    const res = { qid: qq.queue_id, cur, total: qq.items || 0, current: qq.current_item ? this._mQItem(qq.current_item, cur) : null, next: qq.next_item ? this._mQItem(qq.next_item, cur + 1) : null, items: null };
+    const svc = this._mQSvc("queue", "ma_koe");
+    if (svc && qq.queue_id) {
+      const r = await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "rest_command", service: svc, service_data: { queue_id: qq.queue_id, offset: cur + 1, limit }, return_response: true });
+      const c = r && r.response ? r.response.content : null;
+      if (r && r.response && r.response.status >= 400) throw new Error("Music Assistant svarede med fejl " + r.response.status);
+      if (Array.isArray(c)) res.items = c.map((it, i) => this._mQItem(it, cur + 1 + i));
+    }
+    return res;
+  }
+
+  _mQOpen() {
+    this._mKoe = { loading: true };
+    this._render();
+    this._mQLoad();
+  }
+
+  _mQClose() {
+    clearTimeout(this._mQTimer);
+    this._mKoe = null;
+    this._render();
+  }
+
+  async _mQLoad() {
+    const q = this._mKoe;
+    if (!q) return;
+    clearTimeout(this._mQTimer);
+    const lead = this._mGroup(this._musicTarget())[0];
+    try {
+      const r = await this._mQFetch(lead, 50);
+      if (this._mKoe !== q) return;
+      Object.assign(q, r || { current: null, items: [], total: 0 }, { err: null, entity: lead });
+    } catch (e) {
+      console.warn("Familietavle: kø", e);
+      q.err = "Køen kunne ikke hentes fra Music Assistant.";
+    }
+    q.loading = false;
+    const st = this._st(lead);
+    q.lastTitle = st && st.attributes.media_title;
+    if (this._mKoe !== q) return;
+    this._render();
+    // Gæster kan lægge numre i kø via Party uden at nummeret skifter, så køen hentes igen hvert 10. sekund, mens den er åben.
+    this._mQTimer = setTimeout(() => this._mKoe === q && !q.busy && this._mQLoad(), 10000);
+  }
+
+  async _mQAct(kind, it, extra) {
+    const q = this._mKoe;
+    if (!q || !q.qid || q.busy) return;
+    const map = { up: ["queue_move", "ma_koe_flyt"], down: ["queue_move", "ma_koe_flyt"], next: ["queue_move", "ma_koe_flyt"], del: ["queue_delete", "ma_koe_slet"], play: ["queue_play", "ma_koe_spil"] };
+    const svc = this._mQSvc(map[kind][0], map[kind][1]);
+    if (!svc) return this._toast("Mangler rest_command " + map[kind][1] + " i Home Assistant.");
+    const data = { queue_id: q.qid };
+    if (kind === "play") data.index = it.idx;
+    else data.queue_item_id = it.id;
+    if (kind === "up" || kind === "down" || kind === "next") data.pos_shift = kind === "up" ? -1 : kind === "down" ? 1 : 0;
+    q.busy = true;
+    this._render();
+    try {
+      const r = await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "rest_command", service: svc, service_data: data, return_response: true });
+      if (r && r.response && r.response.status >= 400) throw new Error("status " + r.response.status);
+    } catch (e) {
+      console.warn("Familietavle: kø " + kind, e);
+      this._toast({ del: "Nummeret kunne ikke fjernes fra køen.", play: "Nummeret kunne ikke startes." }[kind] || "Nummeret kunne ikke flyttes i køen.");
+    }
+    setTimeout(() => { if (this._mKoe === q) { q.busy = false; this._mQLoad(); } }, 700);
+  }
+
+  _renderMQueue() {
+    const q = this._mKoe;
+    const canEdit = !!this._mQSvc("queue_move", "ma_koe_flyt");
+    const canDel = !!this._mQSvc("queue_delete", "ma_koe_slet");
+    const canPlay = !!this._mQSvc("queue_play", "ma_koe_spil");
+    const st = q.entity ? this._st(q.entity) : null;
+    if (!q.loading && st && st.attributes.media_title && q.lastTitle !== st.attributes.media_title) {
+      q.lastTitle = st.attributes.media_title;
+      setTimeout(() => this._mKoe === q && !q.busy && this._mQLoad(), 800);
+    }
+    const src = (it) => (it.src ? `<i class="plsrc ${it.src}"><ha-icon icon="mdi:${it.src}"></ha-icon></i>` : "");
+    const txt = (it) => `<span class="mqtxt"><b>${esc(it.name)}</b><small>${esc(it.artist)}</small></span>`;
+    const items = q.items || (q.next ? [q.next] : []);
+    const rows = items.map((it, i) => `<div class="mqrow">
+        <button class="mqplay" ${canPlay ? `data-mqact="play" data-mqi="${i}"` : "disabled"} aria-label="Spil nu: ${esc(it.name)}"><span class="mqnum">${i + 1}</span><b class="mqimgw">${this._mImg(it.image, "mrimg")}${src(it)}</b>${txt(it)}</button>
+        ${q.items ? `<div class="mqbtns">
+          ${canEdit ? `<button class="mqb" data-mqact="up" data-mqi="${i}" ${i === 0 ? "disabled" : ""} aria-label="Ét trin op"><ha-icon icon="mdi:chevron-up"></ha-icon></button>
+          <button class="mqb" data-mqact="down" data-mqi="${i}" ${i === items.length - 1 ? "disabled" : ""} aria-label="Ét trin ned"><ha-icon icon="mdi:chevron-down"></ha-icon></button>
+          <button class="mqb" data-mqact="next" data-mqi="${i}" ${i === 0 ? "disabled" : ""} aria-label="Spil som næste" title="Spil som næste"><ha-icon icon="mdi:playlist-play"></ha-icon></button>` : ""}
+          ${canDel ? `<button class="mqb mqdel" data-mqact="del" data-mqi="${i}" aria-label="Fjern fra køen"><ha-icon icon="mdi:trash-can-outline"></ha-icon></button>` : ""}
+        </div>` : ""}
+      </div>`).join("");
+    const more = q.items && q.total > q.cur + 1 + q.items.length ? `<div class="mqmore">+ ${q.total - (q.cur + 1 + q.items.length)} numre mere i køen</div>` : "";
+    const body = q.loading && !q.current && !q.items
+      ? `<div class="empty">Henter køen …</div>`
+      : q.err
+      ? `<div class="empty">${esc(q.err)}</div>`
+      : `${q.current ? `<div class="mqnow"><span class="mqlbl">Spiller nu</span><div class="mqrow cur"><b class="mqimgw">${this._mImg(q.current.image, "mrimg")}${src(q.current)}</b>${txt(q.current)}</div></div>` : ""}
+         <div class="mqlbl">Næste i køen${q.total ? ` <span>(${Math.max(0, q.total - q.cur - 1)})</span>` : ""}</div>
+         ${rows || `<div class="empty">Køen er tom. Vælg en playliste, eller lad gæsterne lægge numre i kø via Party.</div>`}${more}
+         ${!q.items ? `<div class="mqhint">Hele køen kræver rest_command ma_koe i Home Assistant.</div>` : ""}`;
+    return `<div class="overlay" data-mqclose><div class="modal mallmodal mqmodal ${q.busy ? "busy" : ""}" role="dialog" aria-modal="true" aria-label="Musikkø">
+      <div class="chead"><h2>Kø</h2><span class="sub">${esc(this._mName(this._musicTarget()))}</span><button class="mini" data-mqclosebtn>Luk</button></div>
+      <div class="mrows">${body}</div>
+    </div></div>`;
+  }
+
+  _bindMQueue() {
+    const root = this.shadowRoot;
+    root.querySelectorAll("[data-mqopen]").forEach((b) => b.addEventListener("click", () => this._mQOpen()));
+    const ov = root.querySelector("[data-mqclose]");
+    if (!ov) return;
+    ov.addEventListener("click", (e) => { if (e.target === ov) this._mQClose(); });
+    ov.querySelector("[data-mqclosebtn]").addEventListener("click", () => this._mQClose());
+    ov.querySelectorAll("[data-mqact]").forEach((b) => b.addEventListener("click", () => {
+      const q = this._mKoe;
+      const it = q && q.items && q.items[Number(b.getAttribute("data-mqi"))];
+      if (!it) return;
+      const kind = b.getAttribute("data-mqact");
+      if (kind === "del") {
+        this._confirm = { confirm: `Fjern «${it.name}» fra køen?`, run: () => this._mQAct("del", it) };
+        this._render();
+      } else this._mQAct(kind, it);
+    }));
   }
 
   // v1.51: Wi-Fi-QR. Netværksnavn i config (music.wifi.ssid), kode fra en hjælper (music.wifi.password = input_text…).
@@ -3725,16 +3877,18 @@ class Familietavle extends HTMLElement {
     }
     try {
       const lead = this._mGroup(this._musicTarget())[0];
-      const q = await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "music_assistant", service: "get_queue", service_data: { entity_id: lead }, return_response: true });
-      const qq = q && q.response && q.response[lead];
-      p.next = qq && qq.next_item ? qq.next_item.media_item || { name: qq.next_item.name } : null;
+      // v1.61: de næste numre i køen (kun visning – gæster styrer køen fra deres egen telefon).
+      const r = await this._mQFetch(lead, 8);
+      p.up = r ? r.items || (r.next ? [r.next] : []) : [];
     } catch (e) {
-      p.next = null;
+      p.up = null;
     }
     p.loading = false;
     const lst = this._st(this._mGroup(this._musicTarget())[0]);
     p.lastTitle = lst && lst.attributes.media_title;
     if (this._mParty === p) this._render();
+    clearTimeout(this._mPTimer);
+    this._mPTimer = setTimeout(() => this._mParty === p && !p.busy && this._mPartyLoad(), 15000);
   }
 
   async _mPartySet(on) {
@@ -3764,7 +3918,7 @@ class Familietavle extends HTMLElement {
     const qr = on ? ftQrSvg(p.url) : "";
     const w = on ? this._mWifi() : null;
     const cover = has ? a.entity_picture_local || a.entity_picture : "";
-    const nx = p.next;
+    const up = (p.up || []).slice(0, 8);
     if (!p.loading && has && p.lastTitle !== a.media_title) {
       p.lastTitle = a.media_title;
       setTimeout(() => this._mParty === p && this._mPartyLoad(), 800);
@@ -3779,11 +3933,11 @@ class Familietavle extends HTMLElement {
         <div class="pqr">
           ${p.loading && !on ? `<div class="pmsg">Henter …</div>` : on ? (w ? `<div class="pqrs"><div class="pqi"><div class="qrbox">${ftQrSvg(w.qr)}</div><div class="pqrtxt">1. Wi-Fi</div><div class="pqrsub">${esc(w.ssid)}</div></div><div class="pqi"><div class="qrbox">${qr}</div><div class="pqrtxt">2. Vælg musik</div><div class="pqrsub">Scan med kameraet</div></div></div>` : `<div class="qrbox">${qr}</div><div class="pqrtxt">Scan og vælg musik</div>${local ? `<div class="pqrsub">Kræver vores Wi-Fi</div>` : ""}`) : `<div class="pmsg"><ha-icon icon="mdi:qrcode-remove"></ha-icon><b>Gæsteadgang er slået fra</b>${canToggle ? "Slå den til øverst, så kommer QR-koden frem." : "Slå Guest Access til i Music Assistant › Party (øverst til højre)."}${p.err ? `<small>${esc(p.err)}</small>` : ""}</div>`}
         </div>
-        <div class="pnow">
+        <div class="pnow ${up.length > 1 ? "hasq" : ""}">
           ${this._mImg(cover, "pcover")}
           <div class="ptitle">${esc(has ? a.media_title : "Ingen musik lige nu")}</div>
           <div class="partist">${esc(has ? a.media_artist || "" : "Start en playliste, eller lad gæsterne vælge")}</div>
-          ${nx ? `<div class="pnext"><span>Næste</span>${this._mImg(nx.image, "pnimg")}<div><b>${esc(nx.name || "")}</b><small>${esc(((nx.artists || []).map((x) => x.name)).join(", "))}</small></div></div>` : ""}
+          ${up.length ? `<div class="pqueue"><span class="pqlbl">Næste i køen</span>${up.map((it, i) => `<div class="pnext ${i ? "" : "first"}"><span class="pqn">${i + 1}</span>${this._mImg(it.image, "pnimg")}<div><b>${esc(it.name || "")}</b><small>${esc(it.artist || "")}</small></div></div>`).join("")}</div>` : ""}
         </div>
       </div>
     </div>`;
@@ -3865,6 +4019,7 @@ class Familietavle extends HTMLElement {
       mac.querySelector("[data-mallclosebtn]").addEventListener("click", () => { this._mAllOpen = false; this._render(); });
     }
     root.querySelectorAll("[data-malltab]").forEach((b) => b.addEventListener("click", () => { this._mAllTab = b.getAttribute("data-malltab"); this._render(); }));
+    this._bindMQueue();
     root.querySelectorAll("[data-mparty]").forEach((mpo) => mpo.addEventListener("click", () => { this._mParty = { loading: true }; this._render(); this._mPartyLoad(); }));
     const mpc = root.querySelector("[data-mpartyclose]");
     if (mpc) mpc.addEventListener("click", () => { this._mParty = null; this._render(); });
@@ -5619,9 +5774,42 @@ main.musicmain .col > .card.grow { flex:1 0 auto; }
 .pcover { width:min(34vh, 28vw); aspect-ratio:1; height:auto; border-radius:20px; object-fit:cover; background:rgba(255,255,255,.08); box-shadow:0 20px 60px rgba(0,0,0,.5); --mdc-icon-size:80px; color:rgba(255,255,255,.5); }
 .party .ptitle { font:800 44px/1.05 var(--hfont); margin-top:12px; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
 .partist { font-size:22px; color:rgba(255,255,255,.75); }
-.pnext { display:flex; align-items:center; gap:12px; margin-top:18px; padding:12px; border-radius:16px; background:rgba(255,255,255,.1); max-width:520px; }
-.pnext > span { font:700 13px var(--bfont); text-transform:uppercase; letter-spacing:.06em; color:rgba(255,255,255,.6); }
-.pnimg { width:52px; height:52px; flex:0 0 52px; border-radius:10px; object-fit:cover; --mdc-icon-size:26px; }
+/* v1.61: kø på Party-skærmen */
+.pqueue { display:flex; flex-direction:column; gap:6px; margin-top:16px; max-width:560px; min-height:0; overflow:hidden; }
+.pqlbl { font:700 13px var(--bfont); text-transform:uppercase; letter-spacing:.06em; color:rgba(255,255,255,.6); margin-bottom:2px; }
+.pnext { display:flex; align-items:center; gap:12px; padding:8px 12px; border-radius:14px; background:rgba(255,255,255,.07); }
+.pnext.first { background:rgba(255,255,255,.16); }
+.pqn { flex:0 0 20px; font:700 15px var(--bfont); color:rgba(255,255,255,.55); text-align:right; }
+.pnimg { width:44px; height:44px; flex:0 0 44px; border-radius:8px; object-fit:cover; --mdc-icon-size:22px; }
+.pnow.hasq .pcover { width:min(24vh, 22vw); }
+.pnow.hasq .ptitle { font-size:36px; }
+.pnext.first .pnimg { width:52px; height:52px; flex-basis:52px; }
+@media (max-height: 820px) { .pnext:nth-child(n+7) { display:none; } }
+/* v1.61: Kø-dialog på Musik */
+.mini.mqueue { display:inline-flex; align-items:center; gap:6px; flex:none; font-size:14px; padding:7px 12px; --mdc-icon-size:18px; }
+.mqmodal .chead { align-items:center; gap:10px; }
+.mqmodal .chead .sub { flex:1; }
+.mqmodal.busy .mrows { opacity:.55; pointer-events:none; }
+.mqlbl { font:700 13px var(--bfont); text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:10px 6px 4px; }
+.mqlbl span { font-weight:600; text-transform:none; letter-spacing:0; }
+.mqnow .mqlbl { margin-top:0; }
+.mqrow { display:flex; align-items:center; gap:6px; border-radius:12px; }
+.mqrow.cur { gap:12px; padding:6px; background:var(--soft); }
+.mqplay { flex:1; min-width:0; display:flex; align-items:center; gap:12px; padding:6px; border-radius:12px; border:0; background:none; color:var(--text); text-align:left; cursor:pointer; font:inherit; }
+.mqplay:hover:not(:disabled) { background:var(--soft); }
+.mqplay:disabled { cursor:default; }
+.mqnum { flex:0 0 22px; text-align:right; font:700 14px var(--bfont); color:var(--muted); }
+.mqimgw { position:relative; flex:0 0 48px; display:block; }
+.mqimgw .plsrc { position:absolute; right:-4px; bottom:-4px; width:20px; height:20px; --mdc-icon-size:13px; }
+.mqtxt { min-width:0; display:flex; flex-direction:column; gap:2px; }
+.mqtxt b { font:600 15px/1.2 var(--bfont); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mqtxt small { color:var(--muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mqbtns { display:flex; gap:4px; flex:none; }
+.mqb { width:40px; height:40px; display:grid; place-items:center; border-radius:10px; border:1px solid var(--line); background:var(--soft); color:var(--text); cursor:pointer; --mdc-icon-size:22px; }
+.mqb:disabled { opacity:.3; cursor:default; }
+.mqb.mqdel { color:#d64545; }
+.mqmore, .mqhint { color:var(--muted); font-size:13px; padding:8px 6px; text-align:center; }
+@media (max-width: 600px) { .mqb { width:34px; height:34px; } .mqnum { display:none; } .mqbtns { gap:2px; } }
 .pnext div { min-width:0; display:flex; flex-direction:column; }
 .pnext b, .pnext small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .pnext small { color:rgba(255,255,255,.7); }
