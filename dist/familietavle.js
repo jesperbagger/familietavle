@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.61.0";
+const FT_VERSION = "1.62.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -3325,7 +3325,8 @@ class Familietavle extends HTMLElement {
   }
 
   _renderNowPlaying(t) {
-    const st = this._st(t.entity);
+    // v1.62: i en gruppe er det gruppelederen, der spiller – titel, cover og play/pause følger den, ikke den valgte højttaler.
+    const st = this._st(this._mGroup(t)[0]) || this._st(t.entity);
     const a = st?.attributes || {};
     const playing = st?.state === "playing";
     const input = this._isInput(st);
