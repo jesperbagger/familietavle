@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.62.0";
+const FT_VERSION = "1.63.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -3150,6 +3150,21 @@ class Familietavle extends HTMLElement {
       const limit = m.playlist_limit || 12;
       const per = m.recent_per_source ?? 4;
       const [lib, maRecent, spRecent] = await Promise.all([call({ limit: 500 }), per ? call({ order_by: "last_played_desc", limit: 60 }) : [], per ? this._mSpotifyRecent(m, per + 2) : []]);
+      // v1.63: siden MA 2.11 er favoritter personlige pr. MA-bruger. Hjertet gemmes med rest_command-tokenet,
+      // så favoritterne læses også med det (music.favorites, standard ma_favoritter). Uden den bruges HA-integrationens svar.
+      const fsvc = this._mQSvc("favorites", "ma_favoritter");
+      if (fsvc) {
+        try {
+          const r = await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "rest_command", service: fsvc, service_data: {}, return_response: true });
+          const c = r && r.response && r.response.status < 400 ? r.response.content : null;
+          if (Array.isArray(c)) {
+            const fav = new Set(c.filter((x) => x && x.favorite !== false).map((x) => x.uri));
+            for (const i of lib) i.favorite = fav.has(i.uri);
+          }
+        } catch (e) {
+          console.warn("Familietavle: favoritter", e);
+        }
+      }
       this._mLib = lib;
       const L = (i) => this._mLibOf(i) || i;
       const seen = new Set();
