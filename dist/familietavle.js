@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.63.0";
+const FT_VERSION = "1.64.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -3191,18 +3191,20 @@ class Familietavle extends HTMLElement {
     const m = this._config.music || {};
     q = q.trim();
     if (q.length < 2) return;
-    this._mRes = { q, loading: true, items: [] };
+    const kind = this._mKind === "track" ? "track" : "playlist";
+    this._mRes = { q, kind, loading: true, items: [] };
     this._render();
     let items = [];
     try {
-      const x = await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "music_assistant", service: "search", service_data: { config_entry_id: m.config_entry_id, name: q, media_type: ["playlist"], limit: m.search_limit || 40 }, return_response: true });
+      const x = await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "music_assistant", service: "search", service_data: { config_entry_id: m.config_entry_id, name: q, media_type: [kind], limit: m.search_limit || 40 }, return_response: true });
       const seen = new Set();
-      items = ((x && x.response && x.response.playlists) || []).filter((i) => i && i.uri && !seen.has(i.uri) && seen.add(i.uri));
+      // v1.64: sange med available === false (fx kun-Go+) vises ikke. MA sorterer selv forsmag og DRM fra.
+      items = ((x && x.response && x.response[kind + "s"]) || []).filter((i) => i && i.uri && i.available !== false && !seen.has(i.uri) && seen.add(i.uri));
     } catch (e) {
       console.warn("Familietavle: music_assistant.search", e);
     }
-    if ((this._mQ || "").trim() !== q) return; // brugeren har skrevet videre
-    this._mRes = { q, loading: false, items };
+    if ((this._mQ || "").trim() !== q || (this._mKind === "track" ? "track" : "playlist") !== kind) return; // brugeren har skrevet videre
+    this._mRes = { q, kind, loading: false, items };
     if (this._page === "music") this._render();
   }
 
@@ -3381,11 +3383,13 @@ class Familietavle extends HTMLElement {
         const isT = p.entity === t.entity;
         const inG = tg.includes(p.entity);
         const vol = Math.round((a.volume_level || 0) * 100);
-        const playing = st?.state === "playing";
+        // v1.64: i en gruppe viser alle medlemmer lederens sang (kun lederen har MA-køen).
+        const sst = !unav && inG && tg.length > 1 ? this._st(tg[0]) || st : st;
+        const playing = sst?.state === "playing";
         return `<div class="spk ${isT ? "sel" : ""} ${inG && !isT ? "ing" : ""} ${unav ? "off" : ""}">
           <button class="spkhead" data-mtarget="${esc(p.entity)}" ${unav ? "disabled" : ""}>
             <span class="hico ${playing ? "lit" : ""}"><ha-icon icon="${esc(p.icon || (playing ? "mdi:speaker-play" : "mdi:speaker"))}"></ha-icon></span>
-            <span class="htxt"><span class="hname">${esc(this._mName(p))}</span><span class="hsub">${esc(this._mStatus(st))}</span></span>
+            <span class="htxt"><span class="hname">${esc(this._mName(p))}</span><span class="hsub">${esc(this._mStatus(sst))}</span></span>
           </button>
           <div class="volrow">
             <ha-icon icon="${a.is_volume_muted || !vol ? "mdi:volume-off" : vol < 35 ? "mdi:volume-low" : vol < 70 ? "mdi:volume-medium" : "mdi:volume-high"}"></ha-icon>
@@ -3422,12 +3426,16 @@ class Familietavle extends HTMLElement {
       : `<div class="empty">Ingen playlister fundet i Music Assistant.</div>`;
     // v1.47: søg i Music Assistant (bibliotek + Spotify + SoundCloud).
     const q = this._mQ || "";
-    const box = `<div class="msearch"><ha-icon icon="mdi:magnify"></ha-icon><input id="msearch" type="search" enterkeyhint="search" placeholder="Søg playlister på Spotify og SoundCloud" value="${esc(q)}" autocomplete="off">${q ? '<button class="msclear" data-msclear aria-label="Ryd søgning"><ha-icon icon="mdi:close"></ha-icon></button>' : ""}</div>`;
+    const kind = this._mKind === "track" ? "track" : "playlist";
+    const box = `<div class="msrow"><div class="msearch"><ha-icon icon="mdi:magnify"></ha-icon><input id="msearch" type="search" enterkeyhint="search" placeholder="${kind === "track" ? "Søg sange på Spotify og SoundCloud" : "Søg playlister på Spotify og SoundCloud"}" value="${esc(q)}" autocomplete="off">${q ? '<button class="msclear" data-msclear aria-label="Ryd søgning"><ha-icon icon="mdi:close"></ha-icon></button>' : ""}</div>
+      <div class="mkind" role="group" aria-label="Søg efter"><button class="${kind === "playlist" ? "on" : ""}" data-mkind="playlist">Playlister</button><button class="${kind === "track" ? "on" : ""}" data-mkind="track">Sange</button></div></div>`;
     let body = pl;
     if (q.trim().length >= 2) {
       const r = this._mRes;
-      body = !r || r.q !== q.trim() || r.loading
+      body = !r || r.q !== q.trim() || r.kind !== kind || r.loading
         ? `<div class="empty">Søger …</div>`
+        : kind === "track"
+        ? this._renderTrackHits(r.items, q.trim())
         : r.items.length
         ? (() => {
             // v1.48: én række pr. kilde, Spotify først (MA blander udbyderne).
@@ -3443,10 +3451,48 @@ class Familietavle extends HTMLElement {
         : `<div class="empty">Ingen playlister fundet for "${esc(q.trim())}".</div>`;
     }
     return `<div class="card grow">
-      <div class="chead"><h2>Playlister</h2><span class="sub">Spiller i ${esc(this._mName(t))}${this._mGroup(t).length > 1 ? " + gruppe" : ""}</span><button class="mini mall" data-mallopen><ha-icon icon="mdi:playlist-music"></ha-icon>Alle mine playlister</button></div>
+      <div class="chead"><h2>${kind === "track" ? "Sange" : "Playlister"}</h2><span class="sub">Spiller i ${esc(this._mName(t))}${this._mGroup(t).length > 1 ? " + gruppe" : ""}</span><button class="mini mall" data-mallopen><ha-icon icon="mdi:playlist-music"></ha-icon>Alle mine playlister</button></div>
       ${box}
       ${body}
     </div>`;
+  }
+
+  // v1.64: sangresultater (én liste pr. kilde) med Spil som næste / Spil nu.
+  _renderTrackHits(items, q) {
+    this._mTracks = items;
+    if (!items.length) return `<div class="empty">Ingen sange fundet for "${esc(q)}".</div>`;
+    const per = (this._config.music || {}).search_per_source || 8;
+    const groups = [["spotify", "Spotify"], ["soundcloud", "SoundCloud"], ["", "Andre"]];
+    return groups
+      .map(([src, label]) => {
+        const its = items.map((i, k) => [i, k]).filter(([i]) => (this._mSource(i) || "") === src).slice(0, per);
+        if (!its.length) return "";
+        return `<div class="plsub">${label}</div><div class="mtlist">${its
+          .map(([i, k]) => {
+            const title = i.name + (i.version ? ` (${i.version})` : "");
+            const artist = (i.artists || []).map((x) => x.name).filter(Boolean).join(", ");
+            const img = i.image || (i.album && i.album.image) || "";
+            return `<div class="mtrow">
+              <span class="mtimg">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : '<ha-icon icon="mdi:music-note"></ha-icon>'}</span>
+              <span class="mttxt"><span class="mtname">${esc(title)}</span><span class="mtart">${esc(artist)}</span></span>
+              <button class="mtbtn" data-mtrack="${k}" data-mten="next" aria-label="Spil som næste"><ha-icon icon="mdi:playlist-play"></ha-icon>Spil som næste</button>
+              <button class="mtbtn pri" data-mtrack="${k}" data-mten="play" aria-label="Spil nu"><ha-icon icon="mdi:play"></ha-icon></button>
+            </div>`;
+          })
+          .join("")}</div>`;
+      })
+      .join("");
+  }
+
+  async _mPlayTrack(i, enqueue, lead) {
+    try {
+      await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "music_assistant", service: "play_media", service_data: { entity_id: lead.entity, media_id: i.uri, media_type: "track", enqueue } });
+      this._toast(enqueue === "next" ? `"${i.name}" spiller som det næste.` : `Spiller "${i.name}".`);
+      if (this._mKoe) this._mQLoad();
+    } catch (e) {
+      console.warn("Familietavle: play_media track", e);
+      this._toast("Sangen kunne ikke startes i Music Assistant.");
+    }
   }
 
   // v1.44: radio som eget kort under højttalerne.
@@ -4058,6 +4104,22 @@ class Familietavle extends HTMLElement {
         if (e.key === "Escape") { this._mQ = ""; this._mRes = null; this._render(); }
       });
     }
+    root.querySelectorAll("[data-mkind]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const k = b.getAttribute("data-mkind");
+        if (k === (this._mKind || "playlist")) return;
+        this._mKind = k;
+        this._mRes = null;
+        if ((this._mQ || "").trim().length >= 2) this._mDoSearch(this._mQ);
+        else this._render();
+      })
+    );
+    root.querySelectorAll("[data-mtrack]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const i = (this._mTracks || [])[Number(b.getAttribute("data-mtrack"))];
+        if (i) this._mPlayTrack(i, b.getAttribute("data-mten") === "next" ? "next" : "play", lead);
+      })
+    );
     const msc = root.querySelector("[data-msclear]");
     if (msc) msc.addEventListener("click", () => { clearTimeout(this._mQT); this._mQ = ""; this._mRes = null; this._render(); });
     root.querySelectorAll("[data-mradio]").forEach((b) =>
@@ -5422,7 +5484,8 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .mctls { display:flex; align-items:center; gap:14px; margin-top:18px; }
 .mctl { width:56px; height:56px; flex:0 0 56px; padding:0; border-radius:50%; border:1px solid var(--line); background:var(--soft); color:var(--text); display:flex; align-items:center; justify-content:center; cursor:pointer; --mdc-icon-size:30px; }
 .mctl.mplay { width:72px; height:72px; flex:0 0 72px; background:var(--val); border-color:var(--val); color:#fff; --mdc-icon-size:40px; }
-.spkgrid { display:grid; grid-template-columns:repeat(2, 1fr); gap:12px; }
+.spkgrid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; }
+.spk { min-width:0; }
 .spkmaster { border:2px solid var(--val); border-radius:16px; padding:10px 16px 2px; margin-bottom:12px; background:var(--soft); }
 .spkmaster .mlabel { display:flex; align-items:center; gap:8px; font-weight:700; --mdc-icon-size:20px; }
 .spk { display:flex; flex-direction:column; gap:10px; background:var(--soft); border:1px solid var(--line); border-radius:16px; padding:12px 14px; }
@@ -5430,7 +5493,8 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .spk.ing { border-color:color-mix(in srgb, var(--val) 45%, var(--line)); }
 .spk.off { opacity:.55; }
 .spkhead { display:flex; align-items:center; gap:12px; background:none; border:0; padding:0; color:var(--text); font:inherit; text-align:left; cursor:pointer; min-width:0; }
-.spkhead .htxt { display:flex; flex-direction:column; }
+.spkhead .htxt { display:flex; flex-direction:column; min-width:0; flex:1; }
+.spkhead .hname { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .spkhead .hsub { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .hico.lit { background:color-mix(in srgb, var(--val) 15%, var(--card)); border-color:var(--val); color:var(--val); }
 .volrow { display:flex; align-items:center; gap:10px; color:var(--muted); --mdc-icon-size:22px; }
@@ -5447,6 +5511,22 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .msearch ha-icon { color:var(--muted); --mdc-icon-size:22px; flex:0 0 auto; }
 .msearch input { flex:1; min-width:0; background:none; border:0; outline:0; color:var(--text); font:500 17px/1.2 var(--bfont); padding:12px 0; }
 .msearch input::-webkit-search-cancel-button { display:none; }
+.msrow { display:flex; gap:10px; align-items:flex-start; margin-bottom:14px; }
+.msrow .msearch { flex:1; min-width:0; margin-bottom:0; }
+.mkind { display:flex; flex:0 0 auto; background:var(--soft); border:1px solid var(--line); border-radius:14px; padding:3px; }
+.mkind button { font:600 15px var(--bfont); border:0; background:none; color:var(--muted); padding:9px 14px; border-radius:11px; cursor:pointer; }
+.mkind button.on { background:var(--val); color:#fff; }
+.mtlist { display:flex; flex-direction:column; gap:8px; }
+.mtrow { display:flex; align-items:center; gap:12px; background:var(--soft); border:1px solid var(--line); border-radius:14px; padding:8px 10px; min-width:0; }
+.mtimg { width:48px; height:48px; flex:0 0 48px; border-radius:8px; overflow:hidden; display:flex; align-items:center; justify-content:center; background:var(--line); color:var(--muted); }
+.mtimg img { width:100%; height:100%; object-fit:cover; }
+.mttxt { display:flex; flex-direction:column; min-width:0; flex:1; }
+.mtname, .mtart { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.mtname { font-weight:700; }
+.mtart { color:var(--muted); font-size:13px; }
+.mtbtn { display:flex; align-items:center; gap:6px; flex:0 0 auto; font:600 14px var(--bfont); padding:10px 12px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--text); cursor:pointer; --mdc-icon-size:20px; }
+.mtbtn.pri { background:var(--val); border-color:var(--val); color:#fff; padding:10px; }
+@media (max-width: 600px) { .msrow { flex-direction:column; align-items:stretch; } .mtbtn:not(.pri) { font-size:0; gap:0; padding:10px; } }
 .msclear { background:none; border:0; padding:6px; cursor:pointer; display:flex; border-radius:10px; }
 .msclear:hover { background:var(--line); }
 .pl { display:flex; flex-direction:column; gap:6px; background:none; border:0; padding:0; color:var(--text); font:600 14px/1.2 var(--bfont); text-align:left; cursor:pointer; min-width:0; }
