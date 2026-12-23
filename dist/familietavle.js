@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.64.0";
+const FT_VERSION = "1.65.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -2511,8 +2511,10 @@ class Familietavle extends HTMLElement {
 
   _renderEnergy() {
     this._hActions = [];
+    // v1.65: højre side er to under-kolonner (biler | lader + fjernvarme) på brede skærme, så alt ses uden at rulle.
+    // Under 1400 px er under-kolonnerne "display:contents", og siden opfører sig som før.
     return `<section class="col">${this._renderPrice()}${this._renderUsage()}</section>
-      <section class="col">${this._cars().map((c) => this._renderCar(c)).join("")}${this._renderCharger()}${this._renderHeat()}</section>`;
+      <section class="col eright"><div class="ecol">${this._cars().map((c) => this._renderCar(c)).join("")}</div><div class="ecol">${this._renderCharger()}${this._renderHeat()}</div></section>`;
   }
 
   /* ---------- Tjek ind ---------- */
@@ -4379,7 +4381,7 @@ class Familietavle extends HTMLElement {
     return (this._rb ? this._renderRb() : "") + h.sections
       .map((sec) => `<section class="hsec card">
         <div class="chead"><h2>${esc(sec.title || "")}</h2></div>
-        <div class="hgrid">${this._hOrder(sec.tiles || []).map((t) => (t.type === "washer" ? this._tileWasher(t) : t.type === "dishwasher" ? this._tileDishwasher(t) : this._tileEntity(t))).join("")}</div>
+        <div class="hgrid" style="--hn:${Math.max(3, (sec.tiles || []).length)}">${this._hOrder(sec.tiles || []).map((t) => (t.type === "washer" ? this._tileWasher(t) : t.type === "dishwasher" ? this._tileDishwasher(t) : this._tileEntity(t))).join("")}</div>
       </section>`)
       .join("");
   }
@@ -6084,6 +6086,16 @@ header.top.hwrap .bannerrow .banner.bquote { display:none; }
 .admhint { margin-top:12px; font-size:13px; color:var(--muted); }
 .admhint code { font-size:12px; }
 .admmsg { margin-top:12px; padding:10px 12px; border-radius:12px; background:var(--accentbg); color:var(--text); font-size:15px; }
+/* v1.65: store liggende skærme (fx 24" 1920x1080) – Energi, Hjemmet og Musik vises uden at rulle */
+.ecol { display:contents; }
+@media (min-width: 1400px) and (orientation: landscape) {
+  main.energymain { grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); }
+  main.energymain .col.eright { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px; align-items:start; }
+  main.energymain .ecol { display:flex; flex-direction:column; gap:16px; min-width:0; }
+  .hgrid { grid-template-columns:repeat(var(--hn, 3), minmax(0,1fr)); }
+  main.musicmain .plgrid { grid-template-columns:repeat(6, minmax(0,1fr)); gap:10px; }
+  main.musicmain .plsub { margin-top:8px; }
+}
 `;
 
 // v1.58: skærmtastaturets eget udseende (ligger i sin egen shadow-DOM nederst på siden).
