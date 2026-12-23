@@ -27,6 +27,16 @@ Den sidste kommando beder om skærm-pc'ens adgangskode én gang. Nøglen kan bag
 
 Tilføj `shell_command` fra [ha-shell-commands.yaml](ha-shell-commands.yaml) i `configuration.yaml` og genstart Home Assistant.
 
+## 2b. Dæmp skærmen, når den ikke bruges (valgfrit)
+Mange touchskærme sender intet, mens de er i dvale, så et tryk kan ikke vække dem. `tavle-lys` lader derfor skærmen være tændt, men gør billedet sort og skruer ned for baggrundslyset efter 10 minutter. Det første tryk vækker kun skærmen og når ikke frem til tavlen.
+
+```sh
+wget -q https://raw.githubusercontent.com/jesperbagger/familietavle/main/tools/compute-stick/tavle-lys
+wget -q https://raw.githubusercontent.com/jesperbagger/familietavle/main/tools/compute-stick/install-lys.sh
+sudo sh install-lys.sh
+```
+Tid og lysstyrke rettes i `/etc/tavle-lys.conf` (derefter `sudo systemctl restart tavle-lys`). Fjernes igen med `sudo sh install-lys.sh fjern`.
+
 ## 3. Kortet
 ```yaml
 kiosk:

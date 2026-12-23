@@ -1,0 +1,211 @@
+#!/usr/bin/python3
+"""Dæmper tavlens skærm, når ingen har rørt den i et stykke tid, og vækker den ved berøring.
+
+Skærmen går ikke i dvale (DPMS), for nogle touchskærme sender intet, mens de sover.
+I stedet mørknes billedet med xrandr, og baggrundslyset skrues ned over HDMI (ddcutil).
+xrandr er det vigtige; fejler ddcutil, virker dæmpning og vækning stadig.
+Det første tryk vækker kun skærmen og når ikke frem til tavlen.
+
+Indstillinger: /etc/tavle-lys.conf. Kører som systemd-tjenesten tavle-lys.
+"""
+import fcntl
+import glob
+import os
+import re
+import select
+import signal
+import struct
+import subprocess
+import sys
+import time
+
+CONF = "/etc/tavle-lys.conf"
+INPUTS = "/dev/input/event*"
+EVENT = struct.Struct("llHHi")
+EV_KEY, EV_REL, EV_ABS = 1, 2, 3
+BTN_TOUCH = 330
+EVIOCGRAB = 0x40044590
+RESCAN = 5  # sekunder mellem søgning efter nye/genforbundne enheder
+
+DEFAULTS = {"MINUTTER": "10", "BILLEDE": "0", "BAGGRUND": "0", "BAGGRUND_NORMAL": "50"}
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def read_conf(path=CONF):
+    conf = dict(DEFAULTS)
+    try:
+        with open(path) as f:
+            for line in f:
+                m = re.match(r"\s*([A-Z_]+)\s*=\s*\"?([^\"#\s]+)", line)
+                if m:
+                    conf[m.group(1)] = m.group(2)
+    except FileNotFoundError:
+        pass
+    return conf
+
+
+def run(*cmd):
+    """Kører en kommando; returnerer stdout eller None ved fejl."""
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log("Fejl:", cmd[0], e)
+        return None
+    if r.returncode:
+        log("Fejl:", " ".join(cmd), (r.stderr or r.stdout).strip()[-200:])
+        return None
+    return r.stdout
+
+
+class Screen:
+    def __init__(self, conf):
+        self.picture = conf["BILLEDE"]
+        self.low = int(conf["BAGGRUND"])
+        self.normal = int(conf["BAGGRUND_NORMAL"])
+
+    def _picture(self, value):
+        out = run("xrandr", "--query")
+        names = re.findall(r"^(\S+) connected", out or "", re.M)
+        return bool(names) and all([run("xrandr", "--output", n, "--brightness", str(value)) is not None for n in names])
+
+    def _backlight(self, value):
+        for _ in range(3):
+            if run("ddcutil", "setvcp", "10", str(value)) is not None:
+                return True
+            time.sleep(0.5)
+        return False
+
+    def dim(self):
+        run("xset", "s", "off", "-dpms")  # dvale må aldrig slå til: så kan et tryk ikke vække skærmen
+        if not self._picture(self.picture):
+            return False
+        # Husk en lysstyrke, der er ændret på skærmens egne knapper.
+        m = re.search(r"VCP 10 C (\d+)", run("ddcutil", "getvcp", "10", "--brief") or "")
+        if m and int(m.group(1)) > self.low:
+            self.normal = int(m.group(1))
+        self._backlight(self.low)
+        return True
+
+    def wake(self):
+        return self._picture(1)
+
+    def backlight_up(self):
+        return self._backlight(self.normal)
+
+
+class Inputs:
+    def __init__(self):
+        self.fds = {}  # sti -> fd
+        self.grabbed = False
+        self.touching = set()
+
+    def scan(self):
+        for path in glob.glob(INPUTS):
+            if path not in self.fds:
+                try:
+                    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+                except OSError:
+                    continue
+                self.fds[path] = fd
+                if self.grabbed:
+                    self._grab(fd, 1)
+
+    def _grab(self, fd, on):
+        try:
+            fcntl.ioctl(fd, EVIOCGRAB, on)
+        except OSError:
+            pass
+
+    def grab(self, on):
+        self.grabbed = on
+        for fd in self.fds.values():
+            self._grab(fd, 1 if on else 0)
+
+    def _drop(self, path):
+        fd = self.fds.pop(path)
+        self.touching.discard(fd)
+        os.close(fd)
+
+    def wait(self, timeout):
+        """Venter højst timeout sekunder. True, hvis nogen rørte skærm, mus eller tastatur."""
+        by_fd = {fd: p for p, fd in self.fds.items()}
+        ready, _, _ = select.select(list(by_fd), [], [], max(0, timeout))
+        active = False
+        for fd in ready:
+            try:
+                data = os.read(fd, EVENT.size * 64)
+            except BlockingIOError:
+                continue
+            except OSError:
+                data = b""
+            if not data:
+                self._drop(by_fd[fd])  # taget ud; findes igen ved næste scan
+                continue
+            for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
+                _, _, typ, code, value = EVENT.unpack_from(data, i)
+                if typ in (EV_KEY, EV_REL, EV_ABS):
+                    active = True
+                if typ == EV_KEY and code == BTN_TOUCH:
+                    (self.touching.add if value else self.touching.discard)(fd)
+        return active
+
+    def wait_release(self, quiet=0.4, limit=5):
+        """Sluger resten af det tryk, der vækkede skærmen."""
+        end = time.monotonic() + limit
+        while time.monotonic() < end:
+            if not self.wait(quiet) and not self.touching:
+                return
+
+
+def main():
+    conf = read_conf()
+    idle = float(conf["MINUTTER"]) * 60
+    screen, inputs = Screen(conf), Inputs()
+
+    def stop(*_):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+
+    while not screen.wake():  # venter også på, at skrivebordet er startet
+        time.sleep(RESCAN)
+    screen.backlight_up()
+    log(f"Klar. Dæmper efter {conf['MINUTTER']} minutter.")
+    dimmed = False
+    last = time.monotonic()
+    try:
+        while True:
+            inputs.scan()
+            left = last + idle - time.monotonic()
+            active = inputs.wait(RESCAN if dimmed else min(RESCAN, left))
+            if active and dimmed:
+                if not screen.wake():
+                    continue  # prøv igen ved næste tryk
+                dimmed = False
+                inputs.wait_release()
+                inputs.grab(False)
+                screen.backlight_up()
+                log("Vækket.")
+                last = time.monotonic()
+            elif active:
+                last = time.monotonic()
+            elif not dimmed and time.monotonic() - last >= idle:
+                inputs.grab(True)
+                dimmed = screen.dim()
+                if dimmed:
+                    log("Dæmpet.")
+                else:
+                    inputs.grab(False)
+                    last = time.monotonic()
+    finally:
+        inputs.grab(False)
+        screen.wake()
+        screen.backlight_up()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
