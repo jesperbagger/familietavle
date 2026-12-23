@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.66.0";
+const FT_VERSION = "1.66.1";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -1827,12 +1827,16 @@ class Familietavle extends HTMLElement {
   _saverShow() {
     if (this._svEl) return;
     this._kbHide();
+    // v1.66.1: Inter i den store display-udgave (tæt på iPhones skrift). Hentes under eget navn, for tavlen bruger
+    // selv "Inter" til cifre, og ellers ville al tavlens tekst skifte skrift.
     if (!document.getElementById("ft-saver-font")) {
-      const l = document.createElement("link");
-      l.id = "ft-saver-font";
-      l.rel = "stylesheet";
-      l.href = "https://fonts.googleapis.com/css2?family=Jost:wght@200;300;400&display=swap";
-      document.head.appendChild(l);
+      const st = document.createElement("style");
+      st.id = "ft-saver-font";
+      document.head.appendChild(st);
+      fetch("https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap")
+        .then((r) => (r.ok ? r.text() : Promise.reject(new Error(r.status))))
+        .then((css) => (st.textContent = css.replace(/font-family:\s*'Inter'/g, "font-family: 'FT Saver'")))
+        .catch(() => st.remove()); // uden net: systemets skrift, og nyt forsøg næste gang
     }
     const host = document.createElement("div");
     host.setAttribute("data-familietavle-saver", "");
@@ -6231,19 +6235,19 @@ header.top.hwrap .bannerrow .banner.bquote { display:none; }
 const SAVER_STYLE = `
 :host { all:initial; }
 .sv { position:fixed; inset:0; z-index:2147483600; background:#000; color:#fffafa; cursor:none; outline:0; opacity:0; transition:opacity .35s ease; touch-action:none; user-select:none; -webkit-user-select:none;
-  display:flex; align-items:center; justify-content:center; font-family:Jost,Futura,'Century Gothic',system-ui,sans-serif; text-align:center; overflow:hidden; }
+  display:flex; align-items:center; justify-content:center; font-family:'FT Saver',-apple-system,system-ui,sans-serif; text-align:center; overflow:hidden; }
 .sv.on { opacity:1; }
 .in { position:relative; width:86vw; }
-.t { font-weight:200; font-size:min(24vw, 40vh); line-height:.95; letter-spacing:-.02em; font-variant-numeric:lining-nums tabular-nums; }
-.t i { font-style:normal; position:relative; top:-.07em; margin:0 .02em; }
-.d { font-weight:300; font-size:max(18px, min(2.1vw, 3.6vh)); letter-spacing:.06em; margin-top:2.2vh; opacity:.72; }
+.t { font-weight:500; font-size:min(23vw, 39vh); line-height:.95; letter-spacing:-.035em; font-variant-numeric:lining-nums tabular-nums; }
+.t i { font-style:normal; position:relative; top:-.065em; }
+.d { font-weight:500; font-size:max(18px, min(2.1vw, 3.6vh)); letter-spacing:0; margin-top:2.6vh; opacity:.72; }
 .m { position:absolute; top:100%; left:0; right:0; margin-top:9vh; display:flex; justify-content:center; gap:6vw; }
 .s { min-width:0; display:flex; flex-direction:column; gap:.6vh; }
 .s:not(:only-child) { flex:0 0 auto; max-width:39vw; }
 .s b, .s span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.s b { font-weight:300; font-size:max(20px, min(2.3vw, 4vh)); line-height:1.25; }
-.s span { font-weight:300; font-size:max(16px, min(1.5vw, 2.7vh)); line-height:1.3; opacity:.72; }
-.s small { font-weight:400; font-size:max(13px, min(1vw, 1.8vh)); opacity:.55; }
+.s b { font-weight:500; font-size:max(20px, min(2.3vw, 4vh)); line-height:1.25; }
+.s span { font-weight:500; font-size:max(16px, min(1.5vw, 2.7vh)); line-height:1.3; opacity:.72; }
+.s small { font-weight:500; font-size:max(13px, min(1vw, 1.8vh)); opacity:.55; }
 @media (prefers-reduced-motion: reduce) { .sv { transition:none; } }
 `;
 
