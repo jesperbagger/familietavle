@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.65.0";
+const FT_VERSION = "1.65.1";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -4379,9 +4379,9 @@ class Familietavle extends HTMLElement {
     const h = this._config.house;
     if (!h || !(h.sections || []).length) return `<div class="card"><div class="empty">Ingen Hjemmet-side sat op endnu (house: i dashboardets YAML).</div></div>`;
     return (this._rb ? this._renderRb() : "") + h.sections
-      .map((sec) => `<section class="hsec card">
+      .map((sec) => `<section class="hsec card" style="--hc:${Math.max(1, (sec.tiles || []).length)}">
         <div class="chead"><h2>${esc(sec.title || "")}</h2></div>
-        <div class="hgrid" style="--hn:${Math.max(3, (sec.tiles || []).length)}">${this._hOrder(sec.tiles || []).map((t) => (t.type === "washer" ? this._tileWasher(t) : t.type === "dishwasher" ? this._tileDishwasher(t) : this._tileEntity(t))).join("")}</div>
+        <div class="hgrid">${this._hOrder(sec.tiles || []).map((t) => (t.type === "washer" ? this._tileWasher(t) : t.type === "dishwasher" ? this._tileDishwasher(t) : this._tileEntity(t))).join("")}</div>
       </section>`)
       .join("");
   }
@@ -6086,13 +6086,19 @@ header.top.hwrap .bannerrow .banner.bquote { display:none; }
 .admhint { margin-top:12px; font-size:13px; color:var(--muted); }
 .admhint code { font-size:12px; }
 .admmsg { margin-top:12px; padding:10px 12px; border-radius:12px; background:var(--accentbg); color:var(--text); font-size:15px; }
+/* v1.65.1: Hjemmet på liggende skærme ≥ 1100 px: sektionerne deler rækker efter antal felter
+   (fx Vask & opvask + Robotter på én række, Lys med alle fire lamper på den næste), så siden ikke skal rulles. */
+@media (min-width: 1100px) and (orientation: landscape) {
+  main.housemain { display:flex; flex-wrap:wrap; gap:16px; align-content:flex-start; }
+  main.housemain > .hsec { flex:var(--hc, 3) 1 calc(var(--hc, 3) * 240px); min-width:0; margin:0; }
+  main.housemain .hgrid { grid-template-columns:repeat(var(--hc, 3), minmax(0,1fr)); }
+}
 /* v1.65: store liggende skærme (fx 24" 1920x1080) – Energi, Hjemmet og Musik vises uden at rulle */
 .ecol { display:contents; }
 @media (min-width: 1400px) and (orientation: landscape) {
   main.energymain { grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); }
   main.energymain .col.eright { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px; align-items:start; }
   main.energymain .ecol { display:flex; flex-direction:column; gap:16px; min-width:0; }
-  .hgrid { grid-template-columns:repeat(var(--hn, 3), minmax(0,1fr)); }
   main.musicmain .plgrid { grid-template-columns:repeat(6, minmax(0,1fr)); gap:10px; }
   main.musicmain .plsub { margin-top:8px; }
 }
