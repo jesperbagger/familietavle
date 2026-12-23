@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.65.1";
+const FT_VERSION = "1.66.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -28,6 +28,7 @@ const FT_DEFAULTS = {
   chores: null, // opgaver fra Donetick: { all: "todo.all_tasks", people: { J: "todo.x_s_tasks" }, days_ahead: 7, title: "Opgaver i dag" }
   house: null, // Hjemmet-side: { title, sections: [{ title, tiles: [...] }] } – sættes i dashboardets YAML
   return_after_minutes: 3, // personside -> forside efter så mange minutter uden berøring (0 = aldrig)
+  screensaver: null, // { minutes: 10 } – sort pauseskærm med ur og musik; slås til pr. skærm i skærm-menuen
   people: [], // sættes i dashboardets YAML (holdes ude af den offentlige /local-fil)
   groups: [],
   presence: [], // fx [{ titles: ["Børn"], people: ["G","S"] }] – vises som status, ikke som aftale
@@ -314,6 +315,7 @@ class Familietavle extends HTMLElement {
       this._sig = sig;
       this._render();
     }
+    this._saverDraw();
   }
 
   connectedCallback() {
@@ -323,10 +325,12 @@ class Familietavle extends HTMLElement {
     this._refresh = setInterval(() => this._load(), ms);
     if (this._hass && !this._unsubWeather) this._subscribeWeather();
     if (this._hass && !this._unsubShop) this._subscribeShopping();
+    this._saverBind();
   }
 
   disconnectedCallback() {
     this._kbHide();
+    this._saverUnbind();
     clearInterval(this._clock);
     clearInterval(this._sec);
     clearInterval(this._refresh);
@@ -969,6 +973,7 @@ class Familietavle extends HTMLElement {
   }
 
   _secTick() {
+    this._saverTick();
     const el = this.shadowRoot && this.shadowRoot.getElementById("nycd");
     if (!el) return;
     const now = new Date();
@@ -1782,6 +1787,110 @@ class Familietavle extends HTMLElement {
     }
   }
 
+  /* ---------- v1.66: sort pauseskærm med ur og musik ---------- */
+  // Slås til pr. skærm i den skjulte skærm-menu eller med ?ft_saver=1 i adressen (gemmes i browseren på den skærm).
+  // Ligger uden for kortet, så HA-opdateringer ikke tegner den om. Det tryk, der lukker den, når ikke frem til tavlen.
+  _saverOn() {
+    try {
+      const m = /[?&]ft_saver=([01])/.exec(location.search);
+      if (m) localStorage.setItem("ft_saver", m[1]);
+      return localStorage.getItem("ft_saver") === "1";
+    } catch (e) {
+      return false;
+    }
+  }
+
+  _saverMin() {
+    return Number((this._config.screensaver || {}).minutes) || 10;
+  }
+
+  _saverBind() {
+    this._svLast = Date.now();
+    if (this._svAct) return;
+    this._svAct = () => (this._svLast = Date.now());
+    for (const t of ["pointerdown", "keydown", "wheel"]) window.addEventListener(t, this._svAct, { capture: true, passive: true });
+  }
+
+  _saverUnbind() {
+    for (const t of ["pointerdown", "keydown", "wheel"]) window.removeEventListener(t, this._svAct, { capture: true });
+    this._svAct = null;
+    if (this._svEl) this._svEl.remove();
+    this._svEl = null;
+  }
+
+  _saverTick() {
+    if (this._svEl) return this._saverDraw();
+    if (this._mParty || !this._saverOn()) return; // Party-skærmen skal blive stående
+    if (Date.now() - this._svLast >= this._saverMin() * 60000) this._saverShow();
+  }
+
+  _saverShow() {
+    if (this._svEl) return;
+    this._kbHide();
+    if (!document.getElementById("ft-saver-font")) {
+      const l = document.createElement("link");
+      l.id = "ft-saver-font";
+      l.rel = "stylesheet";
+      l.href = "https://fonts.googleapis.com/css2?family=Jost:wght@200;300;400&display=swap";
+      document.head.appendChild(l);
+    }
+    const host = document.createElement("div");
+    host.setAttribute("data-familietavle-saver", "");
+    const sr = host.attachShadow({ mode: "open" });
+    sr.innerHTML = `<style>${SAVER_STYLE}</style><div class="sv" role="button" tabindex="0" aria-label="Pauseskærm. Tryk for at vende tilbage.">
+      <div class="in"><div class="t"></div><div class="d"></div><div class="m"></div></div></div>`;
+    const close = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (this._svEl !== host) return;
+      this._svEl = null;
+      this._svLast = Date.now();
+      sr.querySelector(".sv").classList.remove("on");
+      setTimeout(() => host.remove(), 400); // bliver liggende, til trykket er ovre
+    };
+    const sv = sr.querySelector(".sv");
+    sv.addEventListener("click", close);
+    sv.addEventListener("keydown", close);
+    document.body.appendChild(host);
+    this._svEl = host;
+    this._saverDraw();
+    sv.focus({ preventScroll: true });
+    requestAnimationFrame(() => requestAnimationFrame(() => sv.classList.add("on")));
+  }
+
+  // Det, der spiller lige nu: ét nummer pr. gruppe, højst to. TV-lyd og andre indgange tæller ikke.
+  _saverMusic() {
+    const out = [];
+    const seen = new Set();
+    for (const p of this._musicPlayers()) {
+      const lead = this._mGroup(p)[0];
+      if (seen.has(lead)) continue;
+      const lp = this._musicPlayers().find((x) => x.entity === lead) || p;
+      const st = [lead, lp.radio_entity].map((id) => id && this._st(id)).find((x) => x && x.state === "playing" && !this._isInput(x) && (x.attributes.media_title || x.attributes.media_artist));
+      if (!st) continue;
+      seen.add(lead);
+      out.push({ title: st.attributes.media_title || st.attributes.media_artist, artist: st.attributes.media_title ? st.attributes.media_artist || "" : "", room: this._mName(lp) });
+    }
+    return out.slice(0, 2);
+  }
+
+  _saverDraw() {
+    if (!this._svEl || !this._hass) return;
+    const root = this._svEl.shadowRoot;
+    const now = new Date();
+    const set = (q, html) => {
+      const el = root.querySelector(q);
+      if (el._h !== html) { el._h = html; el.innerHTML = html; }
+    };
+    set(".t", hm(now).replace(/^(\d+)\D(\d+)$/, "$1<i>:</i>$2"));
+    set(".d", `${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]}`);
+    const mus = this._saverMusic();
+    set(".m", mus.map((x) => `<div class="s"><b>${esc(x.title)}</b>${x.artist ? `<span>${esc(x.artist)}</span>` : ""}${mus.length > 1 ? `<small>${esc(x.room)}</small>` : ""}</div>`).join(""));
+    // Flyttes nogle få pixels hvert minut, så billedet ikke brænder fast.
+    const k = Math.floor(now.getTime() / 60000);
+    root.querySelector(".in").style.transform = `translate(${((k * 7) % 41) - 20}px, ${((k * 11) % 31) - 15}px)`;
+  }
+
   /* ---------- v1.58: skærmtastatur til touchskærm uden tastatur ---------- */
   // keyboard: true = altid, false = aldrig, ellers (standard) pr. skærm: slås til i den skjulte skærm-menu
   // eller med ?ft_keyboard=1 i adressen. Valget gemmes i browseren på den skærm.
@@ -1988,11 +2097,14 @@ class Familietavle extends HTMLElement {
   _renderAdmin() {
     const k = this._kioskCfg();
     const kb = this._kbOn();
+    const sv = this._saverOn();
     const kbFixed = this._config.keyboard === true || this._config.keyboard === false;
     const btn = (act, icon, txt, sub, cls) => `<button class="admbtn ${cls || ""}" data-adm="${act}"><ha-icon icon="${icon}"></ha-icon><span><b>${txt}</b>${sub ? `<small>${sub}</small>` : ""}</span></button>`;
     const rows = [
       btn("reload", "mdi:refresh", "Genindlæs tavlen", "Henter siden på ny"),
       kbFixed ? "" : btn("kb", kb ? "mdi:keyboard-off-outline" : "mdi:keyboard-outline", kb ? "Slå skærmtastatur fra" : "Slå skærmtastatur til", "Gælder kun denne skærm"),
+      btn("saver", sv ? "mdi:sleep-off" : "mdi:sleep", sv ? "Slå pauseskærm fra" : "Slå pauseskærm til", `Ur og musik på sort efter ${this._saverMin()} min. Gælder kun denne skærm`),
+      btn("savernow", "mdi:clock-outline", "Vis pauseskærm nu", "Tryk på skærmen for at vende tilbage"),
       btn("ha", "mdi:application-cog-outline", "Vis Home Assistants menuer", "Til at redigere dashboardet"),
       k.exit ? btn("exit", "mdi:exit-to-app", "Afslut kiosk", "Lukker browseren, så skrivebordet kommer frem") : "",
       k.start ? btn("start", "mdi:play-circle-outline", "Start kiosk igen", "Åbner tavlen på skærmen igen") : "",
@@ -2016,6 +2128,17 @@ class Familietavle extends HTMLElement {
       this._kbSet(!this._kbOn());
       this._admMsg = this._kbOn() ? "Skærmtastaturet er slået til på denne skærm." : "Skærmtastaturet er slået fra på denne skærm.";
       return this._render();
+    }
+    if (act === "saver") {
+      const on = !this._saverOn();
+      try { localStorage.setItem("ft_saver", on ? "1" : "0"); } catch (e) {}
+      this._admMsg = on ? `Pauseskærmen er slået til på denne skærm (efter ${this._saverMin()} min. uden berøring).` : "Pauseskærmen er slået fra på denne skærm.";
+      return this._render();
+    }
+    if (act === "savernow") {
+      this._admin = false;
+      this._render();
+      return this._saverShow();
     }
     if (act === "ha") {
       location.href = location.pathname + "?disable_km";
@@ -6102,6 +6225,26 @@ header.top.hwrap .bannerrow .banner.bquote { display:none; }
   main.musicmain .plgrid { grid-template-columns:repeat(6, minmax(0,1fr)); gap:10px; }
   main.musicmain .plsub { margin-top:8px; }
 }
+`;
+
+// v1.66: pauseskærmens eget udseende (ligger i sin egen shadow-DOM over hele siden).
+const SAVER_STYLE = `
+:host { all:initial; }
+.sv { position:fixed; inset:0; z-index:2147483600; background:#000; color:#fffafa; cursor:none; outline:0; opacity:0; transition:opacity .35s ease; touch-action:none; user-select:none; -webkit-user-select:none;
+  display:flex; align-items:center; justify-content:center; font-family:Jost,Futura,'Century Gothic',system-ui,sans-serif; text-align:center; overflow:hidden; }
+.sv.on { opacity:1; }
+.in { position:relative; width:86vw; }
+.t { font-weight:200; font-size:min(24vw, 40vh); line-height:.95; letter-spacing:-.02em; font-variant-numeric:lining-nums tabular-nums; }
+.t i { font-style:normal; position:relative; top:-.07em; margin:0 .02em; }
+.d { font-weight:300; font-size:max(18px, min(2.1vw, 3.6vh)); letter-spacing:.06em; margin-top:2.2vh; opacity:.72; }
+.m { position:absolute; top:100%; left:0; right:0; margin-top:9vh; display:flex; justify-content:center; gap:6vw; }
+.s { min-width:0; display:flex; flex-direction:column; gap:.6vh; }
+.s:not(:only-child) { flex:0 0 auto; max-width:39vw; }
+.s b, .s span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.s b { font-weight:300; font-size:max(20px, min(2.3vw, 4vh)); line-height:1.25; }
+.s span { font-weight:300; font-size:max(16px, min(1.5vw, 2.7vh)); line-height:1.3; opacity:.72; }
+.s small { font-weight:400; font-size:max(13px, min(1vw, 1.8vh)); opacity:.55; }
+@media (prefers-reduced-motion: reduce) { .sv { transition:none; } }
 `;
 
 // v1.58: skærmtastaturets eget udseende (ligger i sin egen shadow-DOM nederst på siden).

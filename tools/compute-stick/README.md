@@ -38,4 +38,6 @@ kiosk:
 
 **Skjult skærm-menu:** hold fingeren på uret i 3 sekunder (`admin_hold_seconds`). Er `adult_pin` sat, skal koden tastes. Menuen har Genindlæs, Skærmtastatur til/fra, Vis Home Assistants menuer (`?disable_km`) og, når `kiosk:` er sat, Afslut kiosk, Start kiosk igen, Genstart og Sluk.
 
+**Pauseskærm:** sort skærm med ur, dato og den musik, der spiller. Kommer efter 10 minutter uden berøring (`screensaver: { minutes: 10 }`), og et tryk lukker den. Slås til pr. skærm i skærm-menuen eller med `?ft_saver=1` i adressen.
+
 **Skærmtastatur:** dansk tastatur (æ, ø, å) i bunden af skærmen, når man trykker i et tekstfelt (indkøb, besked til alle, musiksøgning). Slås til pr. skærm i skærm-menuen eller med `?ft_keyboard=1` i adressen (gemmes i browseren). `keyboard: true` slår det til på alle skærme, `keyboard: false` helt fra.
