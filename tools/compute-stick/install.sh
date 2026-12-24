@@ -6,6 +6,7 @@
 #
 # Scriptet
 #   - starter tavlen i Chromium i fuld skærm ved login og genstarter browseren, hvis den lukker uventet,
+#   - venter på Home Assistant ved start og genindlæser selv tavlen, når netværket har været væk,
 #   - slår pauseskærm og skærmslukning fra,
 #   - lægger "Start tavlen" i programmenuen (kan trykkes på en touchskærm),
 #   - slukker skærmen om natten, når den ikke bruges (tider i /etc/tavle-nat.conf),
@@ -38,12 +39,18 @@ cat > /etc/tavle-kiosk.conf <<CONF
 URL="$URL"
 # Sekunder der ventes efter login, så netværket er oppe.
 START_DELAY=8
+# Sekunder mellem hvert tjek af, om Home Assistant kan nås.
+TJEK=10
 CONF
 
 # --- kiosk-starter ---
-cat > /usr/local/bin/tavle-kiosk <<'SCRIPT'
+command -v wget >/dev/null 2>&1 || apt-get install -y wget
+# Skrives til en ny fil, så en kiosk, der allerede kører, ikke får ændret sit script undervejs.
+cat > /usr/local/bin/tavle-kiosk.ny <<'SCRIPT'
 #!/bin/sh
 # Starter familietavlen i Chromium i fuld skærm. Lukker browseren uventet, startes den igen.
+# Har Home Assistant været væk, startes browseren igen, når den kan nås (fejlsider og "Indlæser" hænger ellers).
+# Udfald skrives i loggen: journalctl -t tavle-net
 # "tavle-ctl luk" stopper løkken.
 . /etc/tavle-kiosk.conf
 RUN="/run/user/$(id -u)"; [ -d "$RUN" ] || RUN=/tmp
@@ -60,8 +67,53 @@ xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/blank-on-ac -n -t in
 xfconf-query -c xfce4-screensaver -p /saver/enabled -n -t bool -s false 2>/dev/null || true
 xfconf-query -c xfce4-screensaver -p /lock/enabled -n -t bool -s false 2>/dev/null || true
 
+ha_svarer() { wget -q -T 5 -t 1 -O /dev/null "$URL" 2>/dev/null; }
+net_log() {
+  DB="$(awk 'NR == 3 { sub(/\.$/, "", $4); print $4 }' /proc/net/wireless 2>/dev/null)"
+  GW="$(ip route 2>/dev/null | awk '/^default/ { print $3; exit }')"
+  if [ -z "$GW" ]; then R="ingen rute"; elif ping -c 1 -W 2 "$GW" >/dev/null 2>&1; then R="svarer"; else R="svarer ikke"; fi
+  logger -t tavle-net "$1 (Wi-Fi-signal: ${DB:-intet} dBm, router: $R)" || true
+}
+START="$RUN/tavle-kiosk.start"
+vagt() {
+  FEJL=0; OK=0; BRUDT=0; SIDST=0
+  while :; do
+    sleep "${TJEK:-10}"
+    if ha_svarer; then
+      FEJL=0
+      [ "$BRUDT" = 1 ] || continue
+      OK=$((OK + 1)); [ "$OK" -ge 2 ] || continue
+      BRUDT=0
+      if [ "$(stat -c %Y "$START" 2>/dev/null || echo 0)" -gt "$SIDST" ]; then
+        net_log "Home Assistant svarer igen"; continue   # browseren er allerede startet efter udfaldet
+      fi
+      net_log "Home Assistant svarer igen, tavlen genindlæses"
+      P="$(pgrep -o -x chromium)" || continue
+      pkill -x chromium; sleep 10
+      kill -9 "$P" 2>/dev/null || true
+    else
+      OK=0; FEJL=$((FEJL + 1)); SIDST="$(date +%s)"
+      [ "$BRUDT" = 0 ] || continue
+      # Et enkelt kort udfald klarer tavlen selv, men ikke mens siden er ved at blive indlæst.
+      SIDEN=$(( $(date +%s) - $(stat -c %Y "$START" 2>/dev/null || echo 0) ))
+      if [ "$FEJL" -ge 2 ] || [ "$SIDEN" -lt 60 ]; then BRUDT=1; net_log "Home Assistant kan ikke nås"; fi
+    fi
+  done
+}
+V=""
+trap '[ -z "$V" ] || kill "$V" 2>/dev/null' EXIT
+trap 'exit 0' HUP INT TERM
+
 PREF="$HOME/.config/chromium/Default/Preferences"
+VENTET=0
 while [ ! -f "$STOP" ]; do
+  if ! ha_svarer; then
+    [ "$VENTET" = 1 ] || { VENTET=1; net_log "Venter på Home Assistant før start"; }
+    sleep 3; continue
+  fi
+  VENTET=0
+  touch "$START"
+  [ -n "$V" ] || { vagt 9>&- & V=$!; }
   # Undgå "Chromium blev ikke lukket korrekt"-boblen efter strømsvigt eller "luk".
   [ -f "$PREF" ] && sed -i 's/"exited_cleanly":false/"exited_cleanly":true/; s/"exit_type":"[^"]*"/"exit_type":"Normal"/' "$PREF" || true
   chromium --kiosk --noerrdialogs --disable-session-crashed-bubble --disable-infobars \
@@ -185,7 +237,9 @@ LINE="restrict,command=\"/usr/local/bin/tavle-ctl\" $KEY"
 grep -qxF "$LINE" "$AK" || echo "$LINE" >> "$AK"
 echo "Home Assistants nøgle er tilføjet (kun tavle-ctl)."
 SCRIPT
-chmod 755 /usr/local/bin/tavle-kiosk /usr/local/bin/tavle-ctl /usr/local/bin/tavle-tilfoej-ha-noegle
+chmod 755 /usr/local/bin/tavle-kiosk.ny
+mv /usr/local/bin/tavle-kiosk.ny /usr/local/bin/tavle-kiosk
+chmod 755 /usr/local/bin/tavle-ctl /usr/local/bin/tavle-tilfoej-ha-noegle
 
 # --- må genstarte/slukke uden adgangskode (kun disse to kommandoer) ---
 SUD="/etc/sudoers.d/tavle-ctl"
