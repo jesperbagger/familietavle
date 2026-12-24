@@ -8,11 +8,13 @@
 #   - starter tavlen i Chromium i fuld skærm ved login og genstarter browseren, hvis den lukker uventet,
 #   - slår pauseskærm og skærmslukning fra,
 #   - lægger "Start tavlen" i programmenuen (kan trykkes på en touchskærm),
+#   - slukker skærmen om natten, når den ikke bruges (tider i /etc/tavle-nat.conf),
 #   - gør klar til, at Home Assistant kan lukke/starte kiosken og genstarte/slukke skærmen via SSH.
-# Det kan køres igen uden skade (fx med en ny adresse).
+# Det kan køres igen uden skade (fx med en ny adresse). Uden adresse beholdes den gamle.
 set -eu
 
 URL="${1:-}"
+[ -n "$URL" ] || [ ! -f /etc/tavle-kiosk.conf ] || URL="$(. /etc/tavle-kiosk.conf; echo "$URL")"
 if [ -z "$URL" ]; then
   echo "Brug: sudo sh install.sh http://<home-assistant-ip>:<port>/familie-tavle" >&2
   exit 1
@@ -86,6 +88,8 @@ case "$CMD" in
     echo "Kiosk lukket." ;;
   start)
     rm -f "$RUN/tavle-kiosk.stop"
+    touch "$RUN/tavle-nat.vaek"   # tæller som aktivitet, så nattesluk venter en time igen
+    xset dpms force on 2>/dev/null || true
     setsid -f /usr/local/bin/tavle-kiosk nu >/dev/null 2>&1 < /dev/null
     echo "Kiosk startet." ;;
   genstart)
@@ -97,6 +101,72 @@ case "$CMD" in
     exit 2 ;;
 esac
 SCRIPT
+
+# --- nattesluk ---
+command -v xprintidle >/dev/null 2>&1 || apt-get install -y xprintidle
+command -v xset >/dev/null 2>&1 || apt-get install -y x11-xserver-utils
+[ -f /etc/tavle-nat.conf ] || cat > /etc/tavle-nat.conf <<'CONF'
+# Ret her, og kør derefter: sudo systemctl restart tavle-nat
+# Skærmen må være slukket i dette tidsrum (TT:MM) ...
+FRA=00:00
+TIL=05:00
+# ... når der er gået så mange minutter siden sidste berøring.
+PAUSE=60
+CONF
+cat > /usr/local/bin/tavle-nat <<'SCRIPT'
+#!/bin/sh
+# Slukker skærmen om natten, når den ikke er rørt i PAUSE minutter, og tænder den igen ved TIL.
+# En skærm, der sover, mærker ikke altid berøring. Den vækkes med "tavle-ctl start".
+. "${TAVLE_NAT_CONF:-/etc/tavle-nat.conf}"
+RUN="${TAVLE_RUN:-/run/user/$(id -u)}"; [ -d "$RUN" ] || RUN=/tmp
+WAKE="$RUN/tavle-nat.vaek"
+minut() { echo "$1" | awk -F: '{ print $1 * 60 + $2 }'; }
+F="$(minut "$FRA")"; T="$(minut "$TIL")"
+
+runde() {
+  M="$(minut "$(date +%H:%M)")"
+  if [ "$F" -le "$T" ]; then
+    NAT=0; [ "$M" -ge "$F" ] && [ "$M" -lt "$T" ] && NAT=1
+  else
+    NAT=1; [ "$M" -lt "$F" ] && [ "$M" -ge "$T" ] && NAT=0
+  fi
+  IDLE="$(xprintidle)" || exit 1   # ingen skærm endnu: systemd prøver igen
+  IDLE=$((IDLE / 1000))
+  if [ -f "$WAKE" ]; then
+    W=$(( $(date +%s) - $(stat -c %Y "$WAKE") ))
+    [ "$W" -ge 0 ] && [ "$W" -lt "$IDLE" ] && IDLE="$W"
+  fi
+  SOVER=0; xset q | grep -q 'Monitor is \(Off\|in\)' && SOVER=1
+  if [ "$NAT" = 1 ] && [ "$IDLE" -ge $((PAUSE * 60)) ]; then
+    [ "$SOVER" = 1 ] || { echo "Slukker skærmen."; xset +dpms dpms 0 0 0; xset dpms force off; }
+  elif [ "$SOVER" = 1 ]; then
+    echo "Tænder skærmen."; xset dpms force on; xset -dpms
+  fi
+}
+
+if [ "${1:-}" = en-gang ]; then runde; exit 0; fi
+while :; do runde; sleep 15; done
+SCRIPT
+chmod 755 /usr/local/bin/tavle-nat
+cat > /etc/systemd/system/tavle-nat.service <<UNIT
+[Unit]
+Description=Slukker tavlens skærm om natten
+After=display-manager.service
+StartLimitIntervalSec=0
+
+[Service]
+User=$U
+Environment=DISPLAY=:0 XAUTHORITY=$H/.Xauthority
+ExecStart=/usr/local/bin/tavle-nat
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=graphical.target
+UNIT
+systemctl daemon-reload
+systemctl enable tavle-nat
+systemctl restart tavle-nat
 
 # --- tilføj Home Assistants offentlige SSH-nøgle (læses fra stdin) ---
 cat > /usr/local/bin/tavle-tilfoej-ha-noegle <<'SCRIPT'
@@ -147,3 +217,5 @@ DESK
 echo
 echo "Færdig. Tavlen starter ved næste login (adresse: $URL)."
 echo "Start den nu med:  tavle-ctl start"
+sleep 3
+echo "Nattesluk: $(systemctl is-active tavle-nat) (klokken er $(date +%H:%M))"
