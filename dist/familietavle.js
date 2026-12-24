@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.66.2";
+const FT_VERSION = "1.66.3";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -3216,7 +3216,7 @@ class Familietavle extends HTMLElement {
     if (!ps.length) return null;
     let t = ps.find((p) => p.entity === this._mTarget);
     if (!t) {
-      t = ps.find((p) => this._st(p.entity)?.state === "playing" && !this._isInput(this._st(p.entity))) || ps.find((p) => (this._st(p.entity)?.attributes.group_members || []).length > 1) || ps[0];
+      t = ps.find((p) => this._st(p.entity)?.state === "playing" && !this._isInput(this._st(p.entity))) || ps.find((p) => this._mGroup(p).length > 1) || ps[0];
       this._mTarget = t.entity;
     }
     return t;
@@ -3232,14 +3232,15 @@ class Familietavle extends HTMLElement {
   }
 
   // v1.54: MA's "Universal Player" kan ikke gruppere -> brug HEOS-entiteten (radio_entity), hvis den kan.
+  // v1.66.3: altid HEOS-entiteten, når den kan. Nogle MA-spillere kan selv gruppere og andre ikke,
+  // og HEOS afviser en gruppe, der blander MA- og HEOS-entiteter.
   _mCanGroup(id) {
     return !!((this._st(id)?.attributes.supported_features || 0) & 524288);
   }
 
   _mGrpEnt(p) {
     if (!p) return null;
-    if (this._mCanGroup(p.entity) || !p.radio_entity || !this._mCanGroup(p.radio_entity)) return p.entity;
-    return p.radio_entity;
+    return p.radio_entity && this._mCanGroup(p.radio_entity) ? p.radio_entity : p.entity;
   }
 
   _mGroup(p) {
