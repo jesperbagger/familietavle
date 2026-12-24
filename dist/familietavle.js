@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.66.1";
+const FT_VERSION = "1.66.2";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -1887,7 +1887,10 @@ class Familietavle extends HTMLElement {
       if (el._h !== html) { el._h = html; el.innerHTML = html; }
     };
     set(".t", hm(now).replace(/^(\d+)\D(\d+)$/, "$1<i>:</i>$2"));
-    set(".d", `${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]}`);
+    // v1.66.2: udetemperaturen fra tavlens vejr-entitet efter datoen (hele grader som resten af tavlen).
+    const temp = this._st(this._config.weather)?.attributes.temperature;
+    const deg = temp == null ? "" : ` - ${String(Math.round(temp) || 0).replace("-", "−")}\u00a0°C`;
+    set(".d", `${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]}${deg}`);
     const mus = this._saverMusic();
     set(".m", mus.map((x) => `<div class="s"><b>${esc(x.title)}</b>${x.artist ? `<span>${esc(x.artist)}</span>` : ""}${mus.length > 1 ? `<small>${esc(x.room)}</small>` : ""}</div>`).join(""));
     // Flyttes nogle få pixels hvert minut, så billedet ikke brænder fast.
