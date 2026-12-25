@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.66.3";
+const FT_VERSION = "1.66.4";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -298,6 +298,7 @@ class Familietavle extends HTMLElement {
         }
       }
     }
+    this._mVolTrack();
     const c = this._config;
     const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : []), ...this._energyEntities(), ...this._musicEntities(), ...this._ciEntities(), ...this._chLists()];
     const sig = watch.map((e) => {
@@ -3253,6 +3254,39 @@ class Familietavle extends HTMLElement {
     return out.length > 1 ? out : [p.entity];
   }
 
+  // v1.66.4: lydstyrken kan gå i stå på enten MA- eller HEOS-entiteten (forskelligt fra højttaler til højttaler),
+  // når der spilles i gruppe. Vis derfor den af de to, hvis lydstyrke sidst har ændret sig.
+  _mVolTrack() {
+    const seen = (this._mVolSeen = this._mVolSeen || {});
+    const src = (this._mVolSrc = this._mVolSrc || {});
+    for (const p of this._musicPlayers()) {
+      if (!p.radio_entity) continue;
+      const moved = [];
+      for (const id of [p.radio_entity, p.entity]) {
+        const v = this._st(id)?.attributes.volume_level;
+        if (v == null) continue;
+        if (seen[id] != null && seen[id] !== v) moved.push(id);
+        seen[id] = v;
+      }
+      if (moved.length) src[p.entity] = moved.length === 1 ? moved[0] : null;
+    }
+  }
+
+  // Tilstanden, lydstyrken læses fra. Er intet ændret endnu, bruges den senest opdaterede af de to.
+  _mVolSt(p) {
+    const has = (st) => st && st.attributes.volume_level != null;
+    const src = this._st((this._mVolSrc || {})[p.entity]);
+    if (has(src)) return src;
+    const ma = this._st(p.entity), heos = this._st(p.radio_entity);
+    if (!has(heos)) return ma;
+    if (!has(ma)) return heos;
+    return String(heos.last_updated || "") > String(ma.last_updated || "") ? heos : ma;
+  }
+
+  _mVol(p) {
+    return (p && this._mVolSt(p)?.attributes.volume_level) || 0;
+  }
+
   _mStatus(st) {
     if (!st || st.state === "unavailable") return "Ikke tilgængelig";
     const a = st.attributes;
@@ -3515,7 +3549,7 @@ class Familietavle extends HTMLElement {
         const unav = !st || st.state === "unavailable";
         const isT = p.entity === t.entity;
         const inG = tg.includes(p.entity);
-        const vol = Math.round((a.volume_level || 0) * 100);
+        const vol = Math.round(this._mVol(p) * 100);
         // v1.64: i en gruppe viser alle medlemmer lederens sang (kun lederen har MA-køen).
         const sst = !unav && inG && tg.length > 1 ? this._st(tg[0]) || st : st;
         const playing = sst?.state === "playing";
@@ -3525,7 +3559,7 @@ class Familietavle extends HTMLElement {
             <span class="htxt"><span class="hname">${esc(this._mName(p))}</span><span class="hsub">${esc(this._mStatus(sst))}</span></span>
           </button>
           <div class="volrow">
-            <ha-icon icon="${a.is_volume_muted || !vol ? "mdi:volume-off" : vol < 35 ? "mdi:volume-low" : vol < 70 ? "mdi:volume-medium" : "mdi:volume-high"}"></ha-icon>
+            <ha-icon icon="${this._mVolSt(p)?.attributes.is_volume_muted || !vol ? "mdi:volume-off" : vol < 35 ? "mdi:volume-low" : vol < 70 ? "mdi:volume-medium" : "mdi:volume-high"}"></ha-icon>
             <input type="range" min="0" max="100" step="1" value="${vol}" data-mvol="${esc(p.entity)}" aria-label="Lydstyrke ${esc(this._mName(p))}" ${unav ? "disabled" : ""} style="--v:${vol}%">
             <span class="volnum">${vol}</span>
           </div>
@@ -3536,7 +3570,7 @@ class Familietavle extends HTMLElement {
     // v1.55: master-lydstyrke for gruppen (relativ, så forskellen mellem højttalerne bevares).
     let master = "";
     if (tg.length > 1) {
-      const mv = Math.round(Math.max(...tg.map((id) => this._st(id)?.attributes.volume_level || 0)) * 100);
+      const mv = Math.round(Math.max(...tg.map((id) => this._mVol(this._musicPlayers().find((p) => p.entity === id)))) * 100);
       master = `<div class="spkmaster"><span class="mlabel"><ha-icon icon="mdi:speaker-multiple"></ha-icon>Hele gruppen</span>
         <div class="volrow"><ha-icon icon="${!mv ? "mdi:volume-off" : mv < 35 ? "mdi:volume-low" : mv < 70 ? "mdi:volume-medium" : "mdi:volume-high"}"></ha-icon>
         <input type="range" min="0" max="100" step="1" value="${mv}" data-mmaster="${mv}" aria-label="Lydstyrke for hele gruppen" style="--v:${mv}%"><span class="volnum">${mv}</span></div></div>`;
@@ -4175,7 +4209,7 @@ class Familietavle extends HTMLElement {
         const from = Number(mm.getAttribute("data-mmaster")) / 100;
         const to = Number(mm.value) / 100;
         for (const id of this._mGroup(t)) {
-          const v = this._st(id)?.attributes.volume_level || 0;
+          const v = this._mVol(this._musicPlayers().find((p) => p.entity === id));
           const nv = from > 0 ? Math.min(1, Math.max(0, v * (to / from))) : to;
           this._svc("media_player", "volume_set", { entity_id: id, volume_level: Math.round(nv * 100) / 100 });
         }
