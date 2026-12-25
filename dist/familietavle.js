@@ -1887,16 +1887,13 @@ class Familietavle extends HTMLElement {
       const el = root.querySelector(q);
       if (el._h !== html) { el._h = html; el.innerHTML = html; }
     };
-    set(".t", hm(now).replace(/^(\d+)\D(\d+)$/, "$1<i>:</i>$2"));
+    set(".t", hm(now).replace(/^(\d+)\D(\d+)$/, "<span>$1</span><i>:</i><span>$2</span>"));
     // v1.66.2: udetemperaturen fra tavlens vejr-entitet efter datoen (hele grader som resten af tavlen).
     const temp = this._st(this._config.weather)?.attributes.temperature;
-    const deg = temp == null ? "" : ` - ${String(Math.round(temp) || 0).replace("-", "−")}\u00a0°C`;
+    const deg = temp == null ? "" : ` · ${String(Math.round(temp) || 0).replace("-", "−")}\u00a0°C`;
     set(".d", `${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]}${deg}`);
     const mus = this._saverMusic();
     set(".m", mus.map((x) => `<div class="s"><b>${esc(x.title)}</b>${x.artist ? `<span>${esc(x.artist)}</span>` : ""}${mus.length > 1 ? `<small>${esc(x.room)}</small>` : ""}</div>`).join(""));
-    // Flyttes nogle få pixels hvert minut, så billedet ikke brænder fast.
-    const k = Math.floor(now.getTime() / 60000);
-    root.querySelector(".in").style.transform = `translate(${((k * 7) % 41) - 20}px, ${((k * 11) % 31) - 15}px)`;
   }
 
   /* ---------- v1.58: skærmtastatur til touchskærm uden tastatur ---------- */
@@ -6276,8 +6273,11 @@ const SAVER_STYLE = `
   display:flex; align-items:center; justify-content:center; font-family:'FT Saver',-apple-system,system-ui,sans-serif; text-align:center; overflow:hidden; }
 .sv.on { opacity:1; }
 .in { position:relative; width:86vw; }
-.t { font-weight:500; font-size:min(23vw, 39vh); line-height:.95; letter-spacing:-.035em; font-variant-numeric:lining-nums tabular-nums; }
-.t i { font-style:normal; position:relative; top:-.065em; }
+/* Kolon står fast midt på skærmen; timer og minutter vokser udad på hver sin side. */
+.t { display:grid; grid-template-columns:1fr auto 1fr; font-weight:500; font-size:min(23vw, 39vh); line-height:.95; letter-spacing:-.035em; font-variant-numeric:lining-nums tabular-nums; }
+.t span:first-child { text-align:right; }
+.t span:last-child { text-align:left; }
+.t i { font-style:normal; position:relative; top:-.065em; left:-.0025em; letter-spacing:0; margin:0 -.0175em; }
 .d { font-weight:500; font-size:max(18px, min(2.1vw, 3.6vh)); letter-spacing:0; margin-top:2.6vh; opacity:.72; }
 .m { position:absolute; top:100%; left:0; right:0; margin-top:9vh; display:flex; justify-content:center; gap:6vw; }
 .s { min-width:0; display:flex; flex-direction:column; gap:.6vh; }
