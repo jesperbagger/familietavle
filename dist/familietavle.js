@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.66.4";
+const FT_VERSION = "1.67.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -1871,12 +1871,72 @@ class Familietavle extends HTMLElement {
       const lead = this._mGroup(p)[0];
       if (seen.has(lead)) continue;
       const lp = this._musicPlayers().find((x) => x.entity === lead) || p;
+      const station = this._saverStation(lp);
+      if (station) {
+        seen.add(lead);
+        out.push({ ...this._drLookup(station), room: this._mName(lp) });
+        continue;
+      }
       const st = [lead, lp.radio_entity].map((id) => id && this._st(id)).find((x) => x && x.state === "playing" && !this._isInput(x) && (x.attributes.media_title || x.attributes.media_artist));
       if (!st) continue;
       seen.add(lead);
       out.push({ title: st.attributes.media_title || st.attributes.media_artist, artist: st.attributes.media_title ? st.attributes.media_artist || "" : "", room: this._mName(lp) });
     }
     return out.slice(0, 2);
+  }
+
+  // v1.67: navnet på den radiostation, HEOS spiller, ellers "". HEOS kan hænge fast i den sidste station, så hvis
+  // Music Assistant selv spiller (eller melder en anden kilde end HEOS), er det ikke radio.
+  _saverStation(p) {
+    const h = this._st(p.radio_entity);
+    if (!h || h.state !== "playing" || !h.attributes.source || this._isInput(h)) return "";
+    const ma = this._st(p.entity);
+    const app = ma && ma !== h && ma.state === "playing" ? ma.attributes.app_id : null;
+    if (app != null && h.attributes.media_source_id != null && String(app) !== String(h.attributes.media_source_id)) return "";
+    return String(h.attributes.source);
+  }
+
+  // Program og aktuelt nummer fra DR. HEOS' egen tekst er lange programbeskrivelser og bruges ikke.
+  // Andre stationer har ingen kendt datakilde og vises kun med navn.
+  _drLookup(station) {
+    const name = station.replace(/\s*\([^)]*\)\s*$/, "");
+    const out = { radio: true, title: name, artist: "" };
+    if (!/^DR\b/i.test(name)) return out;
+    const dr = (this._dr = this._dr || { now: null, tracks: {}, next: {} });
+    this._drLoad("now", "schedules/all/now", 60000, (d) => Array.isArray(d) && (dr.now = d));
+    const ch = name.replace(/^DR\s+/i, "").toLowerCase();
+    const title = (x) => String(x.channel?.title || "").toLowerCase();
+    const list = dr.now || [];
+    const prog = list.find((x) => title(x) === ch) || list.find((x) => title(x) && ch.startsWith(title(x) + " "));
+    const slug = prog?.channel?.slug;
+    if (!slug) return out;
+    this._drLoad(slug, `indexpoints/live/${encodeURIComponent(slug)}`, 15000, (d) => Array.isArray(d?.items) && (dr.tracks[slug] = d.items));
+    if (Date.parse(prog.endTime) > Date.now()) {
+      const t = String(prog.title || "");
+      out.title = (t.length > 40 && prog.series?.title) || t || name;
+    }
+    // Lyden er ca. et halvt minut efter DR's liste (samme forsinkelse, som Music Assistant regner med).
+    const at = Date.now() - 30000;
+    const cur = (dr.tracks[slug] || [])
+      .map((x) => ({ x, from: Date.parse(x.playedTime) }))
+      .filter(({ x, from }) => from <= at && at < from + Number(x.durationMilliseconds || 0))
+      .sort((a, b) => b.from - a.from)[0];
+    if (cur) out.song = [cur.x.title, cur.x.description].filter(Boolean).join(" - ");
+    return out;
+  }
+
+  _drLoad(key, path, every, done) {
+    const dr = this._dr;
+    if (Date.now() < (dr.next[key] || 0)) return;
+    dr.next[key] = Date.now() + every;
+    // Nøglen er den offentlige, som DR's egen webafspiller sender; den er ikke personlig.
+    fetch(`https://api.dr.dk/radio/v5/${path}`, { headers: { Accept: "application/json", "x-apikey": "6Wkh8s98Afx1ZAaTT4FuWODTmvWGDPpR" } })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status))))
+      .then((d) => { done(d); this._saverDraw(); })
+      .catch((e) => {
+        dr.next[key] = Date.now() + Math.max(every, 60000);
+        console.warn("Familietavle: DR", key, e);
+      });
   }
 
   _saverDraw() {
@@ -1893,7 +1953,7 @@ class Familietavle extends HTMLElement {
     const deg = temp == null ? "" : ` · ${String(Math.round(temp) || 0).replace("-", "−")}\u00a0°C`;
     set(".d", `${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]}${deg}`);
     const mus = this._saverMusic();
-    set(".m", mus.map((x) => `<div class="s"><b>${esc(x.title)}</b>${x.artist ? `<span>${esc(x.artist)}</span>` : ""}${mus.length > 1 ? `<small>${esc(x.room)}</small>` : ""}</div>`).join(""));
+    set(".m", mus.map((x) => x.radio ? `<div class="s r"><b>${esc(x.title)}${x.song ? ` - "${esc(x.song)}"` : ""}</b>${mus.length > 1 ? `<small>${esc(x.room)}</small>` : ""}</div>` : `<div class="s"><b>${esc(x.title)}</b>${x.artist ? `<span>${esc(x.artist)}</span>` : ""}${mus.length > 1 ? `<small>${esc(x.room)}</small>` : ""}</div>`).join(""));
   }
 
   /* ---------- v1.58: skærmtastatur til touchskærm uden tastatur ---------- */
@@ -6264,6 +6324,39 @@ header.top.hwrap .bannerrow .banner.bquote { display:none; }
   main.musicmain .plgrid { grid-template-columns:repeat(6, minmax(0,1fr)); gap:10px; }
   main.musicmain .plsub { margin-top:8px; }
 }
+/* v1.67: Musiksiden er lavere, så radiokanalerne ses uden at rulle på liggende skærme.
+   Gruppeknappen står ud for højttalerens navn, og "Hele gruppen" fylder kun én linje. */
+main.musicmain .spkgrid { gap:10px; }
+main.musicmain .spk { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 10px; align-items:center; padding:9px 12px; }
+main.musicmain .spk.sel { padding:8px 11px; }
+main.musicmain .spk .volrow { grid-column:1 / -1; grid-row:2; }
+main.musicmain .spk .hbtn.grp { min-height:44px; padding:8px 12px; white-space:nowrap; }
+main.musicmain .spktag { padding:0; }
+@media (min-width: 601px) {
+  main.musicmain .spkmaster { display:flex; align-items:center; gap:14px; padding:2px 14px; margin-bottom:10px; }
+  main.musicmain .spkmaster .mlabel { flex:0 0 auto; }
+  main.musicmain .spkmaster .volrow { flex:1; min-width:0; }
+}
+@media (min-width: 1100px) and (orientation: landscape) {
+  main.musicmain .col { gap:12px; }
+  main.musicmain .nowcard, main.musicmain .nowcard ~ .card { padding-top:12px; padding-bottom:12px; }
+  main.musicmain .nowcard .chead, main.musicmain .nowcard ~ .card .chead { margin-bottom:8px; }
+  main.musicmain .cover { width:124px; height:124px; flex-basis:124px; border-radius:14px; }
+  main.musicmain .ntitle { font-size:26px; }
+  main.musicmain .nartist { font-size:16px; margin-top:4px; }
+  main.musicmain .mctls { margin-top:8px; }
+  main.musicmain .mctl { width:48px; height:48px; flex-basis:48px; --mdc-icon-size:26px; }
+  main.musicmain .mctl.mplay { width:56px; height:56px; flex-basis:56px; --mdc-icon-size:32px; }
+  main.musicmain .radios { gap:8px; }
+  main.musicmain .radio { padding:11px 14px; }
+}
+@media (min-width: 1100px) and (max-width: 1399px) and (orientation: landscape) {
+  main.musicmain .now { flex-wrap:nowrap; gap:14px; }
+  main.musicmain .nowtxt { flex:1 1 0; min-width:0; }
+  main.musicmain .mctls { gap:8px; }
+  main.musicmain .pcbox { width:84px; height:84px; }
+  main.musicmain .pcq small { display:none; }
+}
 `;
 
 // v1.66: pauseskærmens eget udseende (ligger i sin egen shadow-DOM over hele siden).
@@ -6285,6 +6378,7 @@ const SAVER_STYLE = `
 .s b, .s span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .s b { font-weight:500; font-size:max(20px, min(2.3vw, 4vh)); line-height:1.25; }
 .s span { font-weight:500; font-size:max(16px, min(1.5vw, 2.7vh)); line-height:1.3; opacity:.72; }
+.s.r b { white-space:normal; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; text-wrap:balance; }
 .s small { font-weight:500; font-size:max(13px, min(1vw, 1.8vh)); opacity:.55; }
 @media (prefers-reduced-motion: reduce) { .sv { transition:none; } }
 `;
