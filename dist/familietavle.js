@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.67.0";
+const FT_VERSION = "1.68.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -468,6 +468,7 @@ class Familietavle extends HTMLElement {
       seenEv.add(k);
       return true;
     });
+    all.forEach((e) => (e.title = this._plainTitle(e)));
     this._events = [...all, ...this._birthdayEvents(monday, end)].sort((a, b) => a.start - b.start || (b.allDay - a.allDay));
     this._loadedDay = today.getTime();
     this._render();
@@ -873,7 +874,7 @@ class Familietavle extends HTMLElement {
         <div class="eyebrow">Mangler · ${open.length}</div>
         <div class="slist">${open.length ? open.map(row).join("") : '<div class="empty pad">Intet mangler.</div>'}${done.map(row).join("")}</div>
         ${done.length ? `<div class="right"><button class="link" data-clear-done>Ryd afkrydsede</button></div>` : ""}
-        ${wishes.length ? `<div class="eyebrow">Ønsker · ${wishes.length}</div><div class="slist">${wishes.map(wishRow).join("")}</div>` : ""}`;
+        ${wishes.length ? `<div class="eyebrow wishhead">Ønsker · ${wishes.length}${this._config.adult_pin && this._wishFree() ? `<button class="mini" data-wish-lock><ha-icon icon="mdi:lock-open-variant-outline"></ha-icon>Lås</button>` : ""}</div><div class="slist">${wishes.map(wishRow).join("")}</div>` : ""}`;
 
     const cats = this._config.shopping_categories || [];
     const cat = this._shopCat != null ? cats[this._shopCat] : null;
@@ -1066,7 +1067,18 @@ class Familietavle extends HTMLElement {
 
   _onDay(day) {
     const next = addDays(day, 1);
-    return this._events.filter((e) => e.start < next && e.end > day);
+    const evs = this._events.filter((e) => e.start < next && e.end > day);
+    // v1.68: helligdagskalenderen har både "Nytår" og "Nytårsaften" samme dag. Vis kun den mest præcise.
+    const hol = evs.filter((e) => e.kind === "holiday").map((e) => e.title.toLowerCase());
+    return evs.filter((e) => e.kind !== "holiday" || !hol.some((t) => t.length > e.title.length && t.startsWith(e.title.toLowerCase())));
+  }
+
+  // v1.68: "Dagvagt 6:45-19" -> "Dagvagt", når tiden i titlen er præcis aftalens egen tid (den vises ved siden af).
+  _plainTitle(e) {
+    if (e.allDay || (e.kind !== "event" && e.kind !== "work")) return e.title;
+    const m = /^(.*\S)\s+(?:kl\.?\s*)?(\d{1,2})(?:[:.](\d{2}))?\s*[-–]\s*(\d{1,2})(?:[:.](\d{2}))?$/i.exec(e.title);
+    const is = (d, h, mi) => d.getHours() === Number(h) % 24 && d.getMinutes() === Number(mi || 0);
+    return m && is(e.start, m[2], m[3]) && is(e.end, m[4], m[5]) ? m[1] : e.title;
   }
 
   // v1.53: affald i morgen (skraldespand ud i aften) + vejret i morgen tidlig, vist øverst i "I morgen".
@@ -1777,14 +1789,43 @@ class Familietavle extends HTMLElement {
     if (key === "cal" && this._page !== "cal") this._calBack = this._page || null;
     const changed = this._page !== key;
     this._page = key;
+    this._calWeek = null;
     if (key === "weather") this._subscribeHourly();
     this._armReturn();
-    this._render();
-    if (changed && !auto) {
-      try {
-        this.scrollIntoView({ block: "start" });
-      } catch (e) {}
-      window.scrollTo(0, 0);
+    const draw = () => {
+      this._render();
+      if (changed && !auto) {
+        try {
+          this.scrollIntoView({ block: "start" });
+        } catch (e) {}
+        window.scrollTo(0, 0);
+      }
+    };
+    if (changed && !auto && !this._svEl) this._soft(draw);
+    else draw();
+  }
+
+  // v1.68: sideskift toner over i stedet for at klippe. Browseren blander et billede af den gamle side med den nye,
+  // så almindelige opdateringer af tavlen ikke påvirkes. Kan browseren det ikke, skiftes der som før.
+  _soft(draw) {
+    if (!document.startViewTransition || document.hidden || !this.isConnected || matchMedia("(prefers-reduced-motion: reduce)").matches) return draw();
+    if (!document.getElementById("ft-soft")) {
+      const st = document.createElement("style");
+      st.id = "ft-soft";
+      st.textContent = "html.ft-soft::view-transition { pointer-events:none; } html.ft-soft::view-transition-group(root), html.ft-soft::view-transition-old(root), html.ft-soft::view-transition-new(root) { animation-duration:.4s; animation-timing-function:ease; }";
+      document.head.appendChild(st);
+    }
+    const n = (this._softN = (this._softN || 0) + 1);
+    const root = document.documentElement;
+    root.classList.add("ft-soft");
+    const done = () => n === this._softN && root.classList.remove("ft-soft");
+    try {
+      const vt = document.startViewTransition(draw);
+      vt.ready.catch(() => {});
+      vt.finished.then(done, done);
+    } catch (e) {
+      done();
+      draw();
     }
   }
 
@@ -1827,6 +1868,7 @@ class Familietavle extends HTMLElement {
 
   _saverShow() {
     if (this._svEl) return;
+    this._wishLock();
     this._kbHide();
     // v1.66.1: Inter i den store display-udgave (tæt på iPhones skrift). Hentes under eget navn, for tavlen bruger
     // selv "Inter" til cifre, og ellers ville al tavlens tekst skifte skrift.
@@ -1850,7 +1892,8 @@ class Familietavle extends HTMLElement {
       if (this._svEl !== host) return;
       this._svEl = null;
       this._svLast = Date.now();
-      sr.querySelector(".sv").classList.remove("on");
+      sv.style.setProperty("--shown", getComputedStyle(sr.querySelector(".in")).opacity); // uret toner ud sammen med det sorte
+      sv.classList.remove("on");
       setTimeout(() => host.remove(), 400); // bliver liggende, til trykket er ovre
     };
     const sv = sr.querySelector(".sv");
@@ -1932,7 +1975,7 @@ class Familietavle extends HTMLElement {
     // Nøglen er den offentlige, som DR's egen webafspiller sender; den er ikke personlig.
     fetch(`https://api.dr.dk/radio/v5/${path}`, { headers: { Accept: "application/json", "x-apikey": "6Wkh8s98Afx1ZAaTT4FuWODTmvWGDPpR" } })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status))))
-      .then((d) => { done(d); this._saverDraw(); })
+      .then((d) => { done(d); this._saverDraw(); if (!this._svEl && this._page === "music") this._mRadioDraw(); })
       .catch((e) => {
         dr.next[key] = Date.now() + Math.max(every, 60000);
         console.warn("Familietavle: DR", key, e);
@@ -2246,7 +2289,7 @@ class Familietavle extends HTMLElement {
     const f = this._calFilter || "all";
     const monday = addDays(today, -((today.getDay() + 6) % 7));
     const weeks = c.calendar_weeks || 6;
-    let html = "";
+    const list = [];
     for (let w = 0; w < weeks; w++) {
       const ws = addDays(monday, w * 7);
       const we = addDays(ws, 7);
@@ -2273,15 +2316,52 @@ class Familietavle extends HTMLElement {
             })
             .join("")}</div></div>`;
       }
-      html += `<div class="cweek ${w === 0 ? "now" : ""}">
+      list.push(`<div class="cweek ${w === 0 ? "now" : ""}">
         <div class="cwh"><b>Uge ${isoWeek(ws)}</b> <span>${ws.getDate()}.${ws.getMonth() !== last.getMonth() ? " " + MONTH_SHORT[ws.getMonth()] : ""}–${last.getDate()}. ${MONTH_SHORT[last.getMonth()]}${last.getFullYear() !== today.getFullYear() ? " " + last.getFullYear() : ""}</span></div>
         ${days || '<div class="empty">Ingen aftaler</div>'}
-      </div>`;
+        <button class="cmore" data-calweek="${w}" hidden></button>
+      </div>`);
     }
+    // v1.68: på liggende skærme står ugerne under hinanden i tre spalter med højde efter indhold, så alle ses på én gang.
+    // På mindre skærme er spalterne "display:contents", og ugerne ligger i rækker som før.
+    const per = Math.max(1, Math.ceil(weeks / 3));
+    let html = "";
+    for (let i = 0; i < weeks; i += per) html += `<div class="ccol">${list.slice(i, i + per).join("")}</div>`;
+    const open = this._calWeek != null && list[this._calWeek];
+    const pop = open ? `<div class="overlay" data-calweekx><div class="modal cwmodal" role="dialog" aria-modal="true" aria-label="Hele ugen">${open}<div class="addbtns"><button class="soft big" data-calweekclose>Luk</button></div></div></div>` : "";
     const pills = [{ k: "all", n: "Alle" }, { k: "shared", n: "Fælles" }, ...c.people.map((p) => ({ k: p.key, n: p.name, color: p.color }))]
       .map((x) => `<button class="pill ${f === x.k ? "on" : ""}" data-calf="${esc(x.k)}">${x.color ? `<span class="dot" style="background:${x.color}">${esc(x.k)}</span>` : ""}${esc(x.n)}</button>`)
       .join("");
-    return { grid: `<div class="cgrid">${html}</div>`, pills };
+    return { grid: `<div class="cgrid">${html}</div>${pop}`, pills };
+  }
+
+  // v1.68: får ugerne ikke plads, strammes linjerne i to trin; først derefter gemmes de sidste aftaler bag "+ N mere".
+  _fitCal() {
+    const g = this._page === "cal" && this.shadowRoot && this.shadowRoot.querySelector(".cgrid");
+    if (!g) return;
+    g.classList.remove("t1", "t2");
+    g.querySelectorAll("[data-off]").forEach((x) => { x.hidden = false; x.removeAttribute("data-off"); });
+    g.querySelectorAll(".cmore").forEach((x) => (x.hidden = true));
+    const cols = [...g.querySelectorAll(".ccol")];
+    if (!cols.length || getComputedStyle(cols[0]).display === "contents") return;
+    const over = (c) => c.scrollHeight > c.clientHeight + 1;
+    for (const t of ["t1", "t2"]) if (cols.some(over)) g.classList.add(t);
+    const off = (x) => { x.hidden = true; x.setAttribute("data-off", ""); };
+    for (const c of cols) {
+      const wks = [...c.querySelectorAll(".cweek")].map((el) => ({ el, evs: [...el.querySelectorAll(".cev")], n: 0 }));
+      for (let i = 0; i < 300 && over(c); i++) {
+        const w = wks.reduce((a, b) => (b.evs.length > a.evs.length ? b : a));
+        if (w.evs.length < 2) break;
+        const ev = w.evs.pop();
+        off(ev);
+        const day = ev.closest(".cday");
+        if (!day.querySelector(".cev:not([hidden])")) off(day);
+        w.n++;
+        const more = w.el.querySelector(".cmore");
+        more.hidden = false;
+        more.textContent = `+ ${w.n} mere`;
+      }
+    }
   }
 
   _initialPage() {
@@ -2412,7 +2492,7 @@ class Familietavle extends HTMLElement {
     return `<div class="card grow pricecard">
       <div class="chead"><h2>Elpris</h2><span class="sub">kr./kWh inkl. tariffer og afgifter${this._extra() ? " samt tillæg" : ""}</span></div>
       <div class="ptop">
-        <div class="pnow"><span class="eyebrow">Pris nu</span><div class="pbig" style="color:${this._priceColor(cur, lo, hi)}">${this._kr(cur)}<small>kr.</small></div></div>
+        <div class="prnow"><span class="eyebrow">Pris nu</span><div class="pbig" style="color:${this._priceColor(cur, lo, hi)}">${this._kr(cur)}<small>kr.</small></div></div>
         <div class="pstats">
           <div class="pstat"><span>I dag lav / høj</span><b>${mm(a.today_min)} / ${mm(a.today_max)}</b></div>
           ${tomorrow}
@@ -2532,12 +2612,17 @@ class Familietavle extends HTMLElement {
     const sess = this._num(z.session);
     const tot = this._num(z.total);
     const online = this._st(z.online)?.state;
-    const charging = m === "connected_charging";
+    // v1.68: laderens egen tilstand kan blive hængende på "lader", efter at bilen er færdig. Er der ingen effekt,
+    // og melder Monta heller ikke ladning, så lader den ikke.
+    const mst = z.monta ? this._st(z.monta.state)?.state : null;
+    const stuck = m === "connected_charging" && kw != null && kw < 0.05 && !!mst && !["busy-charging", "unknown", "unavailable"].includes(mst);
+    const charging = m === "connected_charging" && !stuck;
+    const label = stuck ? (sess ? "Færdig, kabel sidder i" : "Tilsluttet, lader ikke") : MODE[m] || (m || "–").replace(/_/g, " ");
     return `<div class="card">
       <div class="chead"><h2>${esc(z.name || "Lader")}</h2><span class="sub">${online === "off" ? "Offline" : esc(z.note || "")}</span></div>
       <div class="charger ${charging ? "on" : ""}">
         <span class="hico"><ha-icon icon="${charging ? "mdi:ev-station" : "mdi:ev-plug-type2"}"></ha-icon></span>
-        <div class="htxt"><div class="hname">${esc(MODE[m] || (m || "–").replace(/_/g, " "))}</div><div class="hsub">${charging && kw != null ? `${kw.toFixed(1).replace(".", ",")} kW · ` : ""}Denne opladning ${sess != null ? sess.toFixed(1).replace(".", ",") : "–"} kWh</div></div>
+        <div class="htxt"><div class="hname">${esc(label)}</div><div class="hsub">${charging && kw != null ? `${kw.toFixed(1).replace(".", ",")} kW · ` : ""}Denne opladning ${sess != null ? sess.toFixed(1).replace(".", ",") : "–"} kWh</div></div>
       </div>
       ${this._renderMonta(z.monta)}
       <div class="sub" style="margin-top:8px">Måler i alt: ${tot != null ? Math.round(tot).toLocaleString("da-DK") : "–"} kWh</div>
@@ -2574,7 +2659,55 @@ class Familietavle extends HTMLElement {
     } else if (noCar) btns.push(`<button class="hbtn" disabled>Ingen bil tilsluttet</button>`);
     else btns.push(this._act(lbl, () => this._montaSvc("turn_on", mo.switch), mo.confirm || "Start en privat ladning nu?", "go"));
     return `<div class="sub" style="margin-top:10px">Monta: ${esc(TXT[st] || (st || "–"))}${noCar ? " · ingen bil" : ""}</div>
-      <div class="hacts" style="margin-top:8px">${btns.join("")}</div>${mo.note ? `<div class="sub" style="margin-top:6px">${esc(mo.note)}</div>` : ""}`;
+      <div class="hacts" style="margin-top:8px">${btns.join("")}</div>${mo.note ? `<div class="sub mnote" style="margin-top:6px">${esc(this._montaNote(mo, st, noCar))}</div>` : ""}`;
+  }
+
+  // v1.68: noten om nattens laderegel følger, om reglen faktisk er klar. Tidspunkt og betaler læses af noten i
+  // dashboardet ("… kl. 22.30 (Firma)"). Uden et tidspunkt vises noten uændret.
+  _montaNote(mo, st, noCar) {
+    const m = /kl\.?\s*(\d{1,2})[.:](\d{2})/i.exec(mo.note);
+    if (!m) return mo.note;
+    const at = `${pad(Number(m[1]))}.${m[2]}`;
+    const who = (/\(([^()]+)\)\s*$/.exec(mo.note) || [])[1];
+    const pay = who ? ` (${who})` : "";
+    if (st === "busy-scheduled") return `Klar: lader kl. ${at} via Monta-reglen${pay}`;
+    if (noCar) return `Sæt firmabilen til før kl. ${at}${pay}`;
+    if (st !== "busy-charging" && st !== "busy-non-charging") return mo.note;
+    const start = this._montaStart(mo);
+    if (start == null) return mo.note;
+    const mins = Number(m[1]) * 60 + Number(m[2]);
+    const d = new Date(start);
+    const since = (d.getHours() * 60 + d.getMinutes() - mins + 1440 + 2) % 1440; // 2 min. slør: Monta aflæses hvert 2. minut
+    const scr = Date.parse(this._st(mo.private_script)?.attributes.last_triggered || 0) || 0;
+    const byHand = scr && start - scr > -60000 && start - scr < 600000;
+    if (since < (Number(mo.rule_hours) || 8) * 60 && !byHand) return `Ladet via Monta-reglen kl. ${at}${pay}`;
+    return `Nattens regel kører ikke, der er ladet manuelt. Sæt kablet i firmabilen for at bruge den.`;
+  }
+
+  // Hvornår startede den ladning, der er i gang (eller sat på pause)? Læses i historikken én gang pr. tilstandsskift.
+  // null = ukendt endnu; så vises noten fra dashboardet.
+  _montaStart(mo) {
+    const s = this._st(mo.state);
+    const key = s.state + s.last_changed;
+    const c = this._mtS;
+    if (c && c.key === key) return c.start;
+    this._mtS = { key, start: c ? c.start : null };
+    const from = new Date(Date.now() - 48 * 3600000).toISOString();
+    Promise.resolve(this._hass.callApi("GET", `history/period/${from}?filter_entity_id=${mo.state}&minimal_response&no_attributes`))
+      .then((res) => {
+        const on = (x) => x === "busy-charging" || x === "busy-non-charging";
+        let start = null;
+        for (const x of (res && res[0]) || []) {
+          if (x.state === "unavailable" || x.state === "unknown") continue;
+          if (!on(x.state)) start = null;
+          else if (start == null && x.state === "busy-charging") start = Date.parse(x.last_changed);
+        }
+        if (this._mtS.key !== key) return;
+        this._mtS.start = start;
+        this._render();
+      })
+      .catch(() => {});
+    return this._mtS.start;
   }
 
   _montaSvc(service, id) {
@@ -2676,6 +2809,9 @@ class Familietavle extends HTMLElement {
     const day = n(h.energy_day), exp = n(h.expected_energy_day), vol = n(h.volume_day);
     const sup = n(h.supply), ret = n(h.return), eret = n(h.expected_return), dt = n(h.delta_t);
     const pen = this._st(h.penalty)?.state === "on";
+    // v1.68: "gebyr" fra integrationen betyder kun, at returen er over målet. Koster det 0 kr. i årets estimat, er det ikke en advarsel.
+    const fee = n(h.fee || String(h.penalty || "").replace(/^binary_sensor\.(.+)_gebyr_for_returtemperatur$/, "sensor.$1_estimeret_arlig_motivationsbonus_tillaeg"));
+    const free = pen && fee === 0;
     const fc = n(h.forecast_year), bal = n(h.balance);
     const sy = this._st(h.synced)?.state;
     const syTxt = sy && !["unknown", "unavailable"].includes(sy) ? "Hentet " + this._ago(new Date(sy)) : "";
@@ -2690,9 +2826,9 @@ class Familietavle extends HTMLElement {
       </div>
       <div class="facts">
         ${fact("mdi:thermometer-chevron-up", "Fremløb", sup != null ? `${nf(sup, 1)} °C` : "–")}
-        ${fact("mdi:thermometer-chevron-down", "Retur", ret != null ? `${nf(ret, 1)} °C${eret != null ? ` · mål ${nf(eret, 0)} °C` : ""}` : "–", ret != null && eret != null && ret > eret)}
+        ${fact("mdi:thermometer-chevron-down", eret != null ? `Retur (mål ${nf(eret, 0)} °C)` : "Retur", ret != null ? `${nf(ret, 1)} °C` : "–", !free && ret != null && eret != null && ret > eret)}
         ${fact("mdi:delta", "Afkøling", dt != null ? `${nf(dt, 1)} °C` : "–")}
-        ${fact(pen ? "mdi:alert-circle-outline" : "mdi:check-circle-outline", "Motivationstarif", h.penalty ? (pen ? "Gebyr for høj retur" : "Intet gebyr") : "–", pen)}
+        ${fact(pen && !free ? "mdi:alert-circle-outline" : "mdi:check-circle-outline", "Motivationstarif", h.penalty ? (free ? "Over mål · 0 kr." : pen ? "Gebyr for høj retur" : "Intet gebyr") : "–", pen && !free)}
         ${fact("mdi:chart-line", "Årsprognose", fc != null ? `${Math.round(fc).toLocaleString("da-DK")} kWh` : "–")}
         ${fact("mdi:cash", "Restbeløb til faktura", bal != null ? `${nf(bal, 0)} kr.` : "–")}
       </div>
@@ -3073,7 +3209,7 @@ class Familietavle extends HTMLElement {
       const bal = this._ciPoints(key) || 0;
       const sk = this._ciStreak(key);
       body = `<div class="cwdone pdone"><ha-icon icon="mdi:party-popper"></ha-icon><h2>Godt gået, ${esc(pp ? pp.name : "")}!</h2>
-        <div class="pbig"><span><ha-icon icon="mdi:piggy-bank"></ha-icon><b>${bal}</b></span><span><ha-icon icon="mdi:fire"></ha-icon><b>${sk}</b></span></div></div>`;
+        <div class="pdnum"><span><ha-icon icon="mdi:piggy-bank"></ha-icon><b>${bal}</b></span><span><ha-icon icon="mdi:fire"></ha-icon><b>${sk}</b></span></div></div>`;
       next = `<button class="bdark big parrow" data-ciwclose aria-label="Færdig"><ha-icon icon="mdi:check-bold"></ha-icon></button>`;
     } else if (step === "mood") {
       body = `<h2>Hvordan har du det, ${esc(pp ? pp.name : "")}?</h2>${this._ciMoodQs()
@@ -3418,20 +3554,40 @@ class Familietavle extends HTMLElement {
     q = q.trim();
     if (q.length < 2) return;
     const kind = this._mKind === "track" ? "track" : "playlist";
-    this._mRes = { q, kind, loading: true, items: [] };
+    const n = (this._mSeq = (this._mSeq || 0) + 1);
+    const stale = () => n !== this._mSeq || (this._mQ || "").trim() !== q || (this._mKind === "track" ? "track" : "playlist") !== kind;
+    const old = this._mRes && this._mRes.kind === kind ? this._mRes.items : [];
+    this._mRes = { q, kind, loading: true, items: old };
     this._render();
-    let items = [];
-    try {
-      const x = await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "music_assistant", service: "search", service_data: { config_entry_id: m.config_entry_id, name: q, media_type: [kind], limit: m.search_limit || 40 }, return_response: true });
-      const seen = new Set();
+    const get = async (limit) => {
+      const x = await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "music_assistant", service: "search", service_data: { config_entry_id: m.config_entry_id, name: q, media_type: [kind], limit }, return_response: true });
       // v1.64: sange med available === false (fx kun-Go+) vises ikke. MA sorterer selv forsmag og DRM fra.
-      items = ((x && x.response && x.response[kind + "s"]) || []).filter((i) => i && i.uri && i.available !== false && !seen.has(i.uri) && seen.add(i.uri));
+      return ((x && x.response && x.response[kind + "s"]) || []).filter((i) => i && i.uri && i.available !== false);
+    };
+    const show = (items, more) => {
+      const seen = new Set();
+      this._mRes = { q, kind, loading: false, more, items: items.filter((i) => !seen.has(i.uri) && seen.add(i.uri)) };
+      if (this._page === "music" && !this._mDrag) this._render();
+    };
+    // v1.68: Music Assistant henter Spotify 10 ad gangen med pause imellem og svarer først, når alt er hentet.
+    // Vis derfor de første 10 med det samme, og hent resten bagefter, hvis der ikke er skrevet videre.
+    let first = [];
+    try {
+      first = await get(10);
     } catch (e) {
       console.warn("Familietavle: music_assistant.search", e);
     }
-    if ((this._mQ || "").trim() !== q || (this._mKind === "track" ? "track" : "playlist") !== kind) return; // brugeren har skrevet videre
-    this._mRes = { q, kind, loading: false, items };
-    if (this._page === "music") this._render();
+    if (stale()) return;
+    show(first, true);
+    await new Promise((r) => setTimeout(r, 600));
+    if (stale()) return;
+    let rest = [];
+    try {
+      rest = await get(m.search_limit || 20); // 20 i alt rækker til 8 pr. kilde
+    } catch (e) {
+      console.warn("Familietavle: music_assistant.search", e);
+    }
+    if (!stale()) show([...first, ...rest], false);
   }
 
   // v1.41: playlister spillet i Spotify-appen (telefon, pc) læses fra Spotify-integrationens historik (attribut media_playlist)
@@ -3567,7 +3723,49 @@ class Familietavle extends HTMLElement {
     return src ? `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:this.className+' noimg'}))">` : `<span class="${cls} noimg"><ha-icon icon="mdi:music"></ha-icon></span>`;
   }
 
+  // v1.68: spiller gruppen radio? Radioen kører på HEOS-entiteten, så Music Assistant siger "ingen musik".
+  // Efter pause på tavlen huskes stationen, så den kan startes igen.
+  _mRadio(t) {
+    const lead = this._musicPlayers().find((p) => p.entity === this._mGroup(t)[0]) || t;
+    const on = this._saverStation(lead);
+    if (on) { this._mRadOff = null; return { lead, source: on, on: true }; }
+    const o = this._mRadOff;
+    if (!o || o.ent !== lead.radio_entity) return null;
+    if (["playing", "paused"].includes(this._st(lead.entity)?.state) || this._st(o.ent)?.state === "playing") return (this._mRadOff = null);
+    return { lead, source: o.source, on: false };
+  }
+
+  _mRadioTxt(r) {
+    const d = this._drLookup(r.source);
+    const name = r.source.replace(/\s*\([^)]*\)\s*$/, "");
+    return [d.title, [d.title !== name ? name : "", d.song || ""].filter(Boolean).join(" · ") || "Radio"];
+  }
+
+  // Program og sang skifter uden besked fra HA. Teksten rettes derfor direkte hvert 15. sekund, så længe Musik er fremme.
+  _mRadioDraw() {
+    const el = this.shadowRoot && this.shadowRoot.querySelector("[data-mradnow]");
+    clearTimeout(this._mRadT);
+    if (!el || !this.isConnected) return;
+    this._mRadT = setTimeout(() => this._mRadioDraw(), 15000);
+    const t = this._musicTarget();
+    const r = t && this._mRadio(t);
+    if (!r) return;
+    const [a, b] = this._mRadioTxt(r);
+    const set = (q, v) => { const x = el.querySelector(q); if (x.textContent !== v) x.textContent = v; };
+    set(".ntitle", a);
+    set(".nartist", b);
+  }
+
+  _mRadioToggle(r) {
+    const ent = r.lead.radio_entity;
+    if (!r.on) return this._mSvc("media_player", "select_source", { entity_id: ent, source: r.source });
+    const f = this._st(ent)?.attributes.supported_features || 0;
+    this._mRadOff = { ent, source: r.source };
+    return this._mSvc("media_player", f & 1 || !(f & 4096) ? "media_pause" : "media_stop", { entity_id: ent });
+  }
+
   _renderNowPlaying(t) {
+    const rad = this._mRadio(t);
     // v1.62: i en gruppe er det gruppelederen, der spiller – titel, cover og play/pause følger den, ikke den valgte højttaler.
     const st = this._st(this._mGroup(t)[0]) || this._st(t.entity);
     const a = st?.attributes || {};
@@ -3581,6 +3779,21 @@ class Familietavle extends HTMLElement {
     const shuf = !!(lead && lead.attributes.shuffle);
     const party = this._mPartyOn() ? `<button class="mini mparty" data-mparty><ha-icon icon="mdi:party-popper"></ha-icon>Party</button>` : "";
     const queue = `<button class="mini mqueue" data-mqopen><ha-icon icon="mdi:playlist-music-outline"></ha-icon>Kø</button>`;
+    if (rad) {
+      const h = this._st(rad.lead.radio_entity)?.attributes || {};
+      const [ti, su] = this._mRadioTxt(rad);
+      return `<div class="card nowcard">
+      <div class="chead"><h2>${rad.on ? "Spiller nu" : "Radio på pause"}</h2><span class="sub">${esc(where)}</span>${queue}${party}</div>
+      <div class="now" data-mradnow>
+        ${this._mImg(rad.on ? h.entity_picture_local || h.entity_picture : "", "cover")}
+        <div class="nowtxt">
+          <div class="ntitle">${esc(ti)}</div>
+          <div class="nartist">${esc(su)}</div>
+          <div class="mctls"><button class="mctl mplay" data-mradtoggle aria-label="${rad.on ? "Pause" : "Afspil"}"><ha-icon icon="${rad.on ? "mdi:pause" : "mdi:play"}"></ha-icon></button></div>
+        </div>${this._renderPartyCorner()}
+      </div>
+    </div>`;
+    }
     return `<div class="card nowcard">
       <div class="chead"><h2>Spiller nu</h2><span class="sub">${esc(where)}</span>${queue}${party}</div>
       <div class="now">
@@ -3611,15 +3824,16 @@ class Familietavle extends HTMLElement {
         const vol = Math.round(this._mVol(p) * 100);
         // v1.64: i en gruppe viser alle medlemmer lederens sang (kun lederen har MA-køen).
         const sst = !unav && inG && tg.length > 1 ? this._st(tg[0]) || st : st;
-        const playing = sst?.state === "playing";
+        const radio = unav ? "" : this._saverStation((inG && tg.length > 1 && this._musicPlayers().find((x) => x.entity === tg[0])) || p).replace(/\s*\([^)]*\)\s*$/, "");
+        const playing = !!radio || sst?.state === "playing";
         return `<div class="spk ${isT ? "sel" : ""} ${inG && !isT ? "ing" : ""} ${unav ? "off" : ""}">
           <button class="spkhead" data-mtarget="${esc(p.entity)}" ${unav ? "disabled" : ""}>
             <span class="hico ${playing ? "lit" : ""}"><ha-icon icon="${esc(p.icon || (playing ? "mdi:speaker-play" : "mdi:speaker"))}"></ha-icon></span>
-            <span class="htxt"><span class="hname">${esc(this._mName(p))}</span><span class="hsub">${esc(this._mStatus(sst))}</span></span>
+            <span class="htxt"><span class="hname">${esc(this._mName(p))}</span><span class="hsub">${esc(radio || this._mStatus(sst))}</span></span>
           </button>
           <div class="volrow">
             <ha-icon icon="${this._mVolSt(p)?.attributes.is_volume_muted || !vol ? "mdi:volume-off" : vol < 35 ? "mdi:volume-low" : vol < 70 ? "mdi:volume-medium" : "mdi:volume-high"}"></ha-icon>
-            <input type="range" min="0" max="100" step="1" value="${vol}" data-mvol="${esc(p.entity)}" aria-label="Lydstyrke ${esc(this._mName(p))}" ${unav ? "disabled" : ""} style="--v:${vol}%">
+            <input type="range" min="0" max="100" step="2" value="${vol}" data-mvol="${esc(p.entity)}" aria-label="Lydstyrke ${esc(this._mName(p))}" ${unav ? "disabled" : ""} style="--v:${vol}%">
             <span class="volnum">${vol}</span>
           </div>
           ${isT ? `<div class="spktag">${tg.length > 1 ? "Styrer gruppen" : "Valgt"}</div>` : `<button class="hbtn grp ${inG ? "on" : ""}" data-mgroup="${esc(p.entity)}" ${unav ? "disabled" : ""}>${inG ? "Fjern fra gruppen" : "Spil med her"}</button>`}
@@ -3632,7 +3846,7 @@ class Familietavle extends HTMLElement {
       const mv = Math.round(Math.max(...tg.map((id) => this._mVol(this._musicPlayers().find((p) => p.entity === id)))) * 100);
       master = `<div class="spkmaster"><span class="mlabel"><ha-icon icon="mdi:speaker-multiple"></ha-icon>Hele gruppen</span>
         <div class="volrow"><ha-icon icon="${!mv ? "mdi:volume-off" : mv < 35 ? "mdi:volume-low" : mv < 70 ? "mdi:volume-medium" : "mdi:volume-high"}"></ha-icon>
-        <input type="range" min="0" max="100" step="1" value="${mv}" data-mmaster="${mv}" aria-label="Lydstyrke for hele gruppen" style="--v:${mv}%"><span class="volnum">${mv}</span></div></div>`;
+        <input type="range" min="0" max="100" step="2" value="${mv}" data-mmaster="${mv}" aria-label="Lydstyrke for hele gruppen" style="--v:${mv}%"><span class="volnum">${mv}</span></div></div>`;
     }
     return `<div class="card">
       <div class="chead"><h2>Højttalere</h2><span class="sub">Tryk på en højttaler for at styre den</span></div>
@@ -3658,7 +3872,10 @@ class Familietavle extends HTMLElement {
     let body = pl;
     if (q.trim().length >= 2) {
       const r = this._mRes;
-      body = !r || r.q !== q.trim() || r.kind !== kind || r.loading
+      const wait = r && r.kind === kind && (r.loading || r.more);
+      body = !r || r.kind !== kind
+        ? q.trim().length < 3 ? pl : `<div class="empty">Søger …</div>`
+        : !r.items.length && wait
         ? `<div class="empty">Søger …</div>`
         : kind === "track"
         ? this._renderTrackHits(r.items, q.trim())
@@ -3675,8 +3892,9 @@ class Familietavle extends HTMLElement {
           })()
         : `<div class="empty">Ingen playlister fundet for "${esc(q.trim())}".</div>`;
     }
+    const busy = q.trim().length >= 2 && this._mRes && this._mRes.kind === kind && this._mRes.items.length && (this._mRes.loading || this._mRes.more);
     return `<div class="card grow">
-      <div class="chead"><h2>${kind === "track" ? "Sange" : "Playlister"}</h2><span class="sub">Spiller i ${esc(this._mName(t))}${this._mGroup(t).length > 1 ? " + gruppe" : ""}</span><button class="mini mall" data-mallopen><ha-icon icon="mdi:playlist-music"></ha-icon>Alle mine playlister</button></div>
+      <div class="chead"><h2>${kind === "track" ? "Sange" : "Playlister"}</h2><span class="sub">${busy ? (this._mRes.loading ? "Søger …" : "Henter flere …") : ""}</span><span class="sub">Spiller i ${esc(this._mName(t))}${this._mGroup(t).length > 1 ? " + gruppe" : ""}</span><button class="mini mall" data-mallopen><ha-icon icon="mdi:playlist-music"></ha-icon>Alle mine playlister</button></div>
       ${box}
       ${body}
     </div>`;
@@ -4269,6 +4487,10 @@ class Familietavle extends HTMLElement {
       })
     );
     root.querySelectorAll("[data-mctl]").forEach((b) => b.addEventListener("click", () => this._mSvc("media_player", b.getAttribute("data-mctl"), { entity_id: lead.entity })));
+    const mrt = root.querySelector("[data-mradtoggle]");
+    if (mrt) mrt.addEventListener("click", () => { const r = this._mRadio(t); if (r) this._mRadioToggle(r); });
+    clearTimeout(this._mRadT);
+    if (mrt) this._mRadT = setTimeout(() => this._mRadioDraw(), 15000);
     root.querySelectorAll("[data-mvol]").forEach((r) => {
       const num = r.parentElement.querySelector(".volnum");
       r.addEventListener("pointerdown", () => (this._mDrag = true));
@@ -4295,7 +4517,7 @@ class Familietavle extends HTMLElement {
         for (const id of this._mGroup(t)) {
           const v = this._mVol(this._musicPlayers().find((p) => p.entity === id));
           const nv = from > 0 ? Math.min(1, Math.max(0, v * (to / from))) : to;
-          this._svc("media_player", "volume_set", { entity_id: id, volume_level: Math.round(nv * 100) / 100 });
+          this._svc("media_player", "volume_set", { entity_id: id, volume_level: Math.max(to > 0 && v > 0 ? 2 : 0, Math.round(nv * 50) * 2) / 100 }); // v1.68: altid lige tal
         }
       });
     }
@@ -4348,7 +4570,8 @@ class Familietavle extends HTMLElement {
           this._mQT = setTimeout(() => this._render(), 300);
           return;
         }
-        this._mQT = setTimeout(() => this._mDoSearch(msi.value), 500);
+        // v1.68: vent på en rigtig skrivepause og mindst 3 tegn, så halve ord ikke lægger sig i kø hos Spotify. Enter søger straks.
+        if (msi.value.trim().length >= 3) this._mQT = setTimeout(() => this._mDoSearch(this._mQ || ""), 800);
       });
       msi.addEventListener("keydown", (e) => {
         if (e.key === "Enter") { clearTimeout(this._mQT); this._mDoSearch(msi.value); msi.blur(); }
@@ -4940,10 +5163,20 @@ class Familietavle extends HTMLElement {
         this._render();
       })
     );
+    if (isCal) {
+      const wk = (v) => { this._calWeek = v; this._render(); };
+      this.shadowRoot.querySelectorAll(".cgrid [data-calweek]").forEach((b) => b.addEventListener("click", () => wk(Number(b.getAttribute("data-calweek")))));
+      const x = this.shadowRoot.querySelector("[data-calweekx]");
+      if (x) {
+        x.addEventListener("click", (e) => e.target === x && wk(null));
+        x.querySelector("[data-calweekclose]").addEventListener("click", () => wk(null));
+      }
+      this._fitCal();
+    }
     const home = this.shadowRoot.querySelector("[data-home]");
     if (home) home.addEventListener("click", () => this._openPage(null));
     const wrap = this.shadowRoot.querySelector(".wrap");
-    if (wrap) wrap.addEventListener("pointerdown", () => this._armReturn());
+    if (wrap) wrap.addEventListener("pointerdown", () => { this._armReturn(); if (this._wishFree()) this._wishKeep(); });
     this.shadowRoot.querySelectorAll("[data-nav]").forEach((b) =>
       b.addEventListener("click", () => {
         const btn = this._config.buttons[Number(b.getAttribute("data-nav"))];
@@ -4984,7 +5217,7 @@ class Familietavle extends HTMLElement {
       if (Math.abs(window.scrollY - winY) > 2) window.scrollTo(0, winY);
     }
     this._renderedPage = this._page || null;
-    if (!this._fitBound) { this._fitBound = true; window.addEventListener("resize", () => this._fitTop()); }
+    if (!this._fitBound) { this._fitBound = true; window.addEventListener("resize", () => { this._fitTop(); this._fitCal(); }); if (document.fonts) document.fonts.ready.then(() => this._fitCal()); }
     requestAnimationFrame(() => this._fitTop());
     this.shadowRoot.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => this._openPage(b.getAttribute("data-page"))));
     if (isHouse || isEnergy) this._bindHouse(); // v1.60: Energi bruger samme knapper (Monta start/stop)
@@ -5044,6 +5277,7 @@ class Familietavle extends HTMLElement {
     const root = this.shadowRoot;
     const rer = () => this._render();
     const close = () => {
+      this._wishLock();
       this._shopOpen = false;
       this._shopView = "list";
       rer();
@@ -5117,16 +5351,34 @@ class Familietavle extends HTMLElement {
         this._shop("update_item", { item: cb.getAttribute("data-uid"), status: cb.checked ? "completed" : "needs_action" })
       )
     );
+    // v1.68: koden tastes én gang og gælder så for alle ønsker, til Indkøb lukkes, der trykkes "Lås", eller 2 min. uden berøring.
     const wishAsk = (txt, run) => {
       if (!this._config.adult_pin) return run();
-      this._confirm = { pin: true, confirm: txt, run };
+      if (this._wishFree()) { this._wishKeep(); return run(); }
+      this._confirm = { pin: true, confirm: txt, run: () => { this._wishKeep(); run(); this._render(); } };
       this._render();
     };
     all("[data-wish-ok]", (b) =>
       b.addEventListener("click", () => wishAsk(`Køb «${b.getAttribute("data-wish-txt")}»?`, () => this._shop("update_item", { item: b.getAttribute("data-wish-ok"), rename: b.getAttribute("data-wish-txt") })))
     );
     all("[data-wish-no]", (b) => b.addEventListener("click", () => wishAsk("Sig nej tak til ønsket?", () => this._shop("remove_item", { item: b.getAttribute("data-wish-no") }))));
+    if (q("[data-wish-lock]")) q("[data-wish-lock]").addEventListener("click", () => { this._wishLock(); rer(); });
     if (q("[data-clear-done]")) q("[data-clear-done]").addEventListener("click", () => this._shop("remove_completed_items", {}));
+  }
+
+  _wishFree() {
+    return !!this._wishT && Date.now() < this._wishT;
+  }
+
+  _wishKeep() {
+    this._wishT = Date.now() + 120000;
+    clearTimeout(this._wishTimer);
+    this._wishTimer = setTimeout(() => { this._wishLock(); if (this._shopOpen) this._render(); }, 120000);
+  }
+
+  _wishLock() {
+    this._wishT = 0;
+    clearTimeout(this._wishTimer);
   }
 
   async _submitDraft(kind) {
@@ -5955,9 +6207,9 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .pcheck { position:absolute; top:8px; right:8px; width:34px; height:34px; border-radius:50%; background:var(--pc); color:#fff; display:flex; align-items:center; justify-content:center; --mdc-icon-size:22px; }
 .phint { display:flex; justify-content:center; gap:6px; margin-top:12px; color:var(--muted); --mdc-icon-size:28px; }
 .parrow { min-width:96px; --mdc-icon-size:34px; display:inline-flex; align-items:center; justify-content:center; }
-.pbig { display:flex; justify-content:center; gap:36px; margin-top:10px; }
-.pbig span { display:flex; align-items:center; gap:8px; font:800 44px var(--hfont); --mdc-icon-size:52px; }
-.pbig span:first-child ha-icon { color:#e07aa8; } .pbig span:last-child ha-icon { color:#e0661c; }
+.pdnum { display:flex; justify-content:center; gap:36px; margin-top:10px; }
+.pdnum span { display:flex; align-items:center; gap:8px; font:800 44px var(--hfont); --mdc-icon-size:52px; }
+.pdnum span:first-child ha-icon { color:#e07aa8; } .pdnum span:last-child ha-icon { color:#e0661c; }
 .col > .fcard { flex:0 0 auto; cursor:pointer; }
 .fbody { display:flex; gap:12px; align-items:flex-start; }
 .fico { flex:none; width:44px; height:44px; border-radius:50%; background:color-mix(in srgb, #f2c14e 35%, var(--card)); display:flex; align-items:center; justify-content:center; --mdc-icon-size:24px; color:#a8740a; }
@@ -6403,14 +6655,67 @@ main.musicmain .spktag { padding:0; }
   main.musicmain .pcbox { width:84px; height:84px; }
   main.musicmain .pcq small { display:none; }
 }
+/* v1.68: Energi – kortene deler altid hele højden, så spalterne slutter samme sted, uanset hvad der står i dem. */
+.prnow { min-width:0; } .prnow .pbig { white-space:nowrap; margin-top:4px; }
+.facts > .fact:last-child:nth-child(odd) { grid-column:1 / -1; }
+.hdiff .eyebrow { white-space:nowrap; }
+@media (min-width: 901px) {
+  main.energymain .ecol > .card { flex:1 0 auto; }
+  main.energymain .ecol .facts { flex:1; grid-auto-rows:minmax(min-content, 1fr); }
+  main.energymain .ecol > .card .chead { flex:none; }
+}
+@media (min-width: 1400px) and (orientation: landscape) {
+  main.energymain .col.eright { align-items:stretch; }
+  main.energymain .heatcard .carbat { gap:18px; justify-content:space-between; }
+  main.energymain .heatcard .carbat { margin-bottom:10px; }
+}
+/* v1.68: det valgte filter i Kalender skal kunne ses, også i det blå design */
+.wrap.glow .pill.on { background:var(--text); border-color:var(--text); color:var(--card); }
+.wrap.glow .mini.ok { background:#2c9a5a; border-color:#2c9a5a; color:#fff; }
+/* v1.68: Kalender – alle uger på én gang på liggende skærme */
+.ccol { display:contents; }
+.cmore { align-self:flex-start; margin-top:4px; padding:6px 12px; border-radius:10px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:600 13px var(--bfont); cursor:pointer; }
+.cweek [hidden] { display:none !important; }
+.modal.cwmodal { width:min(760px, 94vw); } .cwmodal .cweek { border:0; background:none; box-shadow:none; padding:0; } .cwmodal .addbtns { margin-top:14px; }
+@media (min-width: 1101px) and (orientation: landscape) {
+  .cgrid { display:flex; align-items:stretch; height:100%; box-sizing:border-box; }
+  .ccol { flex:1 1 0; min-width:0; min-height:0; display:flex; flex-direction:column; gap:14px; }
+  .ccol > .cweek { flex:1 0 auto; }
+  .cgrid.t1 .ccol { gap:10px; } .cgrid.t1 .cweek { padding:9px 14px; } .cgrid.t1 .cwh { margin-bottom:3px; }
+  .cgrid.t1 .cday { padding:3px 0; } .cgrid.t1 .cday.today { padding:3px 6px; } .cgrid.t1 .cevs { gap:1px; }
+  .cgrid.t1 .cb .tag { padding-top:0; padding-bottom:0; }
+  .cgrid.t2 .cev { font-size:13px; line-height:1.2; } .cgrid.t2 .cev .cn { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+  .cgrid.t2 .cev { grid-template-columns:86px minmax(0,1fr) auto; }
+  .cgrid.t2 .cday { padding:2px 0; } .cgrid.t2 .cwh b { font-size:17px; } .cgrid.t2 .cb > * { transform:scale(.85); transform-origin:right center; margin-top:-2px; margin-bottom:-2px; }
+}
+/* v1.68: Tjek ind har samme størrelse på alle trin, så knapperne bliver på samme sted; pligterne står i to spalter */
+.modal.ciwiz { width:min(1080px, 94vw); height:min(760px, 92vh); height:min(760px, 92dvh); max-height:none; box-sizing:border-box; overflow:hidden; }
+.cwbody { min-height:0; display:flex; flex-direction:column; }
+.cwbody > * { flex:none; }
+.cwtop, .cwnav { flex:none; } .cwtop { height:32px; }
+.cwnav .big { height:60px; padding-top:0; padding-bottom:0; box-sizing:border-box; }
+.cwnav > button:last-child { min-width:150px; } .cwnav > button.parrow:last-child { min-width:120px; }
+.cwbody > .cwdone { margin:auto; width:min(720px, 100%); }
+.cwbody .cilist { overflow:visible; }
+@media (min-width: 701px) {
+  .cwbody .cilist { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px 12px; }
+  .cwbody .citask { min-height:52px; box-sizing:border-box; }
+}
+@media (max-width: 700px) { .cwnav .big { min-width:0; flex:0 1 auto; padding-left:16px; padding-right:16px; } }
+.wishhead { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.wishhead .mini { display:inline-flex; align-items:center; gap:6px; --mdc-icon-size:18px; text-transform:none; letter-spacing:0; }
 `;
 
 // v1.66: pauseskærmens eget udseende (ligger i sin egen shadow-DOM over hele siden).
 const SAVER_STYLE = `
 :host { all:initial; }
-.sv { position:fixed; inset:0; z-index:2147483600; background:#000; color:#fffafa; cursor:none; outline:0; opacity:0; transition:opacity .35s ease; touch-action:none; user-select:none; -webkit-user-select:none;
+.sv { position:fixed; inset:0; z-index:2147483600; background:#000; color:#fffafa; cursor:none; outline:0; opacity:0; transition:opacity .35s ease; will-change:opacity; touch-action:none; user-select:none; -webkit-user-select:none;
   display:flex; align-items:center; justify-content:center; font-family:'FT Saver',-apple-system,system-ui,sans-serif; text-align:center; overflow:hidden; }
-.sv.on { opacity:1; }
+/* v1.68: tavlen toner langsomt til sort, og først derefter kommer uret. Ved tryk forsvinder det hurtigt igen. */
+.sv.on { opacity:1; transition:opacity 1.5s ease; }
+.sv .in { opacity:0; }
+.sv.on .in { opacity:1; transition:opacity .8s ease 1.3s; }
+.sv:not(.on) .in { opacity:var(--shown, 0); }
 .in { position:relative; width:86vw; }
 /* Kolon står fast midt på skærmen; timer og minutter vokser udad på hver sin side. */
 .t { display:grid; grid-template-columns:1fr auto 1fr; font-weight:500; font-size:min(23vw, 39vh); line-height:.95; letter-spacing:-.035em; font-variant-numeric:lining-nums tabular-nums; }
@@ -6426,7 +6731,7 @@ const SAVER_STYLE = `
 .s span { font-weight:500; font-size:max(16px, min(1.5vw, 2.7vh)); line-height:1.3; opacity:.72; }
 .s.r b { white-space:normal; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; text-wrap:balance; }
 .s small { font-weight:500; font-size:max(13px, min(1vw, 1.8vh)); opacity:.55; }
-@media (prefers-reduced-motion: reduce) { .sv { transition:none; } }
+@media (prefers-reduced-motion: reduce) { .sv, .sv.on, .sv.on .in { transition:none; } }
 `;
 
 // v1.58: skærmtastaturets eget udseende (ligger i sin egen shadow-DOM nederst på siden).
