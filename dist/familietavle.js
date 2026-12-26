@@ -3700,7 +3700,7 @@ class Familietavle extends HTMLElement {
             return `<div class="mtrow">
               <span class="mtimg">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : '<ha-icon icon="mdi:music-note"></ha-icon>'}</span>
               <span class="mttxt"><span class="mtname">${esc(title)}</span><span class="mtart">${esc(artist)}</span></span>
-              <button class="mtbtn" data-mtrack="${k}" data-mten="next" aria-label="Spil som næste"><ha-icon icon="mdi:playlist-play"></ha-icon>Spil som næste</button>
+              <button class="mtbtn mtnext ${(this._mNext || {})[i.uri] || ""}" data-mtrack="${k}" data-mten="next" data-mturi="${esc(i.uri)}" aria-label="Spil som næste"><span class="mtic"><ha-icon icon="mdi:playlist-play"></ha-icon><ha-icon icon="mdi:check-bold"></ha-icon></span>Spil som næste</button>
               <button class="mtbtn pri" data-mtrack="${k}" data-mten="play" aria-label="Spil nu"><ha-icon icon="mdi:play"></ha-icon></button>
             </div>`;
           })
@@ -3714,12 +3714,33 @@ class Familietavle extends HTMLElement {
     return p.length > 1 ? `<div class="srccols">${p.map((h) => `<section>${h}</section>`).join("")}</div>` : p.join("");
   }
 
+  // v1.67: "Spil som næste" kvitterer på selve knappen: farvet, mens Music Assistant svarer ("wait"), så et flueben i 1,5 s ("ok").
+  // Ændres direkte i DOM'en, så ikonerne kan tone over; tilstanden huskes, hvis kortet tegnes om imens.
+  _mNextSet(uri, state) {
+    this._mNext = this._mNext || {};
+    if (state) this._mNext[uri] = state;
+    else delete this._mNext[uri];
+    this.shadowRoot.querySelectorAll(".mtnext").forEach((b) => {
+      if (b.getAttribute("data-mturi") !== uri) return;
+      b.classList.toggle("wait", state === "wait");
+      b.classList.toggle("ok", state === "ok");
+    });
+  }
+
   async _mPlayTrack(i, enqueue, lead) {
+    const next = enqueue === "next";
+    if (next && (this._mNext || {})[i.uri]) return; // allerede sendt: et dobbelttryk skal ikke give to i køen
+    if (next) this._mNextSet(i.uri, "wait");
     try {
       await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "music_assistant", service: "play_media", service_data: { entity_id: lead.entity, media_id: i.uri, media_type: "track", enqueue } });
-      this._toast(enqueue === "next" ? `"${i.name}" spiller som det næste.` : `Spiller "${i.name}".`);
+      if (next) {
+        this._mNextSet(i.uri, "ok");
+        setTimeout(() => this._mNextSet(i.uri, ""), 1500);
+      }
+      this._toast(next ? `"${i.name}" spiller som det næste.` : `Spiller "${i.name}".`);
       if (this._mKoe) this._mQLoad();
     } catch (e) {
+      if (next) this._mNextSet(i.uri, "");
       console.warn("Familietavle: play_media track", e);
       this._toast("Sangen kunne ikke startes i Music Assistant.");
     }
@@ -5755,6 +5776,14 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .mtname { font-weight:700; }
 .mtart { color:var(--muted); font-size:13px; }
 .mtbtn { display:flex; align-items:center; gap:6px; flex:0 0 auto; font:600 14px var(--bfont); padding:10px 12px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--text); cursor:pointer; --mdc-icon-size:20px; }
+.mtnext { transition:background-color .25s, border-color .25s, color .25s; }
+.mtic { display:grid; }
+.mtic ha-icon { grid-area:1 / 1; transition:opacity .25s, transform .25s; }
+.mtic ha-icon:last-child { opacity:0; transform:scale(.5); }
+.mtnext.wait { border-color:var(--val); color:var(--val); background:color-mix(in srgb, var(--val) 14%, var(--card)); }
+.mtnext.ok { border-color:#2c9a5a; background:#2c9a5a; color:#fff; }
+.mtnext.ok .mtic ha-icon:first-child { opacity:0; transform:scale(.5); }
+.mtnext.ok .mtic ha-icon:last-child { opacity:1; transform:none; }
 .mtbtn.pri { background:var(--val); border-color:var(--val); color:#fff; padding:10px; }
 @media (max-width: 600px) { .msrow { flex-direction:column; align-items:stretch; } .mtbtn:not(.pri) { font-size:0; gap:0; padding:10px; } }
 .msclear { background:none; border:0; padding:6px; cursor:pointer; display:flex; border-radius:10px; }
