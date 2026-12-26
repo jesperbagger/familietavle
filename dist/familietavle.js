@@ -2014,7 +2014,9 @@ class Familietavle extends HTMLElement {
     const f = this._kbField();
     if (f) {
       const r = f.getBoundingClientRect();
-      if (r.bottom > innerHeight - h - 10) f.scrollIntoView({ block: "center" });
+      // Søgefeltet på Musik skal have plads til resultater mellem sig og tastaturet.
+      if (id === "msearch" && r.bottom > (innerHeight - h) * 0.45) f.closest(".msrow").scrollIntoView({ block: "start" });
+      else if (r.bottom > innerHeight - h - 10) f.scrollIntoView({ block: "center" });
     }
   }
 
@@ -3665,12 +3667,11 @@ class Familietavle extends HTMLElement {
             // v1.48: én række pr. kilde, Spotify først (MA blander udbyderne).
             const per = (this._config.music || {}).search_per_source || 8;
             const groups = [["spotify", "Spotify"], ["soundcloud", "SoundCloud"], ["", "Andre"]];
-            return groups
+            return this._mCols(groups
               .map(([src, label]) => {
                 const its = r.items.map((i, k) => [i, k]).filter(([i]) => (this._mSource(i) || "") === src).slice(0, per);
                 return its.length ? `<div class="plsub">${label}</div><div class="plgrid">${its.map(([i]) => this._mTile(i)).join("")}</div>` : "";
-              })
-              .join("");
+              }));
           })()
         : `<div class="empty">Ingen playlister fundet for "${esc(q.trim())}".</div>`;
     }
@@ -3687,7 +3688,7 @@ class Familietavle extends HTMLElement {
     if (!items.length) return `<div class="empty">Ingen sange fundet for "${esc(q)}".</div>`;
     const per = (this._config.music || {}).search_per_source || 8;
     const groups = [["spotify", "Spotify"], ["soundcloud", "SoundCloud"], ["", "Andre"]];
-    return groups
+    return this._mCols(groups
       .map(([src, label]) => {
         const its = items.map((i, k) => [i, k]).filter(([i]) => (this._mSource(i) || "") === src).slice(0, per);
         if (!its.length) return "";
@@ -3704,8 +3705,13 @@ class Familietavle extends HTMLElement {
             </div>`;
           })
           .join("")}</div>`;
-      })
-      .join("");
+      }));
+  }
+
+  // v1.67: kilderne står side om side, så SoundCloud ikke gemmer sig under Spotify (og bag skærmtastaturet).
+  _mCols(parts) {
+    const p = parts.filter(Boolean);
+    return p.length > 1 ? `<div class="srccols">${p.map((h) => `<section>${h}</section>`).join("")}</div>` : p.join("");
   }
 
   async _mPlayTrack(i, enqueue, lead) {
@@ -6327,6 +6333,17 @@ header.top.hwrap .bannerrow .banner.bquote { display:none; }
 /* v1.67: Musiksiden er lavere, så radiokanalerne ses uden at rulle på liggende skærme.
    Gruppeknappen står ud for højttalerens navn, og "Hele gruppen" fylder kun én linje. */
 main.musicmain .spkgrid { gap:10px; }
+@media (min-width: 601px) {
+  .srccols { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:0 14px; align-items:start; }
+  .srccols > section { min-width:0; }
+  main.musicmain .srccols .plgrid { grid-template-columns:repeat(3, minmax(0,1fr)); }
+  .srccols .mtrow { gap:8px; padding:7px 8px; }
+  .srccols .mtname { white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; font-size:15px; line-height:1.2; }
+  .srccols .mtbtn:not(.pri) { font-size:0; gap:0; }
+  .srccols .mtbtn { min-width:44px; min-height:44px; justify-content:center; padding:8px; --mdc-icon-size:24px; }
+  .wrap.kbopen main.musicmain .col:nth-child(2) { padding-bottom:calc(var(--kbh, 330px) + 28px); }
+}
+@media (min-width: 601px) and (max-width: 900px) { .wrap.kbopen main.musicmain .col:nth-child(2) { padding-bottom:75vh; } }
 main.musicmain .spk { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 10px; align-items:center; padding:9px 12px; }
 main.musicmain .spk.sel { padding:8px 11px; }
 main.musicmain .spk .volrow { grid-column:1 / -1; grid-row:2; }
@@ -6386,9 +6403,9 @@ const SAVER_STYLE = `
 // v1.58: skærmtastaturets eget udseende (ligger i sin egen shadow-DOM nederst på siden).
 const KB_STYLE = `
 :host { all:initial; }
-.kb { box-sizing:border-box; margin:0 auto; max-width:1180px; padding:10px 10px calc(10px + env(safe-area-inset-bottom)); background:rgba(22,26,30,.96); border-radius:18px 18px 0 0; box-shadow:0 -10px 40px rgba(0,0,0,.35); font-family:Inter,'Atkinson Hyperlegible Next',Barlow,system-ui,sans-serif; user-select:none; -webkit-user-select:none; touch-action:manipulation; }
-.row { display:flex; gap:7px; margin:7px 0; }
-.key { flex:1 1 0; min-width:0; height:clamp(48px, 7.2vh, 70px); border:0; border-radius:12px; background:#3a4048; color:#fff; font-family:inherit; font-weight:600; font-size:clamp(20px, 2.8vh, 28px); line-height:1; cursor:pointer; box-shadow:0 2px 0 rgba(0,0,0,.45); touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+.kb { box-sizing:border-box; margin:0 auto; max-width:1180px; padding:6px 10px calc(6px + env(safe-area-inset-bottom)); background:rgba(22,26,30,.96); border-radius:18px 18px 0 0; box-shadow:0 -10px 40px rgba(0,0,0,.35); font-family:Inter,'Atkinson Hyperlegible Next',Barlow,system-ui,sans-serif; user-select:none; -webkit-user-select:none; touch-action:manipulation; }
+.row { display:flex; gap:6px; margin:5px 0; }
+.key { flex:1 1 0; min-width:0; height:clamp(44px, 5vh, 56px); border:0; border-radius:12px; background:#3a4048; color:#fff; font-family:inherit; font-weight:600; font-size:clamp(20px, 2.4vh, 26px); line-height:1; cursor:pointer; box-shadow:0 2px 0 rgba(0,0,0,.45); touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
 .key.down { background:#5c6670; transform:translateY(1px); box-shadow:none; }
 .w-back, .w-shift, .w-sym, .w-abc, .w-hide { background:#2a2f35; font-size:clamp(15px, 2.1vh, 20px); }
 .w-shift.on { background:#e7b94c; color:#1d1b18; }
