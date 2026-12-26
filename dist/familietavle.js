@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.66.4";
+const FT_VERSION = "1.67.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -1871,12 +1871,72 @@ class Familietavle extends HTMLElement {
       const lead = this._mGroup(p)[0];
       if (seen.has(lead)) continue;
       const lp = this._musicPlayers().find((x) => x.entity === lead) || p;
+      const station = this._saverStation(lp);
+      if (station) {
+        seen.add(lead);
+        out.push({ ...this._drLookup(station), room: this._mName(lp) });
+        continue;
+      }
       const st = [lead, lp.radio_entity].map((id) => id && this._st(id)).find((x) => x && x.state === "playing" && !this._isInput(x) && (x.attributes.media_title || x.attributes.media_artist));
       if (!st) continue;
       seen.add(lead);
       out.push({ title: st.attributes.media_title || st.attributes.media_artist, artist: st.attributes.media_title ? st.attributes.media_artist || "" : "", room: this._mName(lp) });
     }
     return out.slice(0, 2);
+  }
+
+  // v1.67: navnet på den radiostation, HEOS spiller, ellers "". HEOS kan hænge fast i den sidste station, så hvis
+  // Music Assistant selv spiller (eller melder en anden kilde end HEOS), er det ikke radio.
+  _saverStation(p) {
+    const h = this._st(p.radio_entity);
+    if (!h || h.state !== "playing" || !h.attributes.source || this._isInput(h)) return "";
+    const ma = this._st(p.entity);
+    const app = ma && ma !== h && ma.state === "playing" ? ma.attributes.app_id : null;
+    if (app != null && h.attributes.media_source_id != null && String(app) !== String(h.attributes.media_source_id)) return "";
+    return String(h.attributes.source);
+  }
+
+  // Program og aktuelt nummer fra DR. HEOS' egen tekst er lange programbeskrivelser og bruges ikke.
+  // Andre stationer har ingen kendt datakilde og vises kun med navn.
+  _drLookup(station) {
+    const name = station.replace(/\s*\([^)]*\)\s*$/, "");
+    const out = { radio: true, title: name, artist: "" };
+    if (!/^DR\b/i.test(name)) return out;
+    const dr = (this._dr = this._dr || { now: null, tracks: {}, next: {} });
+    this._drLoad("now", "schedules/all/now", 60000, (d) => Array.isArray(d) && (dr.now = d));
+    const ch = name.replace(/^DR\s+/i, "").toLowerCase();
+    const title = (x) => String(x.channel?.title || "").toLowerCase();
+    const list = dr.now || [];
+    const prog = list.find((x) => title(x) === ch) || list.find((x) => title(x) && ch.startsWith(title(x) + " "));
+    const slug = prog?.channel?.slug;
+    if (!slug) return out;
+    this._drLoad(slug, `indexpoints/live/${encodeURIComponent(slug)}`, 15000, (d) => Array.isArray(d?.items) && (dr.tracks[slug] = d.items));
+    if (Date.parse(prog.endTime) > Date.now()) {
+      const t = String(prog.title || "");
+      out.title = (t.length > 40 && prog.series?.title) || t || name;
+    }
+    // Lyden er ca. et halvt minut efter DR's liste (samme forsinkelse, som Music Assistant regner med).
+    const at = Date.now() - 30000;
+    const cur = (dr.tracks[slug] || [])
+      .map((x) => ({ x, from: Date.parse(x.playedTime) }))
+      .filter(({ x, from }) => from <= at && at < from + Number(x.durationMilliseconds || 0))
+      .sort((a, b) => b.from - a.from)[0];
+    if (cur) out.song = [cur.x.title, cur.x.description].filter(Boolean).join(" - ");
+    return out;
+  }
+
+  _drLoad(key, path, every, done) {
+    const dr = this._dr;
+    if (Date.now() < (dr.next[key] || 0)) return;
+    dr.next[key] = Date.now() + every;
+    // Nøglen er den offentlige, som DR's egen webafspiller sender; den er ikke personlig.
+    fetch(`https://api.dr.dk/radio/v5/${path}`, { headers: { Accept: "application/json", "x-apikey": "6Wkh8s98Afx1ZAaTT4FuWODTmvWGDPpR" } })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status))))
+      .then((d) => { done(d); this._saverDraw(); })
+      .catch((e) => {
+        dr.next[key] = Date.now() + Math.max(every, 60000);
+        console.warn("Familietavle: DR", key, e);
+      });
   }
 
   _saverDraw() {
@@ -1893,7 +1953,7 @@ class Familietavle extends HTMLElement {
     const deg = temp == null ? "" : ` · ${String(Math.round(temp) || 0).replace("-", "−")}\u00a0°C`;
     set(".d", `${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]}${deg}`);
     const mus = this._saverMusic();
-    set(".m", mus.map((x) => `<div class="s"><b>${esc(x.title)}</b>${x.artist ? `<span>${esc(x.artist)}</span>` : ""}${mus.length > 1 ? `<small>${esc(x.room)}</small>` : ""}</div>`).join(""));
+    set(".m", mus.map((x) => x.radio ? `<div class="s r"><b>${esc(x.title)}${x.song ? ` - "${esc(x.song)}"` : ""}</b>${mus.length > 1 ? `<small>${esc(x.room)}</small>` : ""}</div>` : `<div class="s"><b>${esc(x.title)}</b>${x.artist ? `<span>${esc(x.artist)}</span>` : ""}${mus.length > 1 ? `<small>${esc(x.room)}</small>` : ""}</div>`).join(""));
   }
 
   /* ---------- v1.58: skærmtastatur til touchskærm uden tastatur ---------- */
@@ -1954,7 +2014,9 @@ class Familietavle extends HTMLElement {
     const f = this._kbField();
     if (f) {
       const r = f.getBoundingClientRect();
-      if (r.bottom > innerHeight - h - 10) f.scrollIntoView({ block: "center" });
+      // Søgefeltet på Musik skal have plads til resultater mellem sig og tastaturet.
+      if (id === "msearch" && r.bottom > (innerHeight - h) * 0.45) f.closest(".msrow").scrollIntoView({ block: "start" });
+      else if (r.bottom > innerHeight - h - 10) f.scrollIntoView({ block: "center" });
     }
   }
 
@@ -3605,12 +3667,11 @@ class Familietavle extends HTMLElement {
             // v1.48: én række pr. kilde, Spotify først (MA blander udbyderne).
             const per = (this._config.music || {}).search_per_source || 8;
             const groups = [["spotify", "Spotify"], ["soundcloud", "SoundCloud"], ["", "Andre"]];
-            return groups
+            return this._mCols(groups
               .map(([src, label]) => {
                 const its = r.items.map((i, k) => [i, k]).filter(([i]) => (this._mSource(i) || "") === src).slice(0, per);
                 return its.length ? `<div class="plsub">${label}</div><div class="plgrid">${its.map(([i]) => this._mTile(i)).join("")}</div>` : "";
-              })
-              .join("");
+              }));
           })()
         : `<div class="empty">Ingen playlister fundet for "${esc(q.trim())}".</div>`;
     }
@@ -3627,7 +3688,7 @@ class Familietavle extends HTMLElement {
     if (!items.length) return `<div class="empty">Ingen sange fundet for "${esc(q)}".</div>`;
     const per = (this._config.music || {}).search_per_source || 8;
     const groups = [["spotify", "Spotify"], ["soundcloud", "SoundCloud"], ["", "Andre"]];
-    return groups
+    return this._mCols(groups
       .map(([src, label]) => {
         const its = items.map((i, k) => [i, k]).filter(([i]) => (this._mSource(i) || "") === src).slice(0, per);
         if (!its.length) return "";
@@ -3639,21 +3700,47 @@ class Familietavle extends HTMLElement {
             return `<div class="mtrow">
               <span class="mtimg">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : '<ha-icon icon="mdi:music-note"></ha-icon>'}</span>
               <span class="mttxt"><span class="mtname">${esc(title)}</span><span class="mtart">${esc(artist)}</span></span>
-              <button class="mtbtn" data-mtrack="${k}" data-mten="next" aria-label="Spil som næste"><ha-icon icon="mdi:playlist-play"></ha-icon>Spil som næste</button>
+              <button class="mtbtn mtnext ${(this._mNext || {})[i.uri] || ""}" data-mtrack="${k}" data-mten="next" data-mturi="${esc(i.uri)}" aria-label="Spil som næste"><span class="mtic"><ha-icon icon="mdi:playlist-play"></ha-icon><ha-icon icon="mdi:check-bold"></ha-icon></span>Spil som næste</button>
               <button class="mtbtn pri" data-mtrack="${k}" data-mten="play" aria-label="Spil nu"><ha-icon icon="mdi:play"></ha-icon></button>
             </div>`;
           })
           .join("")}</div>`;
-      })
-      .join("");
+      }));
+  }
+
+  // v1.67: kilderne står side om side, så SoundCloud ikke gemmer sig under Spotify (og bag skærmtastaturet).
+  _mCols(parts) {
+    const p = parts.filter(Boolean);
+    return p.length > 1 ? `<div class="srccols">${p.map((h) => `<section>${h}</section>`).join("")}</div>` : p.join("");
+  }
+
+  // v1.67: "Spil som næste" kvitterer på selve knappen: farvet, mens Music Assistant svarer ("wait"), så et flueben i 1,5 s ("ok").
+  // Ændres direkte i DOM'en, så ikonerne kan tone over; tilstanden huskes, hvis kortet tegnes om imens.
+  _mNextSet(uri, state) {
+    this._mNext = this._mNext || {};
+    if (state) this._mNext[uri] = state;
+    else delete this._mNext[uri];
+    this.shadowRoot.querySelectorAll(".mtnext").forEach((b) => {
+      if (b.getAttribute("data-mturi") !== uri) return;
+      b.classList.toggle("wait", state === "wait");
+      b.classList.toggle("ok", state === "ok");
+    });
   }
 
   async _mPlayTrack(i, enqueue, lead) {
+    const next = enqueue === "next";
+    if (next && (this._mNext || {})[i.uri]) return; // allerede sendt: et dobbelttryk skal ikke give to i køen
+    if (next) this._mNextSet(i.uri, "wait");
     try {
       await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "music_assistant", service: "play_media", service_data: { entity_id: lead.entity, media_id: i.uri, media_type: "track", enqueue } });
-      this._toast(enqueue === "next" ? `"${i.name}" spiller som det næste.` : `Spiller "${i.name}".`);
+      if (next) {
+        this._mNextSet(i.uri, "ok");
+        setTimeout(() => this._mNextSet(i.uri, ""), 1500);
+      }
+      this._toast(next ? `"${i.name}" spiller som det næste.` : `Spiller "${i.name}".`);
       if (this._mKoe) this._mQLoad();
     } catch (e) {
+      if (next) this._mNextSet(i.uri, "");
       console.warn("Familietavle: play_media track", e);
       this._toast("Sangen kunne ikke startes i Music Assistant.");
     }
@@ -5689,6 +5776,14 @@ main.weathermain { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr); }
 .mtname { font-weight:700; }
 .mtart { color:var(--muted); font-size:13px; }
 .mtbtn { display:flex; align-items:center; gap:6px; flex:0 0 auto; font:600 14px var(--bfont); padding:10px 12px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--text); cursor:pointer; --mdc-icon-size:20px; }
+.mtnext { transition:background-color .25s, border-color .25s, color .25s; }
+.mtic { display:grid; }
+.mtic ha-icon { grid-area:1 / 1; transition:opacity .25s, transform .25s; }
+.mtic ha-icon:last-child { opacity:0; transform:scale(.5); }
+.mtnext.wait { border-color:var(--val); color:var(--val); background:color-mix(in srgb, var(--val) 14%, var(--card)); }
+.mtnext.ok { border-color:#2c9a5a; background:#2c9a5a; color:#fff; }
+.mtnext.ok .mtic ha-icon:first-child { opacity:0; transform:scale(.5); }
+.mtnext.ok .mtic ha-icon:last-child { opacity:1; transform:none; }
 .mtbtn.pri { background:var(--val); border-color:var(--val); color:#fff; padding:10px; }
 @media (max-width: 600px) { .msrow { flex-direction:column; align-items:stretch; } .mtbtn:not(.pri) { font-size:0; gap:0; padding:10px; } }
 .msclear { background:none; border:0; padding:6px; cursor:pointer; display:flex; border-radius:10px; }
@@ -6264,6 +6359,50 @@ header.top.hwrap .bannerrow .banner.bquote { display:none; }
   main.musicmain .plgrid { grid-template-columns:repeat(6, minmax(0,1fr)); gap:10px; }
   main.musicmain .plsub { margin-top:8px; }
 }
+/* v1.67: Musiksiden er lavere, så radiokanalerne ses uden at rulle på liggende skærme.
+   Gruppeknappen står ud for højttalerens navn, og "Hele gruppen" fylder kun én linje. */
+main.musicmain .spkgrid { gap:10px; }
+@media (min-width: 601px) {
+  .srccols { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:0 14px; align-items:start; }
+  .srccols > section { min-width:0; }
+  main.musicmain .srccols .plgrid { grid-template-columns:repeat(3, minmax(0,1fr)); }
+  .srccols .mtrow { gap:8px; padding:7px 8px; }
+  .srccols .mtname { white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; font-size:15px; line-height:1.2; }
+  .srccols .mtbtn:not(.pri) { font-size:0; gap:0; }
+  .srccols .mtbtn { min-width:44px; min-height:44px; justify-content:center; padding:8px; --mdc-icon-size:24px; }
+  .wrap.kbopen main.musicmain .col:nth-child(2) { padding-bottom:calc(var(--kbh, 330px) + 28px); }
+}
+@media (min-width: 601px) and (max-width: 900px) { .wrap.kbopen main.musicmain .col:nth-child(2) { padding-bottom:75vh; } }
+main.musicmain .spk { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 10px; align-items:center; padding:9px 12px; }
+main.musicmain .spk.sel { padding:8px 11px; }
+main.musicmain .spk .volrow { grid-column:1 / -1; grid-row:2; }
+main.musicmain .spk .hbtn.grp { min-height:44px; padding:8px 12px; white-space:nowrap; }
+main.musicmain .spktag { padding:0; }
+@media (min-width: 601px) {
+  main.musicmain .spkmaster { display:flex; align-items:center; gap:14px; padding:2px 14px; margin-bottom:10px; }
+  main.musicmain .spkmaster .mlabel { flex:0 0 auto; }
+  main.musicmain .spkmaster .volrow { flex:1; min-width:0; }
+}
+@media (min-width: 1100px) and (orientation: landscape) {
+  main.musicmain .col { gap:12px; }
+  main.musicmain .nowcard, main.musicmain .nowcard ~ .card { padding-top:12px; padding-bottom:12px; }
+  main.musicmain .nowcard .chead, main.musicmain .nowcard ~ .card .chead { margin-bottom:8px; }
+  main.musicmain .cover { width:124px; height:124px; flex-basis:124px; border-radius:14px; }
+  main.musicmain .ntitle { font-size:26px; }
+  main.musicmain .nartist { font-size:16px; margin-top:4px; }
+  main.musicmain .mctls { margin-top:8px; }
+  main.musicmain .mctl { width:48px; height:48px; flex-basis:48px; --mdc-icon-size:26px; }
+  main.musicmain .mctl.mplay { width:56px; height:56px; flex-basis:56px; --mdc-icon-size:32px; }
+  main.musicmain .radios { gap:8px; }
+  main.musicmain .radio { padding:11px 14px; }
+}
+@media (min-width: 1100px) and (max-width: 1399px) and (orientation: landscape) {
+  main.musicmain .now { flex-wrap:nowrap; gap:14px; }
+  main.musicmain .nowtxt { flex:1 1 0; min-width:0; }
+  main.musicmain .mctls { gap:8px; }
+  main.musicmain .pcbox { width:84px; height:84px; }
+  main.musicmain .pcq small { display:none; }
+}
 `;
 
 // v1.66: pauseskærmens eget udseende (ligger i sin egen shadow-DOM over hele siden).
@@ -6285,6 +6424,7 @@ const SAVER_STYLE = `
 .s b, .s span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .s b { font-weight:500; font-size:max(20px, min(2.3vw, 4vh)); line-height:1.25; }
 .s span { font-weight:500; font-size:max(16px, min(1.5vw, 2.7vh)); line-height:1.3; opacity:.72; }
+.s.r b { white-space:normal; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; text-wrap:balance; }
 .s small { font-weight:500; font-size:max(13px, min(1vw, 1.8vh)); opacity:.55; }
 @media (prefers-reduced-motion: reduce) { .sv { transition:none; } }
 `;
@@ -6292,9 +6432,9 @@ const SAVER_STYLE = `
 // v1.58: skærmtastaturets eget udseende (ligger i sin egen shadow-DOM nederst på siden).
 const KB_STYLE = `
 :host { all:initial; }
-.kb { box-sizing:border-box; margin:0 auto; max-width:1180px; padding:10px 10px calc(10px + env(safe-area-inset-bottom)); background:rgba(22,26,30,.96); border-radius:18px 18px 0 0; box-shadow:0 -10px 40px rgba(0,0,0,.35); font-family:Inter,'Atkinson Hyperlegible Next',Barlow,system-ui,sans-serif; user-select:none; -webkit-user-select:none; touch-action:manipulation; }
-.row { display:flex; gap:7px; margin:7px 0; }
-.key { flex:1 1 0; min-width:0; height:clamp(48px, 7.2vh, 70px); border:0; border-radius:12px; background:#3a4048; color:#fff; font-family:inherit; font-weight:600; font-size:clamp(20px, 2.8vh, 28px); line-height:1; cursor:pointer; box-shadow:0 2px 0 rgba(0,0,0,.45); touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+.kb { box-sizing:border-box; margin:0 auto; max-width:1180px; padding:6px 10px calc(6px + env(safe-area-inset-bottom)); background:rgba(22,26,30,.96); border-radius:18px 18px 0 0; box-shadow:0 -10px 40px rgba(0,0,0,.35); font-family:Inter,'Atkinson Hyperlegible Next',Barlow,system-ui,sans-serif; user-select:none; -webkit-user-select:none; touch-action:manipulation; }
+.row { display:flex; gap:6px; margin:5px 0; }
+.key { flex:1 1 0; min-width:0; height:clamp(44px, 5vh, 56px); border:0; border-radius:12px; background:#3a4048; color:#fff; font-family:inherit; font-weight:600; font-size:clamp(20px, 2.4vh, 26px); line-height:1; cursor:pointer; box-shadow:0 2px 0 rgba(0,0,0,.45); touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
 .key.down { background:#5c6670; transform:translateY(1px); box-shadow:none; }
 .w-back, .w-shift, .w-sym, .w-abc, .w-hide { background:#2a2f35; font-size:clamp(15px, 2.1vh, 20px); }
 .w-shift.on { background:#e7b94c; color:#1d1b18; }
