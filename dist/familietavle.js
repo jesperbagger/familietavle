@@ -2396,9 +2396,6 @@ class Familietavle extends HTMLElement {
     const wide = matchMedia("(min-width: 1101px) and (orientation: landscape)").matches;
     const over = (x) => x.scrollHeight > x.clientHeight + 1;
     for (const x of [people, up]) if (x) { x.classList.remove("tight"); if (wide && over(x)) x.classList.add("tight"); }
-    // Citatet viger, hvis dagens aftaler har brug for pladsen.
-    const q = m.querySelector(".card .bquote");
-    if (q) { q.hidden = false; if (people && over(people)) { q.hidden = true; people.classList.remove("tight"); if (over(people)) people.classList.add("tight"); } }
     // Fælles opgaver: først tættere rækker, derefter skjules de seneste kommende opgaver (hele listen ses med pilen).
     const cl = m.querySelector(".chcard .chlist");
     if (cl && this._glas()) {
@@ -2409,6 +2406,13 @@ class Familietavle extends HTMLElement {
       while (soon.length && over(cl)) { const x = soon.pop(); x.hidden = true; x.setAttribute("data-off", ""); }
       const first = cl.querySelector(".chrow.soon");
       if (first && first.hidden && first.previousElementSibling && !first.previousElementSibling.classList.contains("chrow")) { first.previousElementSibling.hidden = true; first.previousElementSibling.setAttribute("data-off", ""); }
+    }
+    // Pilen nederst i "I dag" viser, at listen kan rulles; den forsvinder, når man er i bund.
+    const down = m.querySelector(".pdown");
+    if (down && people) {
+      const show = () => { down.hidden = people.scrollHeight - people.clientHeight - people.scrollTop < 8; };
+      people.onscroll = show;
+      show();
     }
     if (!up) return;
     const more = up.parentElement.querySelector(".umore");
@@ -5196,10 +5200,11 @@ class Familietavle extends HTMLElement {
               <div class="chead"><h2>${eve ? "I morgen" : "I dag"}</h2>${eve ? "" : `<span class="kgchips">${this._renderKgChips()}</span>`}<span class="sub">${DAY_LONG[tday.getDay()]} ${tday.getDate()}. ${MONTH_SHORT[tday.getMonth()]}</span></div>
               ${vid && !quiet ? banner : ""}
               ${this._renderPresence(now)}
+              ${vid && banner.includes("bquote") ? banner : ""}
               ${this._renderMessage(true)}
               ${eve ? this._renderTomorrowExtras(tday) : ""}
               <div class="people">${this._renderToday(tday, eve)}</div>
-              ${vid && banner.includes("bquote") ? banner : ""}
+              ${vid ? `<span class="pdown" hidden aria-hidden="true"><ha-icon icon="mdi:chevron-down"></ha-icon></span>` : ""}
             </div>
             ${vid ? this._renderPriceMini() : this._renderWork(today)}
           </section>
@@ -5231,7 +5236,7 @@ class Familietavle extends HTMLElement {
     const keepVal = prevInput ? prevInput.value : "";
     const keepFocus = prevInput && this.shadowRoot.activeElement === prevInput;
     // v1.42: bevar scroll-positionen i lister og popups, når kortet tegnes om (fx efter tryk på en opgave på mobilen).
-    const scrollKey = (el) => el.tagName + "." + el.className;
+    const scrollKey = (el) => el.tagName + "." + String(el.className).replace(/\s*\btight\b/, "");
     const kept = [];
     const seenK = new Map();
     this.shadowRoot.querySelectorAll("*").forEach((el) => {
@@ -7049,16 +7054,21 @@ const GLAS_STYLE = `
 .wrap.vid .pitems b { font-weight:600; color:var(--muted); margin-right:6px; }
 .wrap.vid .msgadd { background:var(--soft); border:0; border-radius:16px; margin-bottom:8px; }
 .wrap.vid .card .banner { flex:none; font-size:var(--h3); justify-content:flex-start; margin:0 0 8px; }
-.wrap.vid .card .banner.bquote { font-size:var(--s); font-weight:500; color:var(--muted); margin:auto 0 0; padding-top:10px; border-top:1px solid var(--hair); }
+.wrap.vid .card .banner.bquote { font-size:var(--s); font-weight:500; color:var(--muted); margin:0 0 10px; }
+/* citat og besked står fast; er der mange aftaler, ruller kun listen med dagens aftaler */
+.wrap.vid.p-home .people { flex:1 1 auto; min-height:96px; scrollbar-width:thin; scrollbar-color:var(--muted) transparent; overscroll-behavior:contain; touch-action:pan-y; }
+.wrap.vid.p-home .msg, .wrap.vid.p-home .msgadd { flex:none; }
 .wrap.vid .card .banner.bquote ha-icon { --mdc-icon-size:20px; }
 .wrap.vid .card .banner[hidden] { display:none; }
+.wrap.vid.p-home .col > .card.grow { position:relative; }
+.wrap.vid .pdown { position:absolute; right:16px; bottom:10px; width:32px; height:32px; border-radius:50%; background:var(--text); color:var(--on); display:flex; align-items:center; justify-content:center; pointer-events:none; --mdc-icon-size:22px; } .wrap.vid .pdown[hidden] { display:none; }
 /* næste dage */
 .wrap.vid .uitem { grid-template-columns:72px minmax(0,1fr) auto auto; border-radius:0; padding-top:7px; padding-bottom:7px; }
 .wrap.vid .uitem.special { background:none; color:inherit; }
 .wrap.vid .uday { white-space:nowrap; font-size:var(--t); }
 .wrap.vid .utitle, .wrap.vid .chname, .wrap.vid .chname b, .wrap.vid .chname s { font-size:var(--t); }
 .wrap.vid .ubadges > * { width:24px; height:24px; }
-.wrap.vid.p-home .mini-price { flex:0 0 224px; } .wrap.vid .mini-price .pbig.sm { font-size:var(--h2); }
+.wrap.vid.p-home .mini-price { flex:0 0 208px; } .wrap.vid .mini-price .pbig.sm { font-size:var(--h2); }
 /* arbejde (under Fælles opgaver) */
 .wrap.vid .workcard { padding:12px 24px; } .wrap.vid .wkc { background:var(--soft); min-height:48px; }
 /* musik: luft nok til Party-hjørnet og lange titler, uden at venstre side skal rulles */
