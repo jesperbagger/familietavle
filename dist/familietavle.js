@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.69.0";
+const FT_VERSION = "1.70.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -722,8 +722,8 @@ class Familietavle extends HTMLElement {
     const doneRows = done
       .map((d) => {
         const p = this._config.people.find((x) => x.key === d.key);
-        if (front) return `<div class="chrow done">${this._chBox(d.id, d.key || null)}<span class="chico"><ha-icon icon="${this._chIcon(d.name)}"></ha-icon></span><span class="chname"><s>${esc(d.name)}</s></span><span class="chby" style="color:${p ? p.color : "var(--muted)"}">${esc(p ? p.name : "")}${d.at ? ` · ${hm(d.at)}` : ""}</span></div>`;
-        return `<div class="chrow done"><span class="chico"><ha-icon icon="mdi:check"></ha-icon></span><span class="chname"><s>${esc(d.name)}</s></span><span class="chby" style="color:${p ? p.color : "var(--muted)"}">${esc(p ? p.name : "")}${d.at ? ` · ${hm(d.at)}` : ""}</span></div>`;
+        if (front) return `<div class="chrow done">${this._chBox(d.id, d.key || null)}<span class="chico"><ha-icon icon="${this._chIcon(d.name)}"></ha-icon></span><span class="chname"><s>${esc(d.name)}</s></span><span class="chby" style="--nc:${p ? p.color : "var(--muted)"};color:var(--nc)">${esc(p ? p.name : "")}${d.at ? ` · ${hm(d.at)}` : ""}</span></div>`;
+        return `<div class="chrow done"><span class="chico"><ha-icon icon="mdi:check"></ha-icon></span><span class="chname"><s>${esc(d.name)}</s></span><span class="chby" style="--nc:${p ? p.color : "var(--muted)"};color:var(--nc)">${esc(p ? p.name : "")}${d.at ? ` · ${hm(d.at)}` : ""}</span></div>`;
       })
       .join("");
     const nextRows = next
@@ -969,7 +969,7 @@ class Familietavle extends HTMLElement {
     const el = this.shadowRoot && this.shadowRoot.getElementById("clock");
     if (el) el.textContent = hm(now).replace(".", ":");
     // Skift til "I morgen"-visning / nyt tema uden at vente på en HA-opdatering.
-    const sig = `${now.getHours() >= Number(this._config.evening_from ?? 19)}|${this._season(now)}`;
+    const sig = `${now.getHours() >= Number(this._config.evening_from ?? 19)}|${this._season(now)}|${this._glas() ? this._mood(now) : ""}`;
     if (this._tickSig && this._tickSig !== sig) this._render();
     this._tickSig = sig;
   }
@@ -1039,6 +1039,23 @@ class Familietavle extends HTMLElement {
     const sun = this._hass && this._hass.states["sun.sun"];
     if (sun) return sun.state === "below_horizon";
     return !!(this._hass && this._hass.themes && this._hass.themes.darkMode);
+  }
+
+  // v1.70: udseende. glas er standard; style: "glow" (gammelt) og "flat" findes stadig.
+  _glas() {
+    return !["flat", "glow"].includes(this._config.style);
+  }
+
+  _vid() {
+    return matchMedia("(min-width: 1400px) and (orientation: landscape)").matches;
+  }
+
+  // dag = solen er oppe, aften = den første time og et kvarter efter solnedgang, ellers nat.
+  _mood(now) {
+    if (!this._dark()) return "dag";
+    const set = Date.parse(this._hass?.states["sun.sun"]?.attributes?.next_setting || "");
+    const since = set - 86400000;
+    return this._config.mode !== "dark" && now >= since - 300000 && now - since < 75 * 60000 ? "aften" : "nat";
   }
 
   _person(key) {
@@ -1459,7 +1476,7 @@ class Familietavle extends HTMLElement {
               .join("")}</div>`;
           })
           .join("");
-        return `<div class="wkname" style="color:${p.color}">${esc(p.name)}</div>${cells}`;
+        return `<div class="wkname" style="--nc:${p.color};color:var(--nc)">${esc(p.name)}</div>${cells}`;
       })
       .join("");
     return `<div class="card workcard">
@@ -2379,6 +2396,20 @@ class Familietavle extends HTMLElement {
     const wide = matchMedia("(min-width: 1101px) and (orientation: landscape)").matches;
     const over = (x) => x.scrollHeight > x.clientHeight + 1;
     for (const x of [people, up]) if (x) { x.classList.remove("tight"); if (wide && over(x)) x.classList.add("tight"); }
+    // Citatet viger, hvis dagens aftaler har brug for pladsen.
+    const q = m.querySelector(".card .bquote");
+    if (q) { q.hidden = false; if (people && over(people)) { q.hidden = true; people.classList.remove("tight"); if (over(people)) people.classList.add("tight"); } }
+    // Fælles opgaver: først tættere rækker, derefter skjules de seneste kommende opgaver (hele listen ses med pilen).
+    const cl = m.querySelector(".chcard .chlist");
+    if (cl && this._glas()) {
+      cl.classList.remove("tight");
+      cl.querySelectorAll("[data-off]").forEach((x) => { x.hidden = false; x.removeAttribute("data-off"); });
+      if (wide && over(cl)) cl.classList.add("tight");
+      const soon = wide ? [...cl.querySelectorAll(".chrow.soon")] : [];
+      while (soon.length && over(cl)) { const x = soon.pop(); x.hidden = true; x.setAttribute("data-off", ""); }
+      const first = cl.querySelector(".chrow.soon");
+      if (first && first.hidden && first.previousElementSibling && !first.previousElementSibling.classList.contains("chrow")) { first.previousElementSibling.hidden = true; first.previousElementSibling.setAttribute("data-off", ""); }
+    }
     if (!up) return;
     const more = up.parentElement.querySelector(".umore");
     up.querySelectorAll("[data-off]").forEach((x) => { x.hidden = false; x.removeAttribute("data-off"); });
@@ -2430,7 +2461,15 @@ class Familietavle extends HTMLElement {
     const h = this.shadowRoot && this.shadowRoot.querySelector("header.top");
     if (!h) return;
     // Er der ikke plads til chipsene på én linje, rykkes de ned på en linje for sig selv.
-    h.classList.remove("hwrap");
+    h.classList.remove("hwrap", "f1", "f2", "f3", "f4");
+    // v1.70: vejret står i toppen; ved mange chips vises færre dage, så intet bryder om.
+    if (h.querySelector(".hw")) {
+      for (const f of ["f1", "f2", "f3", "f4"]) {
+        if (h.scrollWidth <= h.clientWidth + 1) break;
+        h.classList.add(f);
+      }
+      return;
+    }
     const row = h.querySelector(".bannerrow");
     if (row && getComputedStyle(row).display === "flex") {
       const need = [...row.children].filter((c) => !c.classList.contains("bquote")).reduce((a, c) => a + c.offsetWidth + 12, 0);
@@ -5093,6 +5132,8 @@ class Familietavle extends HTMLElement {
     const now = new Date();
     const today = startOfDay(now);
     const dark = this._dark();
+    const glas = this._glas();
+    const vid = glas && this._vid();
     const todays = this._onDay(today);
     const celebrations = todays.filter((e) => e.kind === "birthday" || e.kind === "holiday");
     const own = celebrations.filter((e) => e.own);
@@ -5148,16 +5189,19 @@ class Familietavle extends HTMLElement {
     const eveFrom = this._config.evening_from === false ? 99 : Number(this._config.evening_from ?? 19);
     const eve = now.getHours() >= eveFrom;
     const tday = eve ? addDays(today, 1) : today;
+    const quiet = banner.includes('class="banner quiet');
     const mainHome = `
           <section class="col">
             <div class="card grow ${eve ? "tomorrow" : ""}">
               <div class="chead"><h2>${eve ? "I morgen" : "I dag"}</h2>${eve ? "" : `<span class="kgchips">${this._renderKgChips()}</span>`}<span class="sub">${DAY_LONG[tday.getDay()]} ${tday.getDate()}. ${MONTH_SHORT[tday.getMonth()]}</span></div>
+              ${vid && !quiet ? banner : ""}
               ${this._renderPresence(now)}
               ${this._renderMessage(true)}
               ${eve ? this._renderTomorrowExtras(tday) : ""}
               <div class="people">${this._renderToday(tday, eve)}</div>
+              ${vid && banner.includes("bquote") ? banner : ""}
             </div>
-            ${this._renderWork(today)}
+            ${vid ? this._renderPriceMini() : this._renderWork(today)}
           </section>
           <section class="col">
             <div class="card grow">
@@ -5165,14 +5209,15 @@ class Familietavle extends HTMLElement {
               <div class="upcoming">${this._renderUpcoming(today)}</div>
               <button class="umore" data-opencal hidden></button>
             </div>
-            ${this._chCfg() ? this._renderPriceMini() : ""}
+            ${this._chCfg() && !vid ? this._renderPriceMini() : ""}
           </section>
           <section class="col">
-            <div class="card wclick" data-openweather role="button" tabindex="0" aria-label="Åbn vejret">
+            ${vid ? "" : `<div class="card wclick" data-openweather role="button" tabindex="0" aria-label="Åbn vejret">
               ${this._renderWeather()}
-            </div>
+            </div>`}
             ${this._renderChores(null)}
-            ${this._chCfg() ? "" : this._renderPriceMini() || `<div class="card grow placeholder"><div class="chead"><h2>Opgaver</h2></div><div class="empty">Kommer snart.</div></div>`}
+            ${vid ? this._renderWork(today) : ""}
+            ${this._chCfg() ? "" : (!vid && this._renderPriceMini()) || `<div class="card grow placeholder"><div class="chead"><h2>Opgaver</h2></div><div class="empty">Kommer snart.</div></div>`}
           </section>`;
 
     const mainPerson = pageP ? this._renderPersonMain(pageP, today, now) : "";
@@ -5198,12 +5243,16 @@ class Familietavle extends HTMLElement {
     const samePage = this._renderedPage === (this._page || null);
     const winY = window.scrollY;
 
+    if (glas) {
+      const art = glasArt(this._mood(now), vid && !this._page);
+      for (const [k, v] of [["--glb", art.gl], ["--sky", art.sky]]) if (v && this.style.getPropertyValue(k) !== v) this.style.setProperty(k, v);
+    }
     this.shadowRoot.innerHTML = `
-      <style>${STYLE}</style>
-      <div ${this._kbVisible ? `style="--kbh:${this._kbH || 330}px" ` : ""}class="wrap ${this._kbVisible ? "kbopen" : ""} ${dark ? "dark" : "light"} ${this._config.font === "classic" ? "classic" : ""} ${this._config.style === "flat" ? "" : "glow"} ${!isCal && !isSub && !pageP ? this._season(now) : ""}">
+      <style>${glas ? (vid ? GLAS_BASE : STYLE) + GLAS_STYLE : STYLE}</style>
+      <div ${this._kbVisible ? `style="--kbh:${this._kbH || 330}px" ` : ""}class="wrap ${this._kbVisible ? "kbopen" : ""} ${dark ? "dark" : "light"} ${this._config.font === "classic" ? "classic" : ""} ${this._config.style === "flat" ? "" : "glow"} ${glas ? `glas ${this._mood(now)}${vid ? " vid" : ""} p-${pageP ? "person" : this._page || "home"}` : ""} ${!isCal && !isSub && !pageP ? this._season(now) : ""}">
         <header class="${!isCal && !isSub && !pageP ? "top" : ""}"${pageP ? ` style="--pc:${pageP.color}"` : ""}>
           ${headerLeft}
-          ${isCal || isSub ? "" : pageP ? banner : `<div class="bannerrow">${banner}${this._countdowns(now)}${wasteB}</div>`}
+          ${vid && !isCal && !isSub && !pageP ? `<div class="hw" data-openweather role="button" tabindex="0" aria-label="Åbn vejret">${this._renderWeather()}</div><div class="bannerrow">${this._countdowns(now)}${wasteB}</div>` : isCal || isSub ? "" : pageP ? (vid && banner.includes("bquote") ? "" : banner) : `<div class="bannerrow">${banner}${this._countdowns(now)}${wasteB}</div>`}
           ${headerRight}
         </header>
         <main class="${isCal ? "calmain" : isHouse ? "housemain" : isEnergy ? "energymain" : isMusic ? "musicmain" : isYear ? "yearmain" : isWeather ? "weathermain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
@@ -5299,7 +5348,8 @@ class Familietavle extends HTMLElement {
       if (Math.abs(window.scrollY - winY) > 2) window.scrollTo(0, winY);
     }
     this._renderedPage = this._page || null;
-    if (!this._fitBound) { this._fitBound = true; window.addEventListener("resize", () => { this._fitTop(); this._fitCal(); this._fitHome(); }); if (document.fonts) document.fonts.ready.then(() => { this._fitCal(); this._fitHome(); }); }
+    if (!this._fitBound) { this._fitBound = true; window.addEventListener("resize", () => { if (this._glas() && this._wasVid !== this._vid()) return this._render(); this._fitTop(); this._fitCal(); this._fitHome(); }); if (document.fonts) document.fonts.ready.then(() => { this._fitCal(); this._fitHome(); }); }
+    this._wasVid = this._vid();
     this._fitHome();
     requestAnimationFrame(() => { this._fitTop(); this._fitHome(); });
     this.shadowRoot.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => this._openPage(b.getAttribute("data-page"))));
@@ -6613,14 +6663,14 @@ main.musicmain .col > .card.grow { flex:1 0 auto; }
 .cdchip .cdico { position:relative; }
 .cdlage { position:absolute; bottom:-6px; right:-8px; min-width:22px; height:20px; font-size:12px !important; padding:0 4px; box-sizing:border-box; border-radius:8px; background:#c8323b; color:#fff; font:800 14px var(--hfont); display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,.2); }
 #nycd { font-variant-numeric:tabular-nums; }
-.wrap.glow.xmas { --val:#b8262f; background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='260' height='260'><g fill='%23fff' fill-opacity='.85'><circle cx='20' cy='30' r='2'/><circle cx='90' cy='12' r='1.4'/><circle cx='150' cy='60' r='2.4'/><circle cx='230' cy='25' r='1.6'/><circle cx='60' cy='110' r='1.5'/><circle cx='200' cy='120' r='2'/><circle cx='120' cy='160' r='1.3'/><circle cx='30' cy='200' r='2.2'/><circle cx='170' cy='215' r='1.5'/><circle cx='245' cy='180' r='1.2'/><circle cx='100' cy='240' r='1.8'/></g><g stroke='%23fff' stroke-width='1.2' stroke-linecap='round'><path d='M110 70v14M103 77h14M105 72l10 10M115 72l-10 10'/><path d='M225 245v12M219 251h12M221 247l8 8M229 247l-8 8'/><path d='M40 155v10M35 160h10'/></g></svg>") repeat, radial-gradient(1400px 700px at 50% -15%, #f6f9fb 0%, #dde6ee 55%, #d0dbe5 100%); }
-.wrap.glow.xmas.dark { --snowa:.14; --val:#e2b955; --accent:#e2b955; --card:#163126; --card2:#0f2219; --line:rgba(170,220,180,.15); --glowtop:#1f4232; --glowmid:#163124; --glowedge:#0b1c13;
+.wrap.glow:not(.glas).xmas { --val:#b8262f; background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='260' height='260'><g fill='%23fff' fill-opacity='.85'><circle cx='20' cy='30' r='2'/><circle cx='90' cy='12' r='1.4'/><circle cx='150' cy='60' r='2.4'/><circle cx='230' cy='25' r='1.6'/><circle cx='60' cy='110' r='1.5'/><circle cx='200' cy='120' r='2'/><circle cx='120' cy='160' r='1.3'/><circle cx='30' cy='200' r='2.2'/><circle cx='170' cy='215' r='1.5'/><circle cx='245' cy='180' r='1.2'/><circle cx='100' cy='240' r='1.8'/></g><g stroke='%23fff' stroke-width='1.2' stroke-linecap='round'><path d='M110 70v14M103 77h14M105 72l10 10M115 72l-10 10'/><path d='M225 245v12M219 251h12M221 247l8 8M229 247l-8 8'/><path d='M40 155v10M35 160h10'/></g></svg>") repeat, radial-gradient(1400px 700px at 50% -15%, #f6f9fb 0%, #dde6ee 55%, #d0dbe5 100%); }
+.wrap.glow:not(.glas).xmas.dark { --snowa:.14; --val:#e2b955; --accent:#e2b955; --card:#163126; --card2:#0f2219; --line:rgba(170,220,180,.15); --glowtop:#1f4232; --glowmid:#163124; --glowedge:#0b1c13;
   background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='260' height='260'><g fill='%23fff' fill-opacity='.16'><circle cx='20' cy='30' r='2'/><circle cx='90' cy='12' r='1.4'/><circle cx='150' cy='60' r='2.4'/><circle cx='230' cy='25' r='1.6'/><circle cx='60' cy='110' r='1.5'/><circle cx='200' cy='120' r='2'/><circle cx='120' cy='160' r='1.3'/><circle cx='30' cy='200' r='2.2'/><circle cx='170' cy='215' r='1.5'/><circle cx='245' cy='180' r='1.2'/><circle cx='100' cy='240' r='1.8'/></g><g stroke='%23fff' stroke-opacity='.16' stroke-width='1.2' stroke-linecap='round'><path d='M110 70v14M103 77h14M105 72l10 10M115 72l-10 10'/><path d='M225 245v12M219 251h12M221 247l8 8M229 247l-8 8'/><path d='M40 155v10M35 160h10'/></g></svg>") repeat, radial-gradient(1400px 760px at 50% -20%, #173526 0%, #0b1f15 55%, #06120c 100%); }
 .wrap.xmas header.top { position:relative; }
 .wrap.xmas header.top::after { content:""; position:absolute; left:14px; right:14px; top:-4px; height:26px; background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='26'><path d='M0 6 Q30 22 60 6 T120 6' fill='none' stroke='%232f6b3a' stroke-width='7' stroke-linecap='round'/><path d='M0 6 Q30 22 60 6 T120 6' fill='none' stroke='%23468a4f' stroke-width='3' stroke-dasharray='2 5'/><circle cx='30' cy='19' r='4.5' fill='%23c8323b'/><circle cx='90' cy='19' r='4.5' fill='%23d9a63a'/><circle cx='60' cy='7' r='2.5' fill='%23f3d27a'/></svg>") repeat-x center top / 120px 26px; pointer-events:none; opacity:.9; }
 .wrap.xmas .cdchip .cdico { background:color-mix(in srgb, #c8323b 14%, var(--card)); }
-.wrap.glow.ny { --val:#a77a1e; --accent:#c99a2e; background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><g fill='%23b8922f' fill-opacity='.35'><path d='M30 20l2 6 6 2-6 2-2 6-2-6-6-2 6-2z'/><path d='M160 70l1.5 4.5 4.5 1.5-4.5 1.5-1.5 4.5-1.5-4.5-4.5-1.5 4.5-1.5z'/><path d='M90 160l2 6 6 2-6 2-2 6-2-6-6-2 6-2z'/><circle cx='200' cy='30' r='1.5'/><circle cx='60' cy='90' r='1.2'/><circle cx='190' cy='190' r='1.6'/><circle cx='120' cy='40' r='1'/></g></svg>") repeat, radial-gradient(1400px 700px at 50% -15%, #f7f5ef 0%, #e4e2dc 55%, #d6d3cb 100%); }
-.wrap.glow.ny.dark { --val:#e8c66a; --accent:#e8c66a; --card:#161a33; --card2:#0e1126; --line:rgba(232,198,106,.16); --glowtop:#232848; --glowmid:#181c38; --glowedge:#0b0d1f;
+.wrap.glow:not(.glas).ny { --val:#a77a1e; --accent:#c99a2e; background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><g fill='%23b8922f' fill-opacity='.35'><path d='M30 20l2 6 6 2-6 2-2 6-2-6-6-2 6-2z'/><path d='M160 70l1.5 4.5 4.5 1.5-4.5 1.5-1.5 4.5-1.5-4.5-4.5-1.5 4.5-1.5z'/><path d='M90 160l2 6 6 2-6 2-2 6-2-6-6-2 6-2z'/><circle cx='200' cy='30' r='1.5'/><circle cx='60' cy='90' r='1.2'/><circle cx='190' cy='190' r='1.6'/><circle cx='120' cy='40' r='1'/></g></svg>") repeat, radial-gradient(1400px 700px at 50% -15%, #f7f5ef 0%, #e4e2dc 55%, #d6d3cb 100%); }
+.wrap.glow:not(.glas).ny.dark { --val:#e8c66a; --accent:#e8c66a; --card:#161a33; --card2:#0e1126; --line:rgba(232,198,106,.16); --glowtop:#232848; --glowmid:#181c38; --glowedge:#0b0d1f;
   background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'><g fill='%23e8c66a' fill-opacity='.35'><path d='M30 20l2 6 6 2-6 2-2 6-2-6-6-2 6-2z'/><path d='M160 70l1.5 4.5 4.5 1.5-4.5 1.5-1.5 4.5-1.5-4.5-4.5-1.5 4.5-1.5z'/><path d='M90 160l2 6 6 2-6 2-2 6-2-6-6-2 6-2z'/><circle cx='200' cy='30' r='1.5'/><circle cx='60' cy='90' r='1.2'/><circle cx='190' cy='190' r='1.6'/><circle cx='120' cy='40' r='1'/></g></svg>") repeat, radial-gradient(1400px 760px at 50% -20%, #1b2046 0%, #0c0f26 55%, #05060f 100%); }
 .wrap.ny header.top { position:relative; border-top:3px solid #d9b45a; }
 .wrap.ny .cdchip .cdico { background:color-mix(in srgb, #d9b45a 22%, var(--card)); }
@@ -6815,6 +6865,244 @@ main.musicmain .spktag { padding:0; }
 @media (min-width: 901px) { main.energymain .col, main.musicmain .col { padding-bottom:12px; margin-bottom:-12px; } }
 .wishhead .mini { display:inline-flex; align-items:center; gap:6px; --mdc-icon-size:18px; text-transform:none; letter-spacing:0; }
 `;
+
+// v1.70: himmel og glasskær tegnes én gang pr. stemning på et lille lærred og strækkes derefter op.
+// Det ser ud som farveovergange i CSS, men koster kun en brøkdel at tegne på en langsom maskine.
+// Hver plet er [x %, y %, bredde, højde, farve, styrke] i et billede på 1536 x 864.
+const GLAS_ART = {
+  dag: {
+    gl: ["255,255,255", 0.72, 0.36, 0.26, 0.46],
+    page: { sky: [[0, "#a3c7e6"], [0.45, "#c3daec"], [1, "#a9c3da"]], glow: [18, -8, 1100, 520, "255,243,217", 1] },
+    home: { sky: [[0, "#7fb0dc"], [0.104, "#a9cbe8"], [0.197, "#dfeaf3"], [0.206, "#eef4f8"], [1, "#a9c3da"]], glow: [74, 15, 700, 200, "255,240,210", 0.9] },
+    spots: [[12, 78, 620, 460, "70,150,215", 0.75], [46, 52, 560, 420, "120,205,210", 0.65], [88, 86, 640, 460, "125,140,225", 0.6], [74, 34, 480, 360, "255,214,160", 0.7]],
+  },
+  aften: {
+    gl: ["255,214,208", 0.24, 0.1, 0.06, 0.13],
+    page: { sky: [[0, "#2a2f58"], [0.4, "#26304f"], [1, "#0d1626"]] },
+    home: { sky: [[0, "#1f2852"], [0.074, "#4a3d70"], [0.12, "#8a4f73"], [0.162, "#c9705f"], [0.195, "#26304f"], [1, "#0d1626"]], glow: [74, 15.3, 620, 72, "247,167,101", 0.9] },
+    spots: [[12, 80, 640, 460, "150,70,130", 0.6], [52, 56, 600, 380, "215,105,95", 0.42], [90, 84, 640, 480, "80,80,175", 0.65]],
+  },
+  nat: {
+    gl: ["180,218,252", 0.21, 0.09, 0.05, 0.12],
+    page: { sky: [[0, "#12304a"], [0.4, "#0f2235"], [1, "#081320"]] },
+    home: { sky: [[0, "#071423"], [0.162, "#12304a"], [0.206, "#0f2235"], [1, "#081320"]], glow: [74, 14.8, 700, 160, "47,98,136", 0.9] },
+    spots: [[12, 80, 640, 460, "25,105,140", 0.55], [52, 54, 600, 400, "45,90,165", 0.45], [90, 84, 640, 480, "75,65,150", 0.5]],
+  },
+};
+const glasCache = {};
+function glasImage(key, w, h, draw) {
+  if (glasCache[key]) return glasCache[key].css;
+  try {
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    draw(c.getContext("2d"));
+    const bin = atob(c.toDataURL("image/png").split(",")[1]);
+    const url = URL.createObjectURL(new Blob([Uint8Array.from(bin, (x) => x.charCodeAt(0))], { type: "image/png" }));
+    const img = new Image(); // holder billedet afkodet, så det ikke blinker, når kortet tegnes om
+    img.src = url;
+    glasCache[key] = { img, css: `url("${url}") center / 100% 100% no-repeat` };
+  } catch (e) {
+    glasCache[key] = { css: "" }; // uden lærred bruges de enkle farveovergange i stilen
+  }
+  return glasCache[key].css;
+}
+function glasArt(mood, home) {
+  const a = GLAS_ART[mood];
+  const [rgb, ...al] = a.gl;
+  return {
+    gl: glasImage(`gl-${mood}`, 96, 64, (g) => {
+      const f = g.createLinearGradient(0, 0, 96, 64);
+      [0, 0.34, 0.62, 1].forEach((p, i) => f.addColorStop(p, `rgba(${rgb},${al[i]})`));
+      g.fillStyle = f;
+      g.fillRect(0, 0, 96, 64);
+    }),
+    sky: glasImage(`sky-${mood}-${home}`, 384, 216, (g) => {
+      const s = home ? a.home : a.page;
+      g.scale(0.25, 0.25);
+      const f = g.createLinearGradient(0, 0, 0, 864);
+      s.sky.forEach(([p, c]) => f.addColorStop(p, c));
+      g.fillStyle = f;
+      g.fillRect(0, 0, 1536, 864);
+      for (const [x, y, w, h, c, o] of [...(s.glow ? [s.glow] : []), ...a.spots]) {
+        g.save();
+        g.translate(x * 15.36, y * 8.64);
+        g.scale(1, h / w);
+        const q = g.createRadialGradient(0, 0, 0, 0, 0, w);
+        q.addColorStop(0, `rgba(${c},${o})`);
+        q.addColorStop(1, `rgba(${c},0)`);
+        g.fillStyle = q;
+        g.fillRect(-w, -w, 2 * w, 2 * w);
+        g.restore();
+      }
+    }),
+  };
+}
+
+const GLAS_STYLE = `
+/* ---------- v1.70: glas (standard). style: "glow" giver det gamle udseende, "flat" det helt enkle. ----------
+   Alt er stillestående: ingen sløring (backdrop-filter), ingen animation. Baggrund (--sky) og kortenes skær (--glb) er
+   små, færdigtegnede billeder fra glasArt, så en lille kiosk-pc ikke skal regne farveovergange ved hver tegning.
+   .glas = farver og glasflader på alle skærme. .vid = layout til brede, liggende skærme. */
+.wrap.glas { --h1:88px; --h2:40px; --h3:24px; --t:18px; --s:15px; --line:var(--hair); --softline:var(--hair); --shadow:none; }
+.wrap.glas.dag { --text:#14263a; --muted:#2f4a64; --val:#1f5fbf; --accent:#d9962a; --accentbg:rgba(255,226,160,.6); --card:#ffffff; --card2:#edf2f7; --soft:rgba(255,255,255,.5); --hair:rgba(20,55,95,.16); --bad:#c0322f; --good:#1f7f49; --on:#fff; --solid:#f3f8fc;
+  --gl:var(--glb, linear-gradient(135deg,rgba(255,255,255,.72) 0,rgba(255,255,255,.34) 34%,rgba(255,255,255,.24) 62%,rgba(255,255,255,.46) 100%)); --rim:rgba(255,255,255,.95);
+  --in:inset 0 1.5px 0 #fff,inset 1.5px 0 0 rgba(255,255,255,.75),inset 0 -1px 0 rgba(255,255,255,.55); --drop:0 6px 16px rgba(15,40,75,.14);
+  background:var(--sky, linear-gradient(180deg,#a3c7e6 0,#c3daec 45%,#a9c3da 100%)); }
+.wrap.glas.aften { --text:#fff3e6; --muted:#e6d3d6; --val:#ffb068; --accent:#ffb068; --accentbg:rgba(255,176,104,.18); --card:#3b3357; --card2:#2b2645; --soft:rgba(255,255,255,.1); --hair:rgba(255,220,200,.16); --bad:#ffa79c; --good:#7fdca4; --on:#14263a; --solid:#352f52;
+  --gl:var(--glb, linear-gradient(135deg,rgba(255,225,215,.24) 0,rgba(255,210,210,.09) 34%,rgba(255,210,210,.05) 62%,rgba(255,215,205,.13) 100%)); --rim:rgba(255,220,200,.42);
+  --in:inset 0 1.5px 0 rgba(255,235,220,.5),inset 1.5px 0 0 rgba(255,230,215,.24); --drop:0 6px 16px rgba(10,10,30,.26);
+  background:var(--sky, linear-gradient(180deg,#2a2f58 0,#26304f 40%,#0d1626 100%)); }
+.wrap.glas.nat { --text:#eef5fb; --muted:#b4c7d8; --val:#8fc2ff; --accent:#f0c469; --accentbg:rgba(240,196,105,.16); --card:#1b3348; --card2:#12263a; --soft:rgba(255,255,255,.08); --hair:rgba(170,210,245,.15); --bad:#ff9a8f; --good:#6fd79b; --on:#14263a; --solid:#17304a;
+  --gl:var(--glb, linear-gradient(135deg,rgba(190,225,255,.21) 0,rgba(170,210,250,.08) 34%,rgba(170,210,250,.04) 62%,rgba(180,215,250,.12) 100%)); --rim:rgba(185,220,250,.34);
+  --in:inset 0 1.5px 0 rgba(215,235,255,.42),inset 1.5px 0 0 rgba(200,228,255,.2); --drop:0 6px 16px rgba(0,0,0,.24);
+  background:var(--sky, linear-gradient(180deg,#12304a 0,#0f2235 40%,#081320 100%)); }
+/* himlen på forsiden: bakkerne er én lille SVG på 180 px; farverne bagved (--sky) er det færdige billede fra glasArt */
+.wrap.glas.vid.p-home.dag { background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1536 180' preserveAspectRatio='none'><linearGradient id='f' x2='0' y1='160' y2='180' gradientUnits='userSpaceOnUse'><stop stop-color='%23eef4f8'/><stop offset='1' stop-color='%23eef4f8' stop-opacity='0'/></linearGradient><path d='M0 128C130 104 250 112 380 126S640 146 800 122 1080 92 1240 108s210 24 296 12V160H0Z' fill='%23b9cfe2'/><path d='M0 158C180 138 330 160 520 156S820 134 1010 150s350 20 526-8V160H0Z' fill='%23cfdfec'/><path d='M0 150C260 136 480 158 760 148s520-10 776 4V180H0Z' fill='url(%23f)'/></svg>") center top/100% 180px no-repeat,var(--sky, var(--solid)); }
+.wrap.glas.vid.p-home.aften { background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1536 180' preserveAspectRatio='none'><linearGradient id='f' x2='0' y1='160' y2='180' gradientUnits='userSpaceOnUse'><stop stop-color='%2326304f'/><stop offset='1' stop-color='%2326304f' stop-opacity='0'/></linearGradient><path d='M0 128C130 104 250 112 380 126S640 146 800 122 1080 92 1240 108s210 24 296 12V160H0Z' fill='%235b4a6e'/><path d='M0 158C180 138 330 160 520 156S820 134 1010 150s350 20 526-8V160H0Z' fill='%233a3a60'/><path d='M0 150C260 136 480 158 760 148s520-10 776 4V180H0Z' fill='url(%23f)'/></svg>") center top/100% 180px no-repeat,var(--sky, var(--solid)); }
+.wrap.glas.vid.p-home.nat { background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1536 180' preserveAspectRatio='none'><linearGradient id='f' x2='0' y1='160' y2='180' gradientUnits='userSpaceOnUse'><stop stop-color='%230f2235'/><stop offset='1' stop-color='%230f2235' stop-opacity='0'/></linearGradient><path d='M0 128C130 104 250 112 380 126S640 146 800 122 1080 92 1240 108s210 24 296 12V160H0Z' fill='%2316304a'/><path d='M0 158C180 138 330 160 520 156S820 134 1010 150s350 20 526-8V160H0Z' fill='%2311263c'/><path d='M0 150C260 136 480 158 760 148s520-10 776 4V180H0Z' fill='url(%23f)'/></svg>") center top/100% 180px no-repeat,var(--sky, var(--solid)); }
+
+/* glasflader */
+.wrap.glas .card, .wrap.glas .cweek, .wrap.glas .hsec { background:var(--gl); border:1px solid var(--rim); border-radius:24px; box-shadow:var(--in),var(--drop); }
+.wrap.glas:not(.vid) header.top { background:var(--gl); border:1px solid var(--rim); border-radius:24px; box-shadow:var(--in),var(--drop); }
+.wrap.glas .cweek.now { border:2px solid var(--text); }
+.wrap.glas .card .card { box-shadow:none; }
+.wrap.glas .back, .wrap.glas header .pill:not(.on), .wrap.glas header.top .qchip-top, .wrap.glas header.top .wchip { background:var(--gl); border:1px solid var(--rim); border-radius:999px; box-shadow:var(--in); color:var(--text); }
+.wrap.glas .modal { background:var(--solid); border:1px solid var(--rim); border-radius:24px; box-shadow:0 20px 60px rgba(0,0,0,.3); }
+.wrap.glas .modal.ciwiz, .wrap.glas .modal.rwmodal { border-top:6px solid var(--pc); }
+.wrap.glas .card.msg { background:var(--gl); border-color:var(--rim); }
+.wrap.glas .tile, .wrap.glas .spk, .wrap.glas .estat { background:var(--soft); border-color:var(--hair); border-radius:16px; }
+.wrap.glas .cday, .wrap.glas .uitem, .wrap.glas .chtask { border-color:var(--hair); }
+.wrap.glas h2 { color:var(--text); }
+.wrap.glas .eyebrow { letter-spacing:0; font-weight:500; }
+.wrap.glas .batbar { background:var(--hair); }
+.wrap.glas .fact.warn { background:none; } .wrap.glas .fact.warn b, .wrap.glas .fact.warn ha-icon, .wrap.glas .hdiff b { color:var(--bad); }
+.wrap.glas .chart.usechart .bar i { background:color-mix(in srgb,var(--val) 70%,transparent); }
+.wrap.glas .bar i { border-radius:4px 4px 0 0; }
+.wrap.glas .hbtn { border-radius:16px; border-color:var(--hair); background:var(--soft); }
+.wrap.glas .hbtn.go { background:var(--text); color:var(--on); border-color:var(--text); }
+.wrap.glas .hico, .wrap.glas .chico { background:var(--soft); }
+.wrap.glas .hstat { background:none; border:0; }
+.wrap.glas .chbox:not(.on), .wrap.glas .chrow .cibox { background:var(--soft); }
+.wrap.glas .clock { color:var(--text); }
+.wrap.glas .chlist [hidden] { display:none; }
+/* mørk himmel: lysere navne og grønt, mørk skrift på de lyse markeringer */
+.wrap.glas.dark { color-scheme:dark; }
+.wrap.glas.dark .chby, .wrap.glas.dark .wkname { color:color-mix(in srgb, var(--nc) 50%, #fff) !important; }
+.wrap.glas.dark .hello { color:color-mix(in srgb, var(--pc) 50%, #fff) !important; }
+.wrap.glas.dark .tbhead { color:color-mix(in srgb, var(--pc) 45%, #fff); }
+.wrap.glas .pos.home, .wrap.glas .cist, .wrap.glas .ystat.ok, .wrap.glas .chrow.done .chico, .wrap.glas .kgchip.in ha-icon, .wrap.glas .kgpill ha-icon { color:var(--good); }
+.wrap.glas.dark .mctl.mplay, .wrap.glas.dark .mkind button.on, .wrap.glas.dark .mtbtn.pri, .wrap.glas.dark .radio.on, .wrap.glas.dark .mini.mparty, .wrap.glas.dark .rbroom.on { color:var(--on); }
+.wrap.glas input::placeholder, .wrap.glas textarea::placeholder { color:var(--muted); opacity:1; }
+/* bundbjælken er én samlet glasflade */
+.wrap.glas .dock { gap:8px; background:var(--gl); border:1px solid var(--rim); border-radius:24px; box-shadow:var(--in),var(--drop); padding:6px; }
+.wrap.glas .dbtn, .wrap.glas .dbtn:hover { background:none; border:0; box-shadow:none; min-height:52px; border-radius:16px; }
+.wrap.glas .dbtn ha-icon { color:var(--muted); }
+.wrap.glas .dbtn.on, .wrap.glas .dbtn.on:hover { background:var(--text); color:var(--on); } .wrap.glas .dbtn.on ha-icon { color:var(--on); }
+/* jul og nytår er kun pynt øverst; himlen følger stadig dagen */
+.wrap.glas.xmas header.top::after { opacity:.55; } .wrap.glas.xmas.dark header.top::after { opacity:.4; }
+.wrap.glas.ny header.top { border-top:0; }
+.wrap.glas.ny header.top::after { content:""; position:absolute; left:30px; right:30px; top:4px; height:24px; pointer-events:none; opacity:.8; background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='24'><g fill='%23d9a93a'><path d='M20 4l1.6 4.8 4.8 1.6-4.8 1.6-1.6 4.8-1.6-4.8-4.8-1.6 4.8-1.6z'/><path d='M112 10l1.2 3.4 3.4 1.2-3.4 1.2-1.2 3.4-1.2-3.4-3.4-1.2 3.4-1.2z'/><circle cx='66' cy='7' r='1.8'/><circle cx='150' cy='6' r='1.4'/></g></svg>") repeat-x; }
+
+/* ---------- brede, liggende skærme ---------- */
+.wrap.vid { padding:16px 24px; gap:16px; }
+.wrap.vid main { gap:16px; }
+.wrap.vid .card { padding:16px 24px; }
+.wrap.vid .chead { margin-bottom:8px; }
+.wrap.vid h2 { font-size:var(--h3); line-height:1.2; }
+.wrap.vid:not(.p-home) header { height:48px; flex:none; }
+.wrap.vid .ptitle, .wrap.vid .clock.small { font-size:var(--h2); line-height:1; }
+.wrap.vid .clock.small { position:relative; top:4px; }
+.wrap.vid .back { height:48px; padding-right:20px; }
+.wrap.vid .circle { font-size:var(--h3); }
+/* toppen */
+.wrap.vid header.top { position:relative; background:none; border:0; box-shadow:none; padding:16px 8px 0; gap:24px; height:128px; flex:none; align-items:center; flex-wrap:nowrap; }
+.wrap.vid header.top .clock { font-size:var(--h1); letter-spacing:-.03em; font-weight:700; }
+.wrap.vid header.top .date { border:0; padding:0; font-size:var(--h3); gap:4px; white-space:nowrap; }
+.wrap.vid .hw { margin-left:auto; flex:none; cursor:pointer; border-radius:16px; }
+.wrap.vid .hw:focus-visible { outline:3px solid var(--accent); outline-offset:6px; }
+.wrap.vid .hw .wrow { gap:24px; flex-wrap:nowrap; }
+.wrap.vid .hw .wtemp { font-size:var(--h2); line-height:1; }
+.wrap.vid .hw .wicon { --mdc-icon-size:48px; color:var(--text); }
+.wrap.vid .hw .wnow { gap:12px; }
+.wrap.vid .hw .wdesc { white-space:nowrap; }
+.wrap.vid .hw .wdays { display:flex; flex:none; gap:16px; margin:0; }
+.wrap.vid .hw .wday { background:none; border:0; padding:0; min-width:56px; gap:0; }
+.wrap.vid .hw .wday ha-icon { color:var(--text); --mdc-icon-size:28px; }
+.wrap.vid .hw .wsub:nth-child(n+3) { display:none; }
+.wrap.vid header.top.f1 .wday:nth-child(3), .wrap.vid header.top.f2 .wdays, .wrap.vid header.top.f3 .hw .wdesc { display:none; }
+.wrap.vid header.top.f4 .date span { display:none; } .wrap.vid header.top.f4 { gap:14px; }
+.wrap.vid header.top .bannerrow { flex:none; display:flex; gap:8px; }
+.wrap.vid header.top .bannerrow:empty { display:none; }
+.wrap.vid header.top .tquick { gap:8px; flex:none; margin:0; }
+.wrap.vid header.top .qchip-top, .wrap.vid header.top .wchip { height:56px; padding:0 20px 0 12px; gap:8px; }
+.wrap.vid header.top .qchip-top > ha-icon, .wrap.vid header.top .cdchip .cdico { background:none; box-shadow:none; border:0; color:var(--text); }
+.wrap.vid header.top .wchip b, .wrap.vid header.top .qchip-top b { font-size:var(--t); font-weight:700; color:var(--text); }
+/* i dag */
+.wrap.vid .prow { background:none; border:0; border-top:1px solid var(--hair); border-radius:0; padding:12px 0; grid-template-columns:120px minmax(0,1fr); align-items:center; }
+.wrap.vid .prow:first-child { border-top:0; } .wrap.vid .people { gap:0; }
+.wrap.vid .people.tight .prow { padding-top:5px; padding-bottom:5px; }
+.wrap.vid .prow .pname { color:var(--text); font-size:var(--t); display:flex; align-items:center; gap:8px; }
+.wrap.vid .people:has(.pstars) .prow { grid-template-columns:168px minmax(0,1fr); } .wrap.vid .prow .pstars { display:flex; flex-wrap:nowrap; align-items:center; margin:0; }
+.wrap.vid .prow .pname::before { content:""; flex:none; width:12px; height:12px; border-radius:50%; background:var(--pc); }
+.wrap.vid .pitems > * { background:none; border:0; padding:0; font-size:var(--t); } .wrap.vid .pitems > .none { font-size:var(--s); }
+.wrap.vid .pitems b { font-weight:600; color:var(--muted); margin-right:6px; }
+.wrap.vid .msgadd { background:var(--soft); border:0; border-radius:16px; margin-bottom:8px; }
+.wrap.vid .card .banner { flex:none; font-size:var(--h3); justify-content:flex-start; margin:0 0 8px; }
+.wrap.vid .card .banner.bquote { font-size:var(--s); font-weight:500; color:var(--muted); margin:auto 0 0; padding-top:10px; border-top:1px solid var(--hair); }
+.wrap.vid .card .banner.bquote ha-icon { --mdc-icon-size:20px; }
+.wrap.vid .card .banner[hidden] { display:none; }
+/* næste dage */
+.wrap.vid .uitem { grid-template-columns:72px minmax(0,1fr) auto auto; border-radius:0; padding-top:7px; padding-bottom:7px; }
+.wrap.vid .uitem.special { background:none; color:inherit; }
+.wrap.vid .uday { white-space:nowrap; font-size:var(--t); }
+.wrap.vid .utitle, .wrap.vid .chname, .wrap.vid .chname b, .wrap.vid .chname s { font-size:var(--t); }
+.wrap.vid .ubadges > * { width:24px; height:24px; }
+.wrap.vid.p-home .mini-price { flex:0 0 224px; } .wrap.vid .mini-price .pbig.sm { font-size:var(--h2); }
+/* arbejde (under Fælles opgaver) */
+.wrap.vid .workcard { padding:12px 24px; } .wrap.vid .wkc { background:var(--soft); min-height:48px; }
+/* musik: luft nok til Party-hjørnet og lange titler, uden at venstre side skal rulles */
+.wrap.vid main.musicmain .col { gap:12px; }
+.wrap.vid main.musicmain .nowcard, .wrap.vid main.musicmain .nowcard ~ .card { padding:10px 20px; }
+.wrap.vid main.musicmain .nowcard .chead, .wrap.vid main.musicmain .nowcard ~ .card .chead { margin-bottom:6px; }
+.wrap.vid main.musicmain .now { align-items:center; }
+.wrap.vid main.musicmain .cover { width:112px; height:112px; flex-basis:112px; }
+.wrap.vid main.musicmain .ntitle { font-size:var(--h3); line-height:1.15; -webkit-line-clamp:1; display:-webkit-box; -webkit-box-orient:vertical; overflow:hidden; padding-bottom:2px; }
+.wrap.vid main.musicmain .nartist { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px; }
+.wrap.vid main.musicmain .spk { padding:6px 12px; border:1px solid var(--hair); } .wrap.vid main.musicmain .spk.sel { padding:6px 12px; border-color:var(--val); }
+.wrap.vid main.musicmain .pcbox { width:96px; height:96px; } .wrap.vid main.musicmain .pcq small { display:none; }
+.wrap.vid main.musicmain .nowcard, .wrap.vid main.musicmain .nowcard ~ .card:last-child { flex:1 0 auto; }
+/* kalender */
+.wrap.vid .cweek { padding:12px 16px; } .wrap.vid .cgrid:not(.t2) .cev { grid-template-columns:98px minmax(0,1fr) auto; } .wrap.vid .cgrid:not(.t2) .cday { grid-template-columns:58px minmax(0,1fr); }
+.wrap.vid .cdl { white-space:nowrap; }
+.wrap.glas .cwmodal .cweek { background:none; border:0; box-shadow:none; padding:0; } .wrap.vid .cwmodal .cev { grid-template-columns:98px minmax(0,1fr) auto; } .wrap.vid .cwmodal .cday { grid-template-columns:64px minmax(0,1fr); }
+.wrap.vid .hci { height:48px; padding-top:0; padding-bottom:0; border-radius:999px; }
+/* fælles opgaver */
+.wrap.vid .chlist.tight .chrow { padding-top:2px; padding-bottom:2px; }
+/* energi */
+.wrap.vid .pricecard .pbig { font-size:var(--h1); letter-spacing:-.03em; } .wrap.vid .pricecard .pbig small { font-size:var(--h3); letter-spacing:0; }
+.wrap.vid .pstat { background:none; padding:0; border:0; } .wrap.vid .pstats, .wrap.vid .ustats { gap:8px 32px; }
+.wrap.vid .bigv { color:var(--text); font-size:var(--h2); }
+.wrap.vid .carbat > div:nth-child(n+2) .bigv { font-size:var(--h3); line-height:40px; }
+.wrap.vid main.energymain .ecol .carbat { gap:32px; margin-bottom:0; } .wrap.vid main.energymain .heatcard .carbat { gap:18px; }
+.wrap.vid main.energymain .ecol .batbar { height:8px; margin:8px 0; } .wrap.vid .batbar b { top:-4px; height:16px; }
+.wrap.vid .batsub { display:none; }
+.wrap.vid main.energymain .ecol .facts { gap:0 24px; grid-template-columns:1.35fr 1fr; grid-auto-rows:auto; flex:0 0 auto; }
+.wrap.vid main.energymain .heatcard .facts { grid-template-columns:1fr 1.35fr; }
+.wrap.vid main.energymain .ecol .fact { background:none; border:0; border-top:1px solid var(--hair); border-radius:0; padding:6px 0; gap:12px; } .wrap.vid main.energymain .ecol .fact:nth-child(-n+2) { border-top:0; }
+.wrap.vid .ecol .fact > div { line-height:1.2; } .wrap.vid .ecol .fact b { white-space:nowrap; }
+.wrap.vid main.energymain .ecol > .card { padding:16px 24px; }
+.wrap.vid main.energymain .hacts { display:grid; grid-template-columns:1.5fr 1fr; } .wrap.vid main.energymain .hbtn { white-space:nowrap; padding:12px 8px; }
+`;
+
+// v1.70: glas-udseendet bruger fem faste skriftstørrelser (15, 18, 24, 40 og 88) og ingen versaler.
+// Kalenderens tætte trin og de små bogstav-mærker beholder deres egne mål.
+const glasSize = (n) => (n < 17 ? 15 : n < 22 ? 18 : n < 32 ? 24 : n < 56 ? 40 : n);
+const GLAS_BASE = STYLE.replace(/([^{}]*)\{([^{}]*)\}/g, (all, sel, body) =>
+  /\.cgrid\.t|\.dot\b|\.badge|\.count|\.cdlage|\.cb\b|\.wk|\.yw|\.pc[bq]/.test(sel) ? all
+    : `${sel}{${body
+        .replace(/(font(?:-size)?:[^;]*?)(\d+(?:\.\d+)?)px/g, (x, a, n) => `${a}${glasSize(Number(n))}px`)
+        .replace(/text-transform:uppercase/g, "text-transform:none")}}`);
 
 // v1.66: pauseskærmens eget udseende (ligger i sin egen shadow-DOM over hele siden).
 const SAVER_STYLE = `
