@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.68.0";
+const FT_VERSION = "1.69.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -1068,9 +1068,13 @@ class Familietavle extends HTMLElement {
   _onDay(day) {
     const next = addDays(day, 1);
     const evs = this._events.filter((e) => e.start < next && e.end > day);
-    // v1.68: helligdagskalenderen har både "Nytår" og "Nytårsaften" samme dag. Vis kun den mest præcise.
-    const hol = evs.filter((e) => e.kind === "holiday").map((e) => e.title.toLowerCase());
-    return evs.filter((e) => e.kind !== "holiday" || !hol.some((t) => t.length > e.title.length && t.startsWith(e.title.toLowerCase())));
+    return this._oneHol(evs);
+  }
+
+  // v1.68: helligdagskalenderen har både "Nytår" og "Nytårsaften" samme dag. Vis kun den mest præcise.
+  _oneHol(evs) {
+    const hol = evs.filter((e) => e.kind === "holiday");
+    return evs.filter((e) => e.kind !== "holiday" || !hol.some((h) => sameDay(h.start, e.start) && h.title.length > e.title.length && h.title.toLowerCase().startsWith(e.title.toLowerCase())));
   }
 
   // v1.68: "Dagvagt 6:45-19" -> "Dagvagt", når tiden i titlen er præcis aftalens egen tid (den vises ved siden af).
@@ -1468,7 +1472,7 @@ class Familietavle extends HTMLElement {
     const from = addDays(today, 1);
     const to = addDays(today, (this._config.days_ahead || 30) + 1);
     const hideWork = this._config.work && this._config.work.hide_in_lists !== false;
-    let list = this._events.filter((e) => e.kind !== "presence" && !(hideWork && e.kind === "work" && !person) && e.start >= from && e.start < to);
+    let list = this._oneHol(this._events.filter((e) => e.kind !== "presence" && !(hideWork && e.kind === "work" && !person) && e.start >= from && e.start < to));
     if (person) list = list.filter((e) => e.people.includes(person) || (e.kind !== "event" && e.kind !== "work") || e.people.length === 0);
     if (!list.length) return `<div class="empty">Ingen aftaler de næste ${this._config.days_ahead} dage.</div>`;
     let html = "";
@@ -1521,8 +1525,8 @@ class Familietavle extends HTMLElement {
         <div class="wtemp">${a.temperature != null ? Math.round(a.temperature) : "–"}°</div>
         <div class="wdesc">
           <div class="wtxt">${esc(WEATHER_TEXT[s.state] || s.state)}</div>
-          ${today ? `<div class="wsub">${Math.round(today.temperature)}° / ${Math.round(today.templow)}°${today.precipitation ? ` · ${today.precipitation} mm` : ""}</div>` : ""}
-          ${wind != null ? `<div class="wsub">Vind ${wind} ${esc(windUnit)}</div>` : ""}
+          ${today ? `<div class="wsub">${Math.round(today.temperature)}° / ${Math.round(today.templow)}°${today.precipitation ? ` · ${String(today.precipitation).replace(".", ",")} mm` : ""}</div>` : ""}
+          ${wind != null ? `<div class="wsub">Vind ${String(wind).replace(".", ",")} ${esc(windUnit)}</div>` : ""}
         </div>
       </div>
       <div class="wdays">${days
@@ -1786,7 +1790,6 @@ class Familietavle extends HTMLElement {
 
   _openPage(key, auto) {
     if (auto) this._homePage = key;
-    if (key === "cal" && this._page !== "cal") this._calBack = this._page || null;
     const changed = this._page !== key;
     this._page = key;
     this._calWeek = null;
@@ -1958,6 +1961,9 @@ class Familietavle extends HTMLElement {
       const t = String(prog.title || "");
       out.title = (t.length > 40 && prog.series?.title) || t || name;
     }
+    // Pauseskærmen viser altid kanalen foran programmet: "P3 · WeekendMorgen", men ikke "P3 · P3 med ...".
+    const kan = name.replace(/^DR\s+/i, "");
+    if (out.title !== name) out.line = out.title.toLowerCase().includes(kan.toLowerCase()) ? out.title : `${kan} · ${out.title}`;
     // Lyden er ca. et halvt minut efter DR's liste (samme forsinkelse, som Music Assistant regner med).
     const at = Date.now() - 30000;
     const cur = (dr.tracks[slug] || [])
@@ -1996,7 +2002,7 @@ class Familietavle extends HTMLElement {
     const deg = temp == null ? "" : ` · ${String(Math.round(temp) || 0).replace("-", "−")}\u00a0°C`;
     set(".d", `${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]}${deg}`);
     const mus = this._saverMusic();
-    set(".m", mus.map((x) => x.radio ? `<div class="s r"><b>${esc(x.title)}${x.song ? ` - "${esc(x.song)}"` : ""}</b>${mus.length > 1 ? `<small>${esc(x.room)}</small>` : ""}</div>` : `<div class="s"><b>${esc(x.title)}</b>${x.artist ? `<span>${esc(x.artist)}</span>` : ""}${mus.length > 1 ? `<small>${esc(x.room)}</small>` : ""}</div>`).join(""));
+    set(".m", mus.map((x) => x.radio ? `<div class="s r"><b>${esc(x.line || x.title)}</b><span>${esc(x.song || "") || "&nbsp;"}</span>${mus.length > 1 ? `<small>${esc(x.room)}</small>` : ""}</div>` : `<div class="s"><b>${esc(x.title)}</b>${x.artist ? `<span>${esc(x.artist)}</span>` : ""}${mus.length > 1 ? `<small>${esc(x.room)}</small>` : ""}</div>`).join(""));
   }
 
   /* ---------- v1.58: skærmtastatur til touchskærm uden tastatur ---------- */
@@ -2364,6 +2370,34 @@ class Familietavle extends HTMLElement {
     }
   }
 
+  // v1.69: forsidens lister ruller ikke på liggende skærme. Først bliver linjerne lavere, derefter skjules de sidste
+  // aftaler bag "+ N mere", som åbner kalenderen.
+  _fitHome() {
+    const m = !this._page && this.shadowRoot && this.shadowRoot.querySelector("main");
+    if (!m) return;
+    const people = m.querySelector(".people"), up = m.querySelector(".upcoming");
+    const wide = matchMedia("(min-width: 1101px) and (orientation: landscape)").matches;
+    const over = (x) => x.scrollHeight > x.clientHeight + 1;
+    for (const x of [people, up]) if (x) { x.classList.remove("tight"); if (wide && over(x)) x.classList.add("tight"); }
+    if (!up) return;
+    const more = up.parentElement.querySelector(".umore");
+    up.querySelectorAll("[data-off]").forEach((x) => { x.hidden = false; x.removeAttribute("data-off"); });
+    more.hidden = true;
+    if (!wide || !over(up)) return;
+    more.hidden = false;
+    const rows = [...up.querySelectorAll(".uitem")];
+    const off = (x) => { x.hidden = true; x.setAttribute("data-off", ""); };
+    let n = 0;
+    while (rows.length > 1 && over(up)) {
+      const x = rows.pop();
+      const wk = x.previousElementSibling;
+      off(x);
+      n++;
+      if (wk && wk.classList.contains("week")) off(wk);
+    }
+    more.textContent = `+ ${n} mere`;
+  }
+
   _initialPage() {
     if (this._pageChosen || !this._hass) return;
     this._pageChosen = true;
@@ -2690,10 +2724,13 @@ class Familietavle extends HTMLElement {
     const s = this._st(mo.state);
     const key = s.state + s.last_changed;
     const c = this._mtS;
-    if (c && c.key === key) return c.start;
-    this._mtS = { key, start: c ? c.start : null };
+    // Et tomt svar gemmes kun i 5 minutter, så der spørges igen.
+    if (c && c.key === key && (c.start != null || Date.now() - c.at < 300000)) return c.start;
+    this._mtS = { key, start: c ? c.start : null, at: Date.now() };
     const from = new Date(Date.now() - 48 * 3600000).toISOString();
-    Promise.resolve(this._hass.callApi("GET", `history/period/${from}?filter_entity_id=${mo.state}&minimal_response&no_attributes`))
+    // Uden end_time svarer Home Assistant kun med det første døgn efter "from".
+    const to = encodeURIComponent(new Date().toISOString());
+    Promise.resolve(this._hass.callApi("GET", `history/period/${from}?filter_entity_id=${mo.state}&end_time=${to}&minimal_response&no_attributes`))
       .then((res) => {
         const on = (x) => x === "busy-charging" || x === "busy-non-charging";
         let start = null;
@@ -3855,6 +3892,14 @@ class Familietavle extends HTMLElement {
     </div>`;
   }
 
+  // v1.69: de to "Senest spillet"-lister står ved siden af hinanden på store liggende skærme.
+  _mSecHtml(secs) {
+    const one = ([label, its]) => `<section><div class="plsub">${esc(label)}</div><div class="plgrid">${its.map((i) => this._mTile(i)).join("")}</div></section>`;
+    const last = secs.filter(([l]) => l.startsWith("Senest spillet"));
+    if (last.length !== 2) return secs.map(one).join("");
+    return `<div class="plpair">${last.map(one).join("")}</div>${secs.filter((x) => !last.includes(x)).map(one).join("")}`;
+  }
+
   _renderPicks(t) {
     const m = this._config.music || {};
     this._mFetchPlaylists();
@@ -3862,7 +3907,7 @@ class Familietavle extends HTMLElement {
     const pl = lists == null
       ? `<div class="empty">Henter playlister …</div>`
       : lists.length
-      ? (this._mSecs || []).filter(([, its]) => its.length).map(([label, its]) => `<div class="plsub">${esc(label)}</div><div class="plgrid">${its.map((i) => this._mTile(i)).join("")}</div>`).join("")
+      ? this._mSecHtml((this._mSecs || []).filter(([, its]) => its.length))
       : `<div class="empty">Ingen playlister fundet i Music Assistant.</div>`;
     // v1.47: søg i Music Assistant (bibliotek + Spotify + SoundCloud).
     const q = this._mQ || "";
@@ -3973,8 +4018,9 @@ class Familietavle extends HTMLElement {
     const radio = (m.radio || rsrc.filter((s) => !/ - /.test(s))).map((r) => (typeof r === "string" ? { name: r, source: r } : { source: r.source || r.name, name: r.name || r.source }));
     const cur = radioEnt ? this._st(radioEnt)?.attributes.source : null;
     if (!radioEnt || !radio.length) return "";
-    return `<div class="card radiocard">
-      <div class="chead"><h2>Radio</h2><span class="sub">Spiller i ${esc(this._mName(lead))}</span></div>
+    const grp = this._mGroup(t).map((id) => this._musicPlayers().find((p) => p.entity === id)).filter(Boolean).map((p) => this._mName(p)).join(", ") || this._mName(lead);
+    return `<div class="card radiocard" style="--rn:${Math.min(radio.length, 8)}">
+      <div class="chead"><h2>Radio</h2><span class="sub">Spiller i ${esc(grp)}</span></div>
       <div class="radios">${radio.map((r, n) => `<button class="radio ${cur === r.source ? "on" : ""}" data-mradio="${n}"><ha-icon icon="mdi:radio"></ha-icon>${esc(r.name)}</button>`).join("")}</div>
     </div>`;
   }
@@ -4073,7 +4119,16 @@ class Familietavle extends HTMLElement {
       const n = list.length;
       const [lx, ly] = pt(R1 - 26, am);
       const shown = list.slice(0, n > 5 ? 4 : 5);
-      const lines = shown.map((t) => ({ t: `${t.suggestion ? "○" : "•"} ${t.name.length > 18 ? t.name.slice(0, 17).trimEnd() + "…" : t.name}`, sug: t.suggestion }));
+      // Lange navne deles over to linjer, når der er plads; ellers afkortes de.
+      let free = 5 - shown.length - (n > shown.length ? 1 : 0);
+      const cut = (x) => (x.length > 18 ? x.slice(0, 17).trimEnd() + "…" : x);
+      const lines = shown.flatMap((t) => {
+        const dot = t.suggestion ? "○" : "•";
+        const at = t.name.length > 18 && free > 0 ? t.name.lastIndexOf(" ", 18) : -1;
+        if (at < 1) return [{ t: `${dot} ${cut(t.name)}`, sug: t.suggestion }];
+        free--;
+        return [{ t: `${dot} ${t.name.slice(0, at)}`, sug: t.suggestion }, { t: cut(t.name.slice(at + 1)), sug: t.suggestion }];
+      });
       if (n > shown.length) lines.push({ t: `+${n - shown.length} mere`, more: true });
       const [tx, ty] = pt(352, am);
       const lh = 21;
@@ -4106,8 +4161,10 @@ class Familietavle extends HTMLElement {
     // nål for i dag
     const dim = new Date(now.getFullYear(), cur + 1, 0).getDate();
     const an = (cur + (now.getDate() - 0.5) / dim) * step;
-    const [nx0, ny0] = pt(R0 - 8, an), [nx1, ny1] = pt(R1 + 6, an);
-    out += `<line x1="${nx0}" y1="${ny0}" x2="${nx1}" y2="${ny1}" class="yneedle"/><circle cx="${nx1}" cy="${ny1}" r="9" class="ydot"/>`;
+    // Kun et mærke i hver kant, så viseren ikke går hen over opgaverne.
+    const mark = (a, b) => { const [x0, y0] = pt(a, an), [x1, y1] = pt(b, an); return `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" class="yneedle"/>`; };
+    const [nx1, ny1] = pt(R1 + 6, an);
+    out += `${mark(R0 - 8, R0 + 16)}${mark(R1 - 12, R1 + 6)}<circle cx="${nx1}" cy="${ny1}" r="9" class="ydot"/>`;
     out += `<circle cx="${C}" cy="${C}" r="${seasons.length ? 222 - Math.min(seasons.length, 4) * 30 + 4 : R0 - 10}" class="ycore"/>`;
     out += `<text x="${C}" y="${C - 6}" class="ycm" text-anchor="middle">${cap(MONTHS[cur])}</text><text x="${C}" y="${C + 34}" class="ycw" text-anchor="middle">Uge ${isoWeek(now)}</text>`;
     return `<svg viewBox="-10 -10 1020 1020" class="ywheel" role="img" aria-label="Årshjul">${out}</svg>`;
@@ -4124,7 +4181,7 @@ class Familietavle extends HTMLElement {
     }
     if (this._chBusy === t.id) return `<span class="ystat">…</span>`;
     if (t.due < until && t.due < addDays(today, Number((this._yCfg() || {}).done_days_before ?? 14) + 1)) return `<button class="ydone ${t.due < today ? "late" : ""}" data-ychok="${t.id}">Klaret</button>`;
-    return `<span class="ystat" title="Næste gang"><ha-icon icon="mdi:check"></ha-icon>${t.due.getDate()}. ${MONTHS[t.due.getMonth()].slice(0, 3)}${t.due.getFullYear() !== today.getFullYear() ? ` ${t.due.getFullYear()}` : ""}</span>`;
+    return `<span class="ystat" title="Næste gang">${t.due.getDate()}. ${MONTHS[t.due.getMonth()].slice(0, 3)}${t.due.getFullYear() !== today.getFullYear() ? ` ${t.due.getFullYear()}` : ""}</span>`;
   }
 
   _yMonthList(m) {
@@ -4704,7 +4761,7 @@ class Familietavle extends HTMLElement {
     }
     const recent = status && Date.now() - new Date(status.last_changed).getTime() < 15 * 60000 && !/^(ingen|planlagt vask annulleret)/i.test(status.state);
     const prog = this._st(t.program)?.state;
-    return this._hTile({ ...base, off: true, status: "Slukket / ikke i gang", sub: recent ? status.state : prog && !["unknown", "unavailable"].includes(prog) ? "Program: " + prog.replace(" Pr ", " · ") : "",
+    return this._hTile({ ...base, off: true, status: "Slukket / ikke i gang", sub: recent ? status.state : prog && !["unknown", "unavailable"].includes(prog) ? "Program: " + prog.replace(" Pr ", " · ").replace(/([a-zæøå])(\d)/g, "$1 $2").replace(/(\d)\s*min\b\.?/i, "$1 min.") : "",
       actions: t.plan_script ? this._act(t.plan_label || "Vask billigt", () => this._runEntity(t.plan_script), t.plan_confirm || "Start vasken, når strømmen er billigst?", "go") : "" });
   }
 
@@ -4833,17 +4890,42 @@ class Familietavle extends HTMLElement {
   _rbStart() {
     const r = this._rb;
     if (!r || !r.sel.length) return;
-    // Roborocks egen kommando: app_segment_clean med rum-id'er og antal gennemløb (repeat).
-    // v1.55: sæt rengøringstilstand (med/uden gulvvask) først, hvis den er ændret.
-    const cur = r.modeEnt ? this._st(r.modeEnt)?.state : null;
-    const pre = r.modeEnt && cur !== r.mode ? this._hass.callService("select", "select_option", { entity_id: r.modeEnt, option: r.mode }) : Promise.resolve();
     const modeTxt = r.modeEnt ? { vacuum: ", uden gulvvask", vac_and_mop: ", med gulvvask", mop: ", kun gulvvask" }[r.mode] : "";
-    pre
-      .then(() => this._hass.callService("vacuum", "send_command", { entity_id: r.id, command: "app_segment_clean", params: [{ segments: r.sel, repeat: r.passes }] }))
-      .then(() => this._toast(`${r.name} starter: ${r.sel.length} rum, ${r.passes}×${modeTxt}.`))
-      .catch((e) => { console.warn("Familietavle: app_segment_clean", e); this._toast("Rumrengøringen kunne ikke startes."); });
+    const run = async () => {
+      if (r.modeEnt && this._st(r.modeEnt)?.state !== r.mode && !(await this._rbMode(r)))
+        return this._toast(`${r.name} skiftede ikke gulvvask-indstilling. Rengøringen er ikke startet.`);
+      // Roborocks egen kommando: app_segment_clean med rum-id'er og antal gennemløb (repeat).
+      try {
+        await this._hass.callService("vacuum", "send_command", { entity_id: r.id, command: "app_segment_clean", params: [{ segments: r.sel, repeat: r.passes }] });
+      } catch (e) {
+        console.warn("Familietavle: app_segment_clean", e);
+        if (!(await this._rbWait(() => this._st(r.id)?.state === "cleaning"))) return this._toast("Rumrengøringen kunne ikke startes.");
+      }
+      this._toast(`${r.name} starter: ${r.sel.length} rum, ${r.passes}×${modeTxt}.`);
+    };
+    run();
     this._rb = null;
     this._render();
+  }
+
+  // v1.69: robotten kan melde fejl, selv om den skifter indstilling få sekunder efter. Derfor aflæses den, før der
+  // prøves én gang til. Svarer den stadig forkert, startes der ikke (så den aldrig vasker gulv ved en fejl).
+  async _rbMode(r) {
+    for (let i = 0; i < 2; i++) {
+      try {
+        await this._hass.callService("select", "select_option", { entity_id: r.modeEnt, option: r.mode });
+        return true;
+      } catch (e) {
+        console.warn("Familietavle: rengøringstilstand", e);
+        if (await this._rbWait(() => this._st(r.modeEnt)?.state === r.mode)) return true;
+      }
+    }
+    return false;
+  }
+
+  async _rbWait(ok) {
+    for (let i = 0; i < 20 && !ok(); i++) await new Promise((res) => setTimeout(res, 500));
+    return ok();
   }
 
   _renderHouse() {
@@ -5030,9 +5112,10 @@ class Familietavle extends HTMLElement {
     const buttons = (this._config.buttons || [])
       .map((b, i) => {
         const badge = b.popup === "shopping" && shopCount ? `<span class="count">${shopCount}</span>` : "";
-        return `<button class="dbtn" data-nav="${i}"><span class="tico"><ha-icon icon="${esc(b.icon)}"></ha-icon>${badge}</span><span>${esc(b.label)}</span></button>`;
+        const on = b.popup === "shopping" ? this._shopOpen : !this._shopOpen && !!b.page && b.page === this._page;
+        return `<button class="dbtn ${on ? "on" : ""}" data-nav="${i}" ${on ? 'aria-current="page"' : ""}><span class="tico"><ha-icon icon="${esc(b.icon)}"></ha-icon>${badge}</span><span>${esc(b.label)}</span></button>`;
       })
-      .join("") + `<button class="dbtn" data-opencal><span class="tico"><ha-icon icon="mdi:calendar-month-outline"></ha-icon></span><span>Kalender</span></button>`;
+      .join("") + `<button class="dbtn ${!this._shopOpen && this._page === "cal" ? "on" : ""}" data-opencal ${!this._shopOpen && this._page === "cal" ? 'aria-current="page"' : ""}><span class="tico"><ha-icon icon="mdi:calendar-month-outline"></ha-icon></span><span>Kalender</span></button>`;
 
     const rail = this._config.people
       .map(
@@ -5053,7 +5136,7 @@ class Familietavle extends HTMLElement {
     const headerLeft = isSub
       ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">${esc(isWeather ? "Vejret" : isYear ? this._yCfg().title || "Årshjul" : isMusic ? this._config.music?.title || "Musik" : isEnergy ? this._config.energy?.title || "Energi" : this._config.house?.title || "Hjemmet")}</h1>`
       : isCal
-      ? `<button class="back" data-calback><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">Kalender</h1>`
+      ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">Kalender</h1>`
       : pageP
       ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Hjem</button>
          <div class="date"><span class="hello" style="color:${pageP.color}">Hej ${esc(pageP.name)}!</span><span>${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]} · uge ${isoWeek(now)}</span></div>`
@@ -5080,6 +5163,7 @@ class Familietavle extends HTMLElement {
             <div class="card grow">
               <div class="chead ucal" data-opencal role="button" tabindex="0" aria-label="Åbn kalenderen"><h2>Næste ${this._config.days_ahead} dage</h2><ha-icon icon="mdi:chevron-right"></ha-icon></div>
               <div class="upcoming">${this._renderUpcoming(today)}</div>
+              <button class="umore" data-opencal hidden></button>
             </div>
             ${this._chCfg() ? this._renderPriceMini() : ""}
           </section>
@@ -5126,7 +5210,7 @@ class Familietavle extends HTMLElement {
           ${isCal ? cal.grid : isHouse ? this._renderHouse() : isEnergy ? this._renderEnergy() : isMusic ? this._renderMusic() : isYear ? this._renderYear() : isWeather ? this._renderWeatherPage() : `${pageP ? mainPerson : mainHome}
           <nav class="rail">${rail}</nav>`}
         </main>
-        ${!isCal && !isSub ? `<nav class="dock">${buttons}</nav>` : ""}
+        <nav class="dock" aria-label="Sider">${buttons}</nav>
         ${this._shopOpen ? this._renderShopping() : ""}
         ${this._msgOpen ? this._renderMsgEdit() : ""}
         ${this._chPick ? this._renderChPick() : ""}
@@ -5155,8 +5239,6 @@ class Familietavle extends HTMLElement {
       b.addEventListener("click", go);
       if (b.tagName !== "BUTTON") b.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), go()));
     });
-    const cb = this.shadowRoot.querySelector("[data-calback]");
-    if (cb) cb.addEventListener("click", () => this._openPage(this._calBack || null));
     this.shadowRoot.querySelectorAll("[data-calf]").forEach((b) =>
       b.addEventListener("click", () => {
         this._calFilter = b.getAttribute("data-calf");
@@ -5217,8 +5299,9 @@ class Familietavle extends HTMLElement {
       if (Math.abs(window.scrollY - winY) > 2) window.scrollTo(0, winY);
     }
     this._renderedPage = this._page || null;
-    if (!this._fitBound) { this._fitBound = true; window.addEventListener("resize", () => { this._fitTop(); this._fitCal(); }); if (document.fonts) document.fonts.ready.then(() => this._fitCal()); }
-    requestAnimationFrame(() => this._fitTop());
+    if (!this._fitBound) { this._fitBound = true; window.addEventListener("resize", () => { this._fitTop(); this._fitCal(); this._fitHome(); }); if (document.fonts) document.fonts.ready.then(() => { this._fitCal(); this._fitHome(); }); }
+    this._fitHome();
+    requestAnimationFrame(() => { this._fitTop(); this._fitHome(); });
     this.shadowRoot.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => this._openPage(b.getAttribute("data-page"))));
     if (isHouse || isEnergy) this._bindHouse(); // v1.60: Energi bruger samme knapper (Monta start/stop)
     if (isMusic) this._bindMusic();
@@ -6703,6 +6786,33 @@ main.musicmain .spktag { padding:0; }
 }
 @media (max-width: 700px) { .cwnav .big { min-width:0; flex:0 1 auto; padding-left:16px; padding-right:16px; } }
 .wishhead { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+/* v1.69: bundbjælken står på alle sider, og den side, man er på, er markeret */
+.dock { flex:none; }
+.wrap .dbtn.on, .wrap.glow .dbtn.on { background:var(--text); border-color:var(--text); color:var(--card); }
+.wrap .dbtn.on ha-icon { color:inherit; }
+.upcoming [hidden], .umore[hidden] { display:none !important; }
+.umore { flex:none; align-self:flex-start; margin-top:6px; padding:8px 14px; border-radius:10px; border:1px solid var(--line); background:var(--soft); color:var(--text); font:600 14px var(--bfont); cursor:pointer; }
+.upcoming.tight .uitem { padding-top:3px; padding-bottom:3px; } .upcoming.tight .uitem.special { margin:0; } .upcoming.tight .week { margin:6px 0 2px; }
+.people.tight { gap:5px; } .people.tight .prow { padding-top:4px; padding-bottom:4px; }
+.lcols { flex-wrap:nowrap; justify-content:space-between; padding-left:0; gap:6px; } .lcol { flex:0 1 34px; width:auto; height:auto; aspect-ratio:1; min-width:0; }
+@media (min-width: 1100px) and (orientation: landscape) {
+  main.musicmain .radios { display:grid; grid-template-columns:repeat(var(--rn, 6), minmax(0,auto)); }
+  main.musicmain .radio { justify-content:center; padding:11px 8px; min-width:0; }
+  main.musicmain .radio ha-icon { display:none; }
+  main.housemain .hacts { flex-wrap:nowrap; } main.housemain .hacts .hbtn { min-width:0; padding-left:6px; padding-right:6px; }
+}
+.plgrid .plname, .plpair .plsub { min-width:0; }
+@media (min-width: 1400px) and (orientation: landscape) {
+  main.musicmain { grid-template-columns:minmax(0,1.05fr) minmax(0,1fr); }
+  main.musicmain .plgrid { grid-template-columns:repeat(8, minmax(0,1fr)); }
+  main.musicmain .spk .hbtn.grp { padding:8px; font-size:14px; } main.musicmain .spk .spkhead { gap:10px; }
+  .plpair { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:0 10px; } main.musicmain .plpair .plgrid { grid-template-columns:repeat(4, minmax(0,1fr)); }
+  .plpair .plsub { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  main.energymain .ecol .card { padding-top:12px; padding-bottom:12px; } main.energymain .ecol .chead { margin-bottom:6px; }
+  main.energymain .ecol .batbar { margin:8px 0 4px; } main.energymain .ecol .batsub { margin-bottom:6px; }
+  main.energymain .ecol .fact { padding-top:5px; padding-bottom:5px; } main.energymain .ecol .facts { gap:6px 8px; }
+}
+@media (min-width: 901px) { main.energymain .col, main.musicmain .col { padding-bottom:12px; margin-bottom:-12px; } }
 .wishhead .mini { display:inline-flex; align-items:center; gap:6px; --mdc-icon-size:18px; text-transform:none; letter-spacing:0; }
 `;
 
@@ -6729,7 +6839,6 @@ const SAVER_STYLE = `
 .s b, .s span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .s b { font-weight:500; font-size:max(20px, min(2.3vw, 4vh)); line-height:1.25; }
 .s span { font-weight:500; font-size:max(16px, min(1.5vw, 2.7vh)); line-height:1.3; opacity:.72; }
-.s.r b { white-space:normal; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; text-wrap:balance; }
 .s small { font-weight:500; font-size:max(13px, min(1vw, 1.8vh)); opacity:.55; }
 @media (prefers-reduced-motion: reduce) { .sv, .sv.on, .sv.on .in { transition:none; } }
 `;
