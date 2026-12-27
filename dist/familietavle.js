@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.70.1";
+const FT_VERSION = "1.70.2";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -331,6 +331,7 @@ class Familietavle extends HTMLElement {
 
   disconnectedCallback() {
     this._kbHide();
+    this._mWatchOff();
     this._saverUnbind();
     clearInterval(this._clock);
     clearInterval(this._sec);
@@ -4084,6 +4085,8 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const next = enqueue === "next";
     if (next && (this._mNext || {})[i.uri]) return; // allerede sendt: et dobbelttryk skal ikke give to i køen
     if (next) this._mNextSet(i.uri, "wait");
+    // Sangen ligger allerede i køen, hvis højttaleren ikke svarer, så andet forsøg er "afspil" og ikke samme sang igen.
+    else this._mWatch(lead, () => this._mSvc("media_player", "media_play", { entity_id: lead.entity }));
     try {
       await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "music_assistant", service: "play_media", service_data: { entity_id: lead.entity, media_id: i.uri, media_type: "track", enqueue } });
       if (next) {
@@ -4633,7 +4636,12 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         this._render();
       })
     );
-    root.querySelectorAll("[data-mctl]").forEach((b) => b.addEventListener("click", () => this._mSvc("media_player", b.getAttribute("data-mctl"), { entity_id: lead.entity })));
+    root.querySelectorAll("[data-mctl]").forEach((b) => b.addEventListener("click", () => {
+      const svc = b.getAttribute("data-mctl");
+      const starts = svc === "media_play" || (svc === "media_play_pause" && this._st(lead.entity)?.state !== "playing");
+      this._mSvc("media_player", svc, { entity_id: lead.entity });
+      if (starts) this._mWatch(lead, () => this._mSvc("media_player", "media_play", { entity_id: lead.entity }));
+    }));
     const mrt = root.querySelector("[data-mradtoggle]");
     if (mrt) mrt.addEventListener("click", () => { const r = this._mRadio(t); if (r) this._mRadioToggle(r); });
     clearTimeout(this._mRadT);
@@ -4682,7 +4690,9 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         const i = (this._mRefs || [])[Number(b.getAttribute("data-mref"))];
         if (!i) return;
         if (b.hasAttribute("data-mclose")) { this._mAllOpen = false; this._render(); }
-        this._mSvc("music_assistant", "play_media", { entity_id: lead.entity, media_id: i.uri, media_type: i.media_type || "playlist", enqueue: "replace" });
+        const play = () => this._mSvc("music_assistant", "play_media", { entity_id: lead.entity, media_id: i.uri, media_type: i.media_type || "playlist", enqueue: "replace" });
+        play();
+        this._mWatch(lead, play);
       })
     );
     root.querySelectorAll("[data-mfav]").forEach((b) =>
@@ -4778,6 +4788,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     this._mBusy = this._mBusy || new Set();
     if (this._mBusy.has(key)) return Promise.resolve();
     this._mBusy.add(key);
+    if (!/^(volume_|shuffle_|repeat_)/.test(service)) this._mWatchOff(); // et nyt tryk gælder i stedet for et automatisk forsøg
     const done = () => setTimeout(() => this._mBusy.delete(key), 1500);
     return this._hass.connection
       .sendMessagePromise({ type: "call_service", domain, service, service_data: data || {} })
@@ -4786,6 +4797,35 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         console.warn("Familietavle:", domain + "." + service, e);
         this._toast(this._mErr(e));
       });
+  }
+
+  // v1.70.2: har en højttaler stået stille længe, melder den nogle gange ikke klar på det første tryk. Music Assistant
+  // venter 10 sekunder, dropper så afspilningen uden fejl og går tilbage til "idle". Det ses på, at højttalerens egen
+  // HEOS-entitet aldrig er begyndt at spille. Så prøves der én gang til af sig selv.
+  _mWatch(lead, again) {
+    this._mWatchOff();
+    if (!lead.radio_entity) return;
+    const t0 = Date.now();
+    let started = false, idle = 0;
+    this._mWatchT = setInterval(() => {
+      const ms = Date.now() - t0;
+      const st = this._st(lead.entity)?.state;
+      const real = this._st(lead.radio_entity)?.state;
+      if (real === "playing" || st === "paused" || ms > 25000) return this._mWatchOff();
+      if (st === "playing") started = true;
+      idle = started && ms > 8000 && st === "idle" ? idle + 1 : 0;
+      if (idle < 2) return;
+      this._mWatchOff();
+      this._toast(again ? "Højttaleren svarede ikke. Prøver igen." : "Højttaleren svarer ikke. Prøv igen om lidt.");
+      if (!again) return;
+      again();
+      this._mWatch(lead, null); // kun ét ekstra forsøg; svarer den stadig ikke, får man det at vide
+    }, 500);
+  }
+
+  _mWatchOff() {
+    clearInterval(this._mWatchT);
+    this._mWatchT = null;
   }
 
   _mErr(e) {
