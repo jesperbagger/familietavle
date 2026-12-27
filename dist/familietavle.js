@@ -3905,6 +3905,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const ctl = (svc, icon, label, cls) => `<button class="mctl ${cls || ""}" data-mctl="${svc}" aria-label="${label}"><ha-icon icon="${icon}"></ha-icon></button>`;
     const lead = this._st(this._mGroup(t)[0]) || st;
     const shuf = !!(lead && lead.attributes.shuffle);
+    const from = hasMedia && !rad ? this._mFromTxt(lead.entity_id, shuf) : "";
     const party = this._mPartyOn() ? `<button class="mini mparty" data-mparty><ha-icon icon="mdi:party-popper"></ha-icon>Party</button>` : "";
     const queue = `<button class="mini mqueue" data-mqopen><ha-icon icon="mdi:playlist-music-outline"></ha-icon>Kø</button>`;
     if (rad) {
@@ -3929,11 +3930,12 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         <div class="nowtxt">
           <div class="ntitle">${esc(hasMedia ? a.media_title || "Ukendt nummer" : input && playing ? this._mStatus(st) : "Ingen musik")}</div>
           <div class="nartist">${esc(hasMedia ? [a.media_artist, this._mShort(a.media_album_name)].filter(Boolean).join(" · ") : input && playing ? "Højttaleren spiller fra en indgang" : "Vælg en playliste eller radio til højre")}</div>
+          ${from ? `<div class="nartist nfrom"><ha-icon icon="mdi:${shuf ? "shuffle" : "playlist-play"}"></ha-icon>${esc(from)}</div>` : ""}
           <div class="mctls">
             ${ctl("media_previous_track", "mdi:skip-previous", "Forrige")}
             ${ctl("media_play_pause", playing ? "mdi:pause" : "mdi:play", playing ? "Pause" : "Afspil", "mplay")}
             ${ctl("media_next_track", "mdi:skip-next", "Næste")}
-            <button class="mctl mshuf ${shuf ? "on" : ""}" data-mshuffle="${shuf ? 1 : 0}" aria-label="Bland" aria-pressed="${shuf}" title="${shuf ? "Bland er slået til" : "Bland er slået fra"}"><ha-icon icon="mdi:${shuf ? "shuffle" : "shuffle-disabled"}"></ha-icon></button>
+            <button class="mctl mshuf ${shuf ? "on" : ""}" data-mshuffle="${shuf ? 1 : 0}" aria-label="Bland" aria-pressed="${shuf}"><ha-icon icon="mdi:${shuf ? "shuffle" : "shuffle-disabled"}"></ha-icon><span>${shuf ? "Blander" : "Bland"}</span></button>
           </div>
         </div>${this._renderPartyCorner()}
       </div>
@@ -4690,7 +4692,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         const i = (this._mRefs || [])[Number(b.getAttribute("data-mref"))];
         if (!i) return;
         if (b.hasAttribute("data-mclose")) { this._mAllOpen = false; this._render(); }
-        const play = () => this._mSvc("music_assistant", "play_media", { entity_id: lead.entity, media_id: i.uri, media_type: i.media_type || "playlist", enqueue: "replace" });
+        const play = () => this._mSvc("music_assistant", "play_media", { entity_id: lead.entity, media_id: i.uri, media_type: i.media_type || "playlist", enqueue: "replace" }).then(() => this._mStay(lead));
         play();
         this._mWatch(lead, play);
       })
@@ -4821,6 +4823,53 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       again();
       this._mWatch(lead, null); // kun ét ekstra forsøg; svarer den stadig ikke, får man det at vide
     }, 500);
+  }
+
+  // v1.70.2: Music Assistant (fra 2.11) fylder selv køen med anden musik, når playlisten er slut. Det sker ikke, når køen
+  // gentages, så en playliste fra tavlen begynder forfra i stedet.
+  _mStay(lead) {
+    if (this._st(lead.entity)?.attributes.repeat === "all") return;
+    return this._hass.connection
+      .sendMessagePromise({ type: "call_service", domain: "media_player", service: "repeat_set", service_data: { entity_id: lead.entity, repeat: "all" } })
+      .catch((e) => console.warn("Familietavle: repeat_set", e));
+  }
+
+  // Hvilken playliste det nuværende nummer kommer fra. Hentes én gang pr. nummer via rest_command ma_koe.
+  _mFrom(entity) {
+    const st = this._st(entity);
+    const uri = st && st.attributes.media_content_id;
+    const svc = this._mQSvc("queue", "ma_koe");
+    if (!uri || !svc) return null;
+    const key = entity + "|" + uri;
+    const c = this._mFromC;
+    if (c && c.key === key && (c.name != null || Date.now() - c.at < 30000)) return c;
+    const keep = c && c.key.startsWith(entity + "|") ? c.shown || c : null; // vis det forrige navn, mens det nye hentes
+    const n = (this._mFromC = { key, at: Date.now(), name: null, shown: keep });
+    const ask = (domain, service, service_data) => this._hass.connection.sendMessagePromise({ type: "call_service", domain, service, service_data, return_response: true });
+    ask("music_assistant", "get_queue", { entity_id: entity })
+      .then((q) => {
+        const qq = q && q.response && q.response[entity];
+        if (!qq || typeof qq.current_index !== "number") return null;
+        return ask("rest_command", svc, { queue_id: qq.queue_id, offset: qq.current_index, limit: 1 });
+      })
+      .then((x) => {
+        const it = x && x.response && Array.isArray(x.response.content) ? x.response.content[0] : null;
+        if (!it || this._mFromC !== n) return;
+        const o = it.origin && it.origin.container;
+        n.auto = !!it.added_by_autoplay;
+        n.name = o && o.media_type === "playlist" ? String(o.name || "").trim() : "";
+        n.shown = null;
+        if (this._page === "music" && !this._mDrag && !(keep && keep.name === n.name && !!keep.auto === n.auto)) this._render();
+      })
+      .catch((e) => console.warn("Familietavle: playlistens navn", e));
+    return keep || n;
+  }
+
+  _mFromTxt(entity, shuf) {
+    const f = this._mFrom(entity);
+    if (f && f.auto) return "Playlisten er slut. Music Assistant vælger selv sange";
+    if (f && f.name) return shuf ? `Blander ${f.name}` : `Spiller ${f.name} i rækkefølge`;
+    return shuf ? "Blander sangene" : "Spiller i rækkefølge";
   }
 
   _mWatchOff() {
@@ -6564,8 +6613,9 @@ main.musicmain .col > .card.grow { flex:1 0 auto; }
 .mini.mall, .mini.mparty { display:inline-flex; align-items:center; gap:6px; flex:none; font-size:14px; padding:7px 12px; --mdc-icon-size:18px; }
 .wrap .mini.mparty { background:var(--val); border-color:var(--val); color:#fff; }
 .card .chead:has(.mall) .sub { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.mctl.mshuf { margin-left:6px; }
-.mctl.mshuf.on { background:color-mix(in srgb, var(--val) 15%, var(--card)); border-color:var(--val); color:var(--val); }
+.wrap .mctl.mshuf { margin-left:6px; width:auto; flex:0 0 auto; border-radius:999px; padding:0 16px 0 12px; gap:8px; font:700 15px var(--bfont); --mdc-icon-size:22px; }
+.wrap .mctl.mshuf.on { background:var(--text); border-color:var(--text); color:var(--card); }
+.nfrom { display:flex; align-items:center; gap:6px; --mdc-icon-size:18px; } .nfrom ha-icon { flex:none; }
 .plw { position:relative; min-width:0; display:flex; }
 .plw .pl { flex:1; }
 .plfav { position:absolute; top:6px; left:6px; width:34px; height:34px; border-radius:50%; border:0; padding:0; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.42); color:#fff; cursor:pointer; --mdc-icon-size:20px; }
