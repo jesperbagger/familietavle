@@ -1050,12 +1050,14 @@ class Familietavle extends HTMLElement {
     return matchMedia("(min-width: 1400px) and (orientation: landscape)").matches;
   }
 
-  // dag = solen er oppe, aften = den første time og et kvarter efter solnedgang, ellers nat.
+  // morgen = den første time og et kvarter efter solopgang, dag = resten af tiden solen er oppe,
+  // aften = den første time og et kvarter efter solnedgang, ellers nat.
   _mood(now) {
-    if (!this._dark()) return "dag";
-    const set = Date.parse(this._hass?.states["sun.sun"]?.attributes?.next_setting || "");
-    const since = set - 86400000;
-    return this._config.mode !== "dark" && now >= since - 300000 && now - since < 75 * 60000 ? "aften" : "nat";
+    const dark = this._dark();
+    const a = this._hass?.states["sun.sun"]?.attributes || {};
+    const last = Date.parse((dark ? a.next_setting : a.next_rising) || "") - 86400000;
+    const fresh = !["dark", "light"].includes(this._config.mode) && now >= last - 300000 && now - last < 75 * 60000;
+    return dark ? (fresh ? "aften" : "nat") : fresh ? "morgen" : "dag";
   }
 
   _person(key) {
@@ -5254,7 +5256,7 @@ class Familietavle extends HTMLElement {
     }
     this.shadowRoot.innerHTML = `
       <style>${glas ? (vid ? GLAS_BASE : STYLE) + GLAS_STYLE : STYLE}</style>
-      <div ${this._kbVisible ? `style="--kbh:${this._kbH || 330}px" ` : ""}class="wrap ${this._kbVisible ? "kbopen" : ""} ${dark ? "dark" : "light"} ${this._config.font === "classic" ? "classic" : ""} ${this._config.style === "flat" ? "" : "glow"} ${glas ? `glas ${this._mood(now)}${vid ? " vid" : ""} p-${pageP ? "person" : this._page || "home"}` : ""} ${!isCal && !isSub && !pageP ? this._season(now) : ""}">
+      <div ${this._kbVisible ? `style="--kbh:${this._kbH || 330}px" ` : ""}class="wrap ${this._kbVisible ? "kbopen" : ""} ${dark ? "dark" : "light"} ${this._config.font === "classic" ? "classic" : ""} ${this._config.style === "flat" ? "" : "glow"} ${glas ? `glas ${this._mood(now).replace("morgen", "dag morgen")}${vid ? " vid" : ""} p-${pageP ? "person" : this._page || "home"}` : ""} ${!isCal && !isSub && !pageP ? this._season(now) : ""}">
         <header class="${!isCal && !isSub && !pageP ? "top" : ""}"${pageP ? ` style="--pc:${pageP.color}"` : ""}>
           ${headerLeft}
           ${vid && !isCal && !isSub && !pageP ? `<div class="hw" data-openweather role="button" tabindex="0" aria-label="Åbn vejret">${this._renderWeather()}</div><div class="bannerrow">${this._countdowns(now)}${wasteB}</div>` : isCal || isSub ? "" : pageP ? (vid && banner.includes("bquote") ? "" : banner) : `<div class="bannerrow">${banner}${this._countdowns(now)}${wasteB}</div>`}
@@ -6881,6 +6883,12 @@ const GLAS_ART = {
     home: { sky: [[0, "#7fb0dc"], [0.104, "#a9cbe8"], [0.197, "#dfeaf3"], [0.206, "#eef4f8"], [1, "#a9c3da"]], glow: [74, 15, 700, 200, "255,240,210", 0.9] },
     spots: [[12, 78, 620, 460, "70,150,215", 0.75], [46, 52, 560, 420, "120,205,210", 0.65], [88, 86, 640, 460, "125,140,225", 0.6], [74, 34, 480, 360, "255,214,160", 0.7]],
   },
+  morgen: {
+    gl: ["255,252,248", 0.72, 0.38, 0.28, 0.46],
+    page: { sky: [[0, "#b9c6e6"], [0.45, "#f0d9dc"], [1, "#c9bfdc"]], glow: [18, -8, 1100, 520, "255,232,205", 1] },
+    home: { sky: [[0, "#8fa9dc"], [0.074, "#c3bfe0"], [0.13, "#f3c9c4"], [0.17, "#ffd9ae"], [0.206, "#f7ebe6"], [1, "#c9bfdc"]], glow: [74, 16, 620, 110, "255,226,160", 1] },
+    spots: [[12, 78, 620, 460, "240,160,170", 0.6], [46, 52, 560, 420, "255,205,165", 0.65], [88, 86, 640, 460, "160,150,225", 0.6], [74, 34, 480, 360, "255,222,170", 0.7]],
+  },
   aften: {
     gl: ["255,214,208", 0.24, 0.1, 0.06, 0.13],
     page: { sky: [[0, "#2a2f58"], [0.4, "#26304f"], [1, "#0d1626"]] },
@@ -6964,6 +6972,7 @@ const GLAS_STYLE = `
   background:var(--sky, linear-gradient(180deg,#12304a 0,#0f2235 40%,#081320 100%)); }
 /* himlen på forsiden: bakkerne er én lille SVG på 180 px; farverne bagved (--sky) er det færdige billede fra glasArt */
 .wrap.glas.vid.p-home.dag { background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1536 180' preserveAspectRatio='none'><linearGradient id='f' x2='0' y1='160' y2='180' gradientUnits='userSpaceOnUse'><stop stop-color='%23eef4f8'/><stop offset='1' stop-color='%23eef4f8' stop-opacity='0'/></linearGradient><path d='M0 128C130 104 250 112 380 126S640 146 800 122 1080 92 1240 108s210 24 296 12V160H0Z' fill='%23b9cfe2'/><path d='M0 158C180 138 330 160 520 156S820 134 1010 150s350 20 526-8V160H0Z' fill='%23cfdfec'/><path d='M0 150C260 136 480 158 760 148s520-10 776 4V180H0Z' fill='url(%23f)'/></svg>") center top/100% 180px no-repeat,var(--sky, var(--solid)); }
+.wrap.glas.vid.p-home.morgen { background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1536 180' preserveAspectRatio='none'><linearGradient id='f' x2='0' y1='160' y2='180' gradientUnits='userSpaceOnUse'><stop stop-color='%23f7ebe6'/><stop offset='1' stop-color='%23f7ebe6' stop-opacity='0'/></linearGradient><path d='M0 128C130 104 250 112 380 126S640 146 800 122 1080 92 1240 108s210 24 296 12V160H0Z' fill='%23d9b9cf'/><path d='M0 158C180 138 330 160 520 156S820 134 1010 150s350 20 526-8V160H0Z' fill='%23ecc9c8'/><path d='M0 150C260 136 480 158 760 148s520-10 776 4V180H0Z' fill='url(%23f)'/></svg>") center top/100% 180px no-repeat,var(--sky, var(--solid)); }
 .wrap.glas.vid.p-home.aften { background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1536 180' preserveAspectRatio='none'><linearGradient id='f' x2='0' y1='160' y2='180' gradientUnits='userSpaceOnUse'><stop stop-color='%2326304f'/><stop offset='1' stop-color='%2326304f' stop-opacity='0'/></linearGradient><path d='M0 128C130 104 250 112 380 126S640 146 800 122 1080 92 1240 108s210 24 296 12V160H0Z' fill='%235b4a6e'/><path d='M0 158C180 138 330 160 520 156S820 134 1010 150s350 20 526-8V160H0Z' fill='%233a3a60'/><path d='M0 150C260 136 480 158 760 148s520-10 776 4V180H0Z' fill='url(%23f)'/></svg>") center top/100% 180px no-repeat,var(--sky, var(--solid)); }
 .wrap.glas.vid.p-home.nat { background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1536 180' preserveAspectRatio='none'><linearGradient id='f' x2='0' y1='160' y2='180' gradientUnits='userSpaceOnUse'><stop stop-color='%230f2235'/><stop offset='1' stop-color='%230f2235' stop-opacity='0'/></linearGradient><path d='M0 128C130 104 250 112 380 126S640 146 800 122 1080 92 1240 108s210 24 296 12V160H0Z' fill='%2316304a'/><path d='M0 158C180 138 330 160 520 156S820 134 1010 150s350 20 526-8V160H0Z' fill='%2311263c'/><path d='M0 150C260 136 480 158 760 148s520-10 776 4V180H0Z' fill='url(%23f)'/></svg>") center top/100% 180px no-repeat,var(--sky, var(--solid)); }
 
