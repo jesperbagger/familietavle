@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.70.0";
+const FT_VERSION = "1.70.1";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -1154,20 +1154,37 @@ class Familietavle extends HTMLElement {
   _renderToday(today, isTomorrow) {
     const evs = this._onDay(today).filter((e) => e.kind === "event" || e.kind === "work");
     const rows = [{ key: null, name: "Fælles", color: "var(--muted)" }, ...this._config.people];
+    // v1.70.1: på den brede forside vises kun dem, der har noget; børnenes point og tjek ind står samlet på én linje nederst.
+    if (this._vid()) {
+      const list = rows
+        .map((p) => {
+          const items = this._todayItems(p.key, evs, today);
+          return items ? `<div class="prow" style="--pc:${p.color}"><div class="pname">${esc(p.name)}</div><div class="pitems">${items}</div></div>` : "";
+        })
+        .join("");
+      const kids = this._config.people
+        .filter((p) => this._ciP(p.key))
+        .map((p) => `<span class="pname" style="--pc:${p.color}">${esc(p.name)}<span class="pstars">${this._ciStar(p.key)}${this._ciStatus(p.key)}</span></span>`)
+        .join("");
+      return (list || `<div class="prow pnone">Ingen aftaler ${isTomorrow ? "i morgen" : "i dag"}</div>`) + (kids ? `<div class="pkids">${kids}</div>` : "");
+    }
     return rows
       .map((p) => {
-        const mine = evs.filter((e) => (p.key ? e.people.includes(p.key) : e.people.length === 0));
-        const sd = p.key ? this._schoolBlocks(p.key, today) : [];
-        const schoolChip = sd.length ? `<span class="chip school"><b>${this._hm2(sd[0].s)}–${this._hm2(sd[sd.length - 1].e)}</b> Skole</span>` : "";
-        const items = mine.length || schoolChip
-          ? schoolChip + mine.map((e) => `<span class="chip ${e.info ? "info" : ""}"><b>${esc(this._timeLabel(e, today))}</b> ${this._infoIc(e)}${esc(e.title)}</span>`).join("")
-          : `<span class="none">${isTomorrow ? "Intet i morgen" : "Intet i dag"}</span>`;
+        const items = this._todayItems(p.key, evs, today) || `<span class="none">${isTomorrow ? "Intet i morgen" : "Intet i dag"}</span>`;
         return `<div class="prow" style="--pc:${p.color}">
           <div class="pname">${esc(p.name)}${p.key && this._ciP(p.key) ? `<span class="pstars">${this._ciStar(p.key)}${this._ciStatus(p.key)}</span>` : ""}</div>
           <div class="pitems">${items}</div>
         </div>`;
       })
       .join("");
+  }
+
+  // Dagens skoletid og aftaler for én person (key = null: fælles). Tom tekst, når der ikke er noget.
+  _todayItems(key, evs, today) {
+    const mine = evs.filter((e) => (key ? e.people.includes(key) : e.people.length === 0));
+    const sd = key ? this._schoolBlocks(key, today) : [];
+    const school = sd.length ? `<span class="chip school"><b>${this._hm2(sd[0].s)}–${this._hm2(sd[sd.length - 1].e)}</b> Skole</span>` : "";
+    return school + mine.map((e) => `<span class="chip ${e.info ? "info" : ""}"><b>${esc(this._timeLabel(e, today))}</b> ${this._infoIc(e)}${esc(e.title)}</span>`).join("");
   }
 
   /* ---------- Skoleskema (sensor.skoleskema_* fra aula-skema-scriptet) ---------- */
@@ -1829,26 +1846,54 @@ class Familietavle extends HTMLElement {
 
   // v1.68: sideskift toner over i stedet for at klippe. Browseren blander et billede af den gamle side med den nye,
   // så almindelige opdateringer af tavlen ikke påvirkes. Kan browseren det ikke, skiftes der som før.
+  // v1.70.1: den gamle side bliver stående helt dækkende, mens den nye toner frem ovenpå, så der ikke kan opstå et blink
+  // imellem dem. Opdateringer fra Home Assistant venter, til skiftet er færdigt (se _render).
   _soft(draw) {
-    if (!document.startViewTransition || document.hidden || !this.isConnected || matchMedia("(prefers-reduced-motion: reduce)").matches) return draw();
+    if (this._softRun) this._softRun.pend = false; // den nye side tegnes alligevel om lidt
+    this._softEnd();
+    if (this._config.soft === false || !document.startViewTransition || document.hidden || !this.isConnected || matchMedia("(prefers-reduced-motion: reduce)").matches) return draw();
     if (!document.getElementById("ft-soft")) {
       const st = document.createElement("style");
       st.id = "ft-soft";
-      st.textContent = "html.ft-soft::view-transition { pointer-events:none; } html.ft-soft::view-transition-group(root), html.ft-soft::view-transition-old(root), html.ft-soft::view-transition-new(root) { animation-duration:.4s; animation-timing-function:ease; }";
+      st.textContent = `@keyframes ft-soft-in { from { opacity:0; } }
+html.ft-soft::view-transition { pointer-events:none; }
+html.ft-soft::view-transition-group(root) { animation-duration:.3s; }
+html.ft-soft::view-transition-image-pair(root) { isolation:auto; }
+html.ft-soft::view-transition-old(root) { animation:none; opacity:1; mix-blend-mode:normal; }
+html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mix-blend-mode:normal; }`;
       document.head.appendChild(st);
     }
-    const n = (this._softN = (this._softN || 0) + 1);
     const root = document.documentElement;
+    const run = (this._softRun = { pend: false });
+    const mine = () => this._softRun === run;
+    const paint = () => {
+      if (!mine()) return draw();
+      this._softRun = null; // selve sideskiftet må gerne tegne
+      try { draw(); } finally { this._softRun = run; }
+    };
+    const done = () => mine() && this._softEnd();
     root.classList.add("ft-soft");
-    const done = () => n === this._softN && root.classList.remove("ft-soft");
+    run.timer = setTimeout(done, 3000); // sikkerhed: tavlen må aldrig blive ved med at vente
     try {
-      const vt = document.startViewTransition(draw);
-      vt.ready.catch(() => {});
-      vt.finished.then(done, done);
+      run.vt = document.startViewTransition(paint);
+      run.vt.ready.catch(() => {});
+      run.vt.finished.then(done, done);
     } catch (e) {
+      run.pend = false;
       done();
       draw();
     }
+  }
+
+  // Afslutter et igangværende sideskift og tegner det, der kom ind imens.
+  _softEnd() {
+    const run = this._softRun;
+    if (!run) return;
+    this._softRun = null;
+    clearTimeout(run.timer);
+    document.documentElement.classList.remove("ft-soft");
+    if (run.vt) run.vt.skipTransition();
+    if (run.pend) this._render();
   }
 
   /* ---------- v1.66: sort pauseskærm med ur og musik ---------- */
@@ -5134,6 +5179,7 @@ class Familietavle extends HTMLElement {
   }
 
   _render() {
+    if (this._softRun) return void (this._softRun.pend = true);
     if (!this.shadowRoot || !this._config) return;
     const now = new Date();
     const today = startOfDay(now);
@@ -7053,12 +7099,13 @@ const GLAS_STYLE = `
 .wrap.vid header.top .qchip-top > ha-icon, .wrap.vid header.top .cdchip .cdico { background:none; box-shadow:none; border:0; color:var(--text); }
 .wrap.vid header.top .wchip b, .wrap.vid header.top .qchip-top b { font-size:var(--t); font-weight:700; color:var(--text); }
 /* i dag */
-.wrap.vid .prow { background:none; border:0; border-top:1px solid var(--hair); border-radius:0; padding:12px 0; grid-template-columns:120px minmax(0,1fr); align-items:center; }
+.wrap.vid .prow { background:none; border:0; border-top:1px solid var(--hair); border-radius:0; padding:12px 0; grid-template-columns:104px minmax(0,1fr); align-items:center; }
 .wrap.vid .prow:first-child { border-top:0; } .wrap.vid .people { gap:0; }
 .wrap.vid .people.tight .prow { padding-top:5px; padding-bottom:5px; }
 .wrap.vid .prow .pname { color:var(--text); font-size:var(--t); display:flex; align-items:center; gap:8px; }
-.wrap.vid .people:has(.pstars) .prow { grid-template-columns:168px minmax(0,1fr); } .wrap.vid .prow .pstars { display:flex; flex-wrap:nowrap; align-items:center; margin:0; }
-.wrap.vid .prow .pname::before { content:""; flex:none; width:12px; height:12px; border-radius:50%; background:var(--pc); }
+.wrap.vid .pkids { display:flex; flex-wrap:wrap; gap:6px 20px; padding:10px 0 4px; border-top:1px solid var(--hair); } .wrap.vid .pkids .pstars { display:flex; flex-wrap:nowrap; align-items:center; margin:0; } .wrap.vid .pkids .cist { margin-left:2px; }
+.wrap.vid .pkids .pname { color:var(--text); font-size:var(--s); font-weight:700; display:flex; align-items:center; gap:8px; white-space:nowrap; } .wrap.vid .prow.pnone { display:block; color:var(--muted); font-size:var(--t); }
+.wrap.vid .pname::before { content:""; flex:none; width:12px; height:12px; border-radius:50%; background:var(--pc); }
 .wrap.vid .pitems > * { background:none; border:0; padding:0; font-size:var(--t); } .wrap.vid .pitems > .none { font-size:var(--s); }
 .wrap.vid .pitems b { font-weight:600; color:var(--muted); margin-right:6px; }
 .wrap.vid .msgadd { background:var(--soft); border:0; border-radius:16px; margin-bottom:8px; }
@@ -7077,7 +7124,8 @@ const GLAS_STYLE = `
 .wrap.vid .uday { white-space:nowrap; font-size:var(--t); }
 .wrap.vid .utitle, .wrap.vid .chname, .wrap.vid .chname b, .wrap.vid .chname s { font-size:var(--t); }
 .wrap.vid .ubadges > * { width:24px; height:24px; }
-.wrap.vid.p-home .mini-price { flex:0 0 208px; } .wrap.vid .mini-price .pbig.sm { font-size:var(--h2); }
+.wrap.vid.p-home .mini-price { flex:0 0 156px; display:grid; grid-template:auto minmax(0,1fr) / auto minmax(0,1fr); gap:8px 20px; padding-top:12px; padding-bottom:12px; } .wrap.vid .mini-price .pbig.sm { font-size:var(--h2); }
+.wrap.vid .mini-price .chead { margin:0; align-self:center; } .wrap.vid .mini-price .mp-row { margin:0; align-items:center; } .wrap.vid .mini-price .chart { grid-column:1 / -1; }
 /* arbejde (under Fælles opgaver) */
 .wrap.vid .workcard { padding:12px 24px; } .wrap.vid .wkc { background:var(--soft); min-height:48px; }
 /* musik: luft nok til Party-hjørnet og lange titler, uden at venstre side skal rulles */
