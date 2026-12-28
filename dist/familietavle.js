@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.70.2";
+const FT_VERSION = "1.71.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -332,6 +332,7 @@ class Familietavle extends HTMLElement {
   disconnectedCallback() {
     this._kbHide();
     this._mWatchOff();
+    clearTimeout(this._lyT);
     this._saverUnbind();
     clearInterval(this._clock);
     clearInterval(this._sec);
@@ -2349,6 +2350,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
 
   _armReturn() {
     clearTimeout(this._returnTimer);
+    if (this._mParty) return; // v1.71: Party bliver stående, til nogen lukker den
     const min = this._config.return_after_minutes;
     const home = this._homePage || null;
     if ((this._page || null) === home || !min) return;
@@ -4569,7 +4571,10 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     p.loading = false;
     const lst = this._st(this._mGroup(this._musicTarget())[0]);
     p.lastTitle = lst && lst.attributes.media_title;
-    if (this._mParty === p) this._render();
+    // v1.71: tegn kun om, når noget er ændret, så sangteksten ikke forstyrres hvert 15. sekund.
+    const sig = JSON.stringify([p.url, p.err, p.up]);
+    if (this._mParty === p && (p.busy || p.sig !== sig)) this._render();
+    p.sig = sig;
     clearTimeout(this._mPTimer);
     this._mPTimer = setTimeout(() => this._mParty === p && !p.busy && this._mPartyLoad(), 15000);
   }
@@ -4598,7 +4603,6 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const canToggle = !!rc[(this._config.music || {}).party_toggle || "ma_party_til_fra"];
     const on = !!p.url;
     const local = on && /^https?:\/\/(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|[^/]*\.local\b)/.test(p.url);
-    const qr = on ? ftQrSvg(p.url) : "";
     const w = on ? this._mWifi() : null;
     const cover = has ? a.entity_picture_local || a.entity_picture : "";
     const up = (p.up || []).slice(0, 8);
@@ -4607,23 +4611,206 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       setTimeout(() => this._mParty === p && this._mPartyLoad(), 800);
     }
     return `<div class="party" role="dialog" aria-modal="true" aria-label="Party">
-      <div class="pbg" ${cover && !/^http:\/\/(10\.|192\.168\.)/.test(cover) ? `style="background-image:url('${esc(cover)}')"` : ""}></div>
+      <div class="pbg"></div>
       <div class="ptopbar">
+        ${this._lyAdj(has ? a : null)}
         ${canToggle ? `<button class="ptoggle ${on ? "on" : ""}" data-mpartyset="${on ? 0 : 1}" ${p.busy ? "disabled" : ""}><span class="sw ${on ? "on" : ""}"></span>Gæsteadgang ${on ? "slået til" : "slået fra"}</button>` : ""}
         <button class="pclose" data-mpartyclose aria-label="Luk"><ha-icon icon="mdi:close"></ha-icon></button>
       </div>
       <div class="pbody">
-        <div class="pqr">
-          ${p.loading && !on ? `<div class="pmsg">Henter …</div>` : on ? (w ? `<div class="pqrs"><div class="pqi"><div class="qrbox">${ftQrSvg(w.qr)}</div><div class="pqrtxt">1. Wi-Fi</div><div class="pqrsub">${esc(w.ssid)}</div></div><div class="pqi"><div class="qrbox">${qr}</div><div class="pqrtxt">2. Vælg musik</div><div class="pqrsub">Scan med kameraet</div></div></div>` : `<div class="qrbox">${qr}</div><div class="pqrtxt">Scan og vælg musik</div>${local ? `<div class="pqrsub">Kræver vores Wi-Fi</div>` : ""}`) : `<div class="pmsg"><ha-icon icon="mdi:qrcode-remove"></ha-icon><b>Gæsteadgang er slået fra</b>${canToggle ? "Slå den til øverst, så kommer QR-koden frem." : "Slå Guest Access til i Music Assistant › Party (øverst til højre)."}${p.err ? `<small>${esc(p.err)}</small>` : ""}</div>`}
-        </div>
-        <div class="pnow ${up.length > 1 ? "hasq" : ""}">
+        <div class="ply">${this._lyHtml(has ? a : null)}</div>
+        <div class="pnow">
           ${this._mImg(cover, "pcover")}
-          <div class="ptitle">${esc(has ? a.media_title : "Ingen musik lige nu")}</div>
-          <div class="partist">${esc(has ? a.media_artist || "" : "Start en playliste, eller lad gæsterne vælge")}</div>
-          ${up.length ? `<div class="pqueue"><span class="pqlbl">Næste i køen</span>${up.map((it, i) => `<div class="pnext ${i ? "" : "first"}"><span class="pqn">${i + 1}</span>${this._mImg(it.image, "pnimg")}<div><b>${esc(it.name || "")}</b><small>${esc(it.artist || "")}</small></div></div>`).join("")}</div>` : ""}
+          <div>
+            <div class="ptitle">${esc(has ? a.media_title : "Ingen musik lige nu")}</div>
+            <div class="partist">${esc(has ? a.media_artist || "" : "Start en playliste, eller lad gæsterne vælge")}</div>
+          </div>
+        </div>
+        <div class="pqueue">${up.length ? `<span class="pqlbl">Næste i køen</span>${up.map((it, i) => `<div class="pnext ${i ? "" : "first"}"><span class="pqn">${i + 1}</span>${this._mImg(it.image, "pnimg")}<div><b>${esc(it.name || "")}</b><small>${esc(it.artist || "")}</small></div></div>`).join("")}` : ""}</div>
+        <div class="pqr">
+          ${on ? `${w ? `<div class="pqi"><div class="qrbox">${ftQrSvg(w.qr)}</div><div><div class="pqrtxt">1. Wi-Fi</div><div class="pqrsub">${esc(w.ssid)}</div></div></div>` : ""}<div class="pqi"><div class="qrbox">${ftQrSvg(p.url)}</div><div><div class="pqrtxt">${w ? "2. " : ""}Vælg musik</div><div class="pqrsub">${!w && local ? "Kræver vores Wi-Fi" : "Scan med kameraet"}</div></div></div>`
+          : p.loading && !p.sig ? "" : `<div class="pmsg"><b>Gæsteadgang er slået fra</b>${canToggle ? "Slå den til øverst, så kommer QR-koden frem." : "Slå Guest Access til i Music Assistant › Party (øverst til højre)."}${p.err ? `<small>${esc(p.err)}</small>` : ""}</div>`}
         </div>
       </div>
     </div>`;
+  }
+
+  // ---- v1.71: sangtekst på Party. Teksterne hentes fra lrclib.net (gratis, uden nøgle); kun titel og kunstner sendes.
+  _lyKey(a) {
+    return a && a.media_title ? [a.media_title, a.media_artist || "", Math.round(a.media_duration || 0)].join("|") : null;
+  }
+
+  // Teksten til sangen: { sync: [{ t, x }] } følger musikken, { plain } gør ikke, {} = findes ikke, null = hentes stadig.
+  _lyGet(a) {
+    const k = this._lyKey(a);
+    if (!k) return null;
+    const c = (this._lyC = this._lyC || new Map());
+    const hit = c.get(k);
+    if (hit && !(hit.err && Date.now() - hit.err > 60000)) return hit.v;
+    const e = { v: hit ? hit.v : null };
+    c.set(k, e);
+    if (c.size > 60) c.delete(c.keys().next().value);
+    this._lyFetch(a)
+      .then((v) => (e.v = v))
+      .catch((x) => {
+        console.warn("Familietavle: sangtekst", x);
+        e.err = Date.now();
+        e.v = { fail: true };
+      })
+      .then(() => {
+        const st = this._mParty && this._lyLead && this._st(this._lyLead);
+        if (st && this._lyKey(st.attributes) === k) this._render();
+      });
+    return e.v;
+  }
+
+  async _lyFetch(a) {
+    const get = async (q) => {
+      const r = await fetch("https://lrclib.net/api/search?" + new URLSearchParams(q), { signal: AbortSignal.timeout(12000) });
+      if (!r.ok) throw new Error("lrclib " + r.status);
+      const l = await r.json();
+      return Array.isArray(l) ? l : [];
+    };
+    const norm = (x) => String(x || "").toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}]+/gu, "");
+    // "(feat. …)", "- Remastered 2011" o.l. står sjældent i titlen hos lrclib. "Remix" beholdes, for det er en anden sang.
+    const clean = (x) => String(x).replace(/\s*[([][^)\]]*\b(feat|ft|with|official|lyrics?|video|audio|remaster(ed)?)\b[^)\]]*[)\]]/gi, "").replace(/\s+-\s+[^-]*\bremaster(ed)?\b.*$/i, "").replace(/\s+(feat|ft)\.?\s.*$/i, "").trim() || String(x);
+    const first = (x) => String(x || "").split(/[\/;,]/)[0].trim();
+    const title = clean(a.media_title);
+    const dur = Number(a.media_duration) || 0;
+    const tries = [[title, first(a.media_artist)]];
+    const m = title.match(/^(.+?)\s+[-–]\s+(.+)$/); // SoundCloud: "Kunstner - Titel"
+    if (m) tries.push([m[2], first(m[1])]);
+    let plain = null;
+    for (const [t, ar] of tries) {
+      if (!t || !ar) continue;
+      const nt = norm(t), na = norm(ar);
+      const like = (x, y) => !!x && !!y && (x.includes(y) || y.includes(x));
+      const hits = (await get({ track_name: t, artist_name: ar }))
+        .filter((h) => like(norm(h.trackName), nt) && like(norm(h.artistName), na))
+        .map((h) => ({ h, d: dur && h.duration ? Math.abs(h.duration - dur) : 99 }))
+        .sort((x, y) => x.d - y.d);
+      // Tiderne passer kun, når det er samme udgave af sangen, dvs. samme længde.
+      for (const { h, d } of hits) {
+        const sync = d <= 3 && h.syncedLyrics ? this._lyParse(h.syncedLyrics) : [];
+        if (sync.length) return { sync };
+      }
+      const pl = hits.find((x) => x.h.plainLyrics);
+      if (pl && !plain) plain = pl.h.plainLyrics;
+    }
+    return plain ? { plain } : {};
+  }
+
+  _lyParse(lrc) {
+    const out = [];
+    for (const l of String(lrc).split(/\r?\n/)) {
+      const ts = [...l.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g)];
+      const x = l.replace(/\[[^\]]*\]/g, "").replace(/<\d+:[\d.]+>/g, "").trim();
+      for (const t of ts) out.push({ t: Number(t[1]) * 60 + Number(t[2]), x });
+    }
+    out.sort((x, y) => x.t - y.t);
+    return out.filter((l, i) => l.x || (i && out[i - 1].x)); // højst én pause ad gangen
+  }
+
+  _lyHtml(a) {
+    if (!a) return "";
+    const v = this._lyGet(a);
+    if (!v) return "";
+    if (v.sync) return `<div class="lylist">${v.sync.map((l) => `<p>${esc(l.x || "♪")}</p>`).join("")}</div>`;
+    if (v.plain) return `<div class="lyplain"><small>Teksten følger ikke musikken i denne sang</small>${esc(v.plain)}</div>`;
+    return `<div class="lynone">${v.fail ? "Sangteksten kunne ikke hentes" : "Ingen sangtekst til denne sang"}</div>`;
+  }
+
+  _lyOff() {
+    if (this._lyO == null) {
+      try { this._lyO = Number(localStorage.getItem("ft_lyrics")) || 0; } catch (e) { this._lyO = 0; }
+    }
+    return this._lyO;
+  }
+
+  _lyAdj(a) {
+    const v = a && this._lyGet(a);
+    if (!v || !v.sync) return "";
+    const o = this._lyOff();
+    return `<div class="lyadj"><span>Teksten vises</span><button data-lyoff="-0.5">Senere</button><button data-lyoff="0.5">Tidligere</button><span class="lyo">${o ? `${String(Math.abs(o)).replace(".", ",")} s ${o > 0 ? "tidligere" : "senere"}` : ""}</span></div>`;
+  }
+
+  // Hvor langt er sangen? Music Assistant melder hele sekunder (rundet ned) og kun af og til, så imellem regnes der videre.
+  _lyPos(st, k) {
+    const a = st.attributes;
+    if (a.media_position == null) return null;
+    if (st.state !== "playing") { this._lyA = null; return a.media_position; }
+    const b = a.media_position - Date.parse(a.media_position_updated_at) / 1000;
+    if (!Number.isFinite(b)) return null;
+    const c = this._lyA;
+    // Nedrundingen gør målingen op til 1 s for lav, så den højeste af flere tætte målinger er den bedste.
+    if (!c || c.k !== k || Math.abs(b - c.b) > 1.2) this._lyA = { k, b };
+    else if (b > c.b) c.b = b;
+    return this._lyA.b + Date.now() / 1000;
+  }
+
+  _lyBind(lead) {
+    const root = this.shadowRoot;
+    this._lyLead = lead.entity;
+    root.querySelectorAll("[data-lyoff]").forEach((b) => b.addEventListener("click", () => {
+      this._lyO = Math.max(-10, Math.min(10, this._lyOff() + Number(b.getAttribute("data-lyoff"))));
+      try { localStorage.setItem("ft_lyrics", String(this._lyO)); } catch (e) {}
+      this._render();
+    }));
+    this._lyBg();
+    this._lyDraw(true);
+  }
+
+  // Coveret som baggrund: tegnes én gang meget småt og strækkes, så skærmen ikke skal regne på en stor sløring.
+  _lyBg() {
+    const box = this.shadowRoot.querySelector(".pbg");
+    const img = this.shadowRoot.querySelector("img.pcover");
+    if (!box) return;
+    const src = img ? img.src : "";
+    const old = this._lyCv;
+    if (old && old.src === src) return void box.append(old.cv);
+    if (old && src) box.append(old.cv);
+    if (!src) return void (this._lyCv = null);
+    const im = new Image();
+    im.onload = () => {
+      const mk = (w, h) => Object.assign(document.createElement("canvas"), { width: w, height: h });
+      const sm = mk(16, 9), cv = mk(320, 180);
+      const s = sm.getContext("2d"), c = cv.getContext("2d");
+      const h = (im.naturalWidth * 9) / 16;
+      s.imageSmoothingQuality = c.imageSmoothingQuality = "high";
+      s.drawImage(im, 0, (im.naturalHeight - h) / 2, im.naturalWidth, h, 0, 0, 16, 9);
+      c.drawImage(sm, 0, 0, 320, 180);
+      c.fillStyle = "rgba(0,0,0,.6)";
+      c.fillRect(0, 0, 320, 180);
+      const now = this.shadowRoot.querySelector("img.pcover");
+      if (!now || now.src !== src) return;
+      this._lyCv = { src, cv };
+      this.shadowRoot.querySelector(".pbg").replaceChildren(cv);
+    };
+    im.src = src;
+  }
+
+  // Flytter kun teksten, når en ny linje begynder; imellem linjerne sker der intet.
+  _lyDraw(still) {
+    clearTimeout(this._lyT);
+    const list = this.shadowRoot.querySelector(".lylist");
+    const st = this._mParty && this._lyLead && this._st(this._lyLead);
+    if (!list || !st) return;
+    const v = this._lyGet(st.attributes);
+    if (!v || !v.sync || v.sync.length !== list.children.length) return;
+    const raw = this._lyPos(st, this._lyKey(st.attributes));
+    const pos = raw == null ? -1 : raw + this._lyOff();
+    let i = -1;
+    while (i + 1 < v.sync.length && v.sync[i + 1].t <= pos) i++;
+    if (still || list._i !== i) {
+      list._i = i;
+      const cur = list.children[Math.max(0, i)];
+      [...list.children].forEach((e, n) => { const c = n === i ? "on" : Math.abs(n - i) === 1 ? "near" : ""; if (e.className !== c) e.className = c; });
+      list.style.transition = still ? "none" : "";
+      list.style.transform = `translateY(${Math.round(list.parentElement.clientHeight * 0.4 - cur.offsetTop - cur.offsetHeight / 2)}px)`;
+    }
+    if (st.state !== "playing" || raw == null) return; // næste melding fra Home Assistant tegner igen
+    const next = v.sync[i + 1];
+    if (next) this._lyT = setTimeout(() => this._lyDraw(), Math.max(30, Math.min(5000, (next.t - pos) * 1000 + 10)));
   }
 
   _bindMusic() {
@@ -4714,9 +4901,10 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     }
     root.querySelectorAll("[data-malltab]").forEach((b) => b.addEventListener("click", () => { this._mAllTab = b.getAttribute("data-malltab"); this._render(); }));
     this._bindMQueue();
-    root.querySelectorAll("[data-mparty]").forEach((mpo) => mpo.addEventListener("click", () => { this._mParty = { loading: true }; this._render(); this._mPartyLoad(); }));
+    root.querySelectorAll("[data-mparty]").forEach((mpo) => mpo.addEventListener("click", () => { this._mParty = { loading: true }; this._armReturn(); this._render(); this._mPartyLoad(); }));
     const mpc = root.querySelector("[data-mpartyclose]");
-    if (mpc) mpc.addEventListener("click", () => { this._mParty = null; this._render(); });
+    if (mpc) mpc.addEventListener("click", () => { this._mParty = null; clearTimeout(this._lyT); this._armReturn(); this._render(); });
+    if (this._mParty) this._lyBind(lead);
     const mps = root.querySelector("[data-mpartyset]");
     if (mps) mps.addEventListener("click", () => this._mPartySet(mps.getAttribute("data-mpartyset") === "1"));
     const msi = root.getElementById("msearch");
@@ -6638,36 +6826,48 @@ main.musicmain .col > .card.grow { flex:1 0 auto; }
 .mrow .plfav.on { color:#ff4d6d; }
 /* v1.49: Party-skærm */
 .party { position:fixed; inset:0; z-index:20; background:#0e0d0c; color:#fff; display:flex; flex-direction:column; overflow:hidden; }
-.pbg { position:absolute; inset:-40px; background:#1c1a17 center/cover; filter:blur(40px) brightness(.45); }
+.pbg { position:absolute; inset:0; }
+.pbg canvas { width:100%; height:100%; display:block; }
 .ptopbar, .pbody { position:relative; }
 .ptopbar { display:flex; justify-content:flex-end; align-items:center; gap:12px; padding:18px 22px; }
 .ptoggle { display:flex; align-items:center; gap:12px; padding:10px 16px; border-radius:999px; border:1px solid rgba(255,255,255,.25); background:rgba(0,0,0,.35); color:#fff; font:700 16px var(--bfont); cursor:pointer; }
 .ptoggle:disabled { opacity:.6; }
 .pclose { width:52px; height:52px; border-radius:50%; border:1px solid rgba(255,255,255,.25); background:rgba(0,0,0,.35); color:#fff; display:flex; align-items:center; justify-content:center; cursor:pointer; --mdc-icon-size:28px; }
-.pbody { flex:1; min-height:0; display:grid; grid-template-columns:1fr 1fr; gap:48px; align-items:center; padding:0 6vw 6vh; }
-.pqr { display:flex; flex-direction:column; align-items:center; gap:14px; }
-.qrbox { width:min(42vh, 36vw); aspect-ratio:1; border-radius:22px; overflow:hidden; background:#fff; box-shadow:0 20px 60px rgba(0,0,0,.5); }
-.qrbox svg { width:100%; height:100%; display:block; }
-.pqrtxt { font:800 30px var(--hfont); }
-.pqrsub { font-size:17px; color:rgba(255,255,255,.75); }
-.pmsg { display:flex; flex-direction:column; align-items:center; gap:8px; text-align:center; font-size:18px; color:rgba(255,255,255,.85); max-width:420px; --mdc-icon-size:64px; }
-.pmsg b { font:800 26px var(--hfont); color:#fff; }
-.pmsg small { color:#ffb4a8; }
-.pnow { display:flex; flex-direction:column; gap:10px; min-width:0; }
-.pcover { width:min(34vh, 28vw); aspect-ratio:1; height:auto; border-radius:20px; object-fit:cover; background:rgba(255,255,255,.08); box-shadow:0 20px 60px rgba(0,0,0,.5); --mdc-icon-size:80px; color:rgba(255,255,255,.5); }
-.party .ptitle { font:800 44px/1.05 var(--hfont); margin-top:12px; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
-.partist { font-size:22px; color:rgba(255,255,255,.75); }
-/* v1.61: kø på Party-skærmen */
-.pqueue { display:flex; flex-direction:column; gap:6px; margin-top:16px; max-width:560px; min-height:0; overflow:hidden; }
-.pqlbl { font:700 13px var(--bfont); text-transform:uppercase; letter-spacing:.06em; color:rgba(255,255,255,.6); margin-bottom:2px; }
-.pnext { display:flex; align-items:center; gap:12px; padding:8px 12px; border-radius:14px; background:rgba(255,255,255,.07); }
+/* v1.71: sangtekst fylder venstre side; sang, kø og små QR-koder står til højre */
+.pbody { flex:1; min-height:0; display:grid; grid-template:"ly now" auto "ly q" minmax(0,1fr) "ly qr" auto / minmax(0,1.2fr) minmax(0,1fr); gap:22px 56px; padding:0 4vw 28px; }
+.ply { grid-area:ly; position:relative; min-width:0; min-height:0; overflow:hidden; }
+.lylist { position:absolute; left:0; right:0; top:0; transition:transform .3s ease-out; will-change:transform; }
+.lylist p { margin:0; padding:9px 0; font:700 clamp(24px, 4.4vh, 44px)/1.2 var(--hfont); color:rgba(255,255,255,.3); overflow-wrap:anywhere; }
+.lylist p.near { color:rgba(255,255,255,.55); }
+.lylist p.on { color:#fff; }
+.lyplain { height:100%; overflow:auto; white-space:pre-wrap; font:600 22px/1.5 var(--bfont); color:rgba(255,255,255,.85); }
+.lyplain small { display:block; font-size:16px; color:rgba(255,255,255,.6); margin-bottom:12px; }
+.lynone { height:100%; display:flex; align-items:center; font-size:22px; color:rgba(255,255,255,.6); }
+.lyadj { display:flex; align-items:center; gap:10px; margin-right:auto; padding-left:calc(4vw - 22px); font-size:15px; color:rgba(255,255,255,.6); }
+.lyadj button { padding:10px 14px; border-radius:999px; border:1px solid rgba(255,255,255,.2); background:none; color:rgba(255,255,255,.8); font:600 15px var(--bfont); cursor:pointer; }
+.pnow { grid-area:now; display:flex; align-items:center; gap:22px; min-width:0; }
+.pnow > div:last-child { min-width:0; }
+.pcover { flex:none; width:clamp(96px, 17vh, 180px); aspect-ratio:1; height:auto; border-radius:18px; object-fit:cover; background:rgba(255,255,255,.08); --mdc-icon-size:64px; color:rgba(255,255,255,.5); }
+.party .ptitle { font:800 34px/1.1 var(--hfont); overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+.partist { font-size:20px; margin-top:6px; color:rgba(255,255,255,.75); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* Køen viser kun hele rækker: resten ombrydes til en spalte uden for kassen */
+.pqueue { grid-area:q; display:flex; flex-flow:column wrap; align-content:flex-start; column-gap:40px; row-gap:6px; min-height:0; overflow:hidden; }
+.pqueue > * { width:100%; box-sizing:border-box; }
+.pqlbl { font:700 15px var(--bfont); color:rgba(255,255,255,.6); margin-bottom:2px; }
+.pnext { display:flex; align-items:center; gap:12px; padding:7px 12px; border-radius:14px; background:rgba(255,255,255,.07); }
 .pnext.first { background:rgba(255,255,255,.16); }
 .pqn { flex:0 0 20px; font:700 15px var(--bfont); color:rgba(255,255,255,.55); text-align:right; }
 .pnimg { width:44px; height:44px; flex:0 0 44px; border-radius:8px; object-fit:cover; --mdc-icon-size:22px; }
-.pnow.hasq .pcover { width:min(24vh, 22vw); }
-.pnow.hasq .ptitle { font-size:36px; }
-.pnext.first .pnimg { width:52px; height:52px; flex-basis:52px; }
-@media (max-height: 820px) { .pnext:nth-child(n+7) { display:none; } }
+.pqr { grid-area:qr; display:grid; grid-template-columns:1fr 1fr; gap:20px; }
+.pqi { display:flex; align-items:center; gap:14px; min-width:0; }
+.pqi > div:last-child { min-width:0; }
+.qrbox { flex:none; width:clamp(116px, 16vh, 150px); aspect-ratio:1; border-radius:12px; overflow:hidden; background:#fff; }
+.qrbox svg { width:100%; height:100%; display:block; }
+.pqrtxt { font:800 20px var(--hfont); }
+.pqrsub { font-size:16px; color:rgba(255,255,255,.75); overflow-wrap:anywhere; }
+.pmsg { grid-column:1 / -1; display:flex; flex-direction:column; gap:4px; font-size:16px; color:rgba(255,255,255,.8); }
+.pmsg b { font:800 20px var(--hfont); color:#fff; }
+.pmsg small { color:#ffb4a8; }
 /* v1.61: Kø-dialog på Musik */
 .mini.mqueue { display:inline-flex; align-items:center; gap:6px; flex:none; font-size:14px; padding:7px 12px; --mdc-icon-size:18px; }
 .mqmodal .chead { align-items:center; gap:10px; }
@@ -6696,7 +6896,8 @@ main.musicmain .col > .card.grow { flex:1 0 auto; }
 .pnext div { min-width:0; display:flex; flex-direction:column; }
 .pnext b, .pnext small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .pnext small { color:rgba(255,255,255,.7); }
-@media (max-width: 900px) { .pbody { grid-template-columns:1fr; gap:24px; overflow:auto; } .qrbox { width:min(70vw, 320px); } .pcover { width:120px; } .party .ptitle { font-size:28px; } }
+@media (max-width: 900px), (orientation: portrait) { .pbody { grid-template:"now" auto "ly" minmax(0,1.6fr) "q" minmax(0,1fr) "qr" auto / minmax(0,1fr); } }
+@media (max-width: 600px) { .pbody { grid-template:"now" auto "ly" minmax(0,1fr) "qr" auto / minmax(0,1fr); gap:16px; } .pqueue, .lyadj > span { display:none; } .lyadj { padding:0; gap:6px; } .lyadj button { padding:8px 10px; font-size:13px; } .ptopbar { padding:12px; gap:8px; } .ptoggle { font-size:13px; padding:8px 10px; gap:6px; } .pcover { width:80px; } .party .ptitle { font-size:22px; } .partist { font-size:16px; } .lylist p { font-size:22px; } .pqi { flex-direction:column; align-items:flex-start; gap:6px; } .pqr { gap:12px; } }
 /* v1.49: Roborock rum */
 .rbmodal .chead { align-items:center; }
 .rbrooms { display:flex; flex-wrap:wrap; gap:10px; margin:6px 0 16px; }
@@ -6762,10 +6963,6 @@ main.musicmain .col > .card.grow { flex:1 0 auto; }
 .nowcard .now { flex-wrap:wrap; }
 .nowcard .nowtxt { flex:1 1 300px; min-width:min(300px, 100%); }
 @media (max-width: 600px) { .pcorner { margin:4px auto 0; flex-basis:100%; justify-content:center; } .pcbox { width:110px; height:110px; } }
-.pqrs { display:flex; gap:32px; align-items:flex-start; justify-content:center; flex-wrap:wrap; }
-.pqi { display:flex; flex-direction:column; align-items:center; gap:10px; }
-.pqrs .qrbox { width:min(34vh, 22vw); }
-@media (max-width: 900px) { .pqrs .qrbox { width:min(60vw, 260px); } }
 
 /* v1.53 */
 .pcmobile { display:none; }
