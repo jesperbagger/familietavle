@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.71.0";
+const FT_VERSION = "1.72.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -299,6 +299,7 @@ class Familietavle extends HTMLElement {
       }
     }
     this._mVolTrack();
+    this._muteTrack();
     const c = this._config;
     const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : []), ...this._energyEntities(), ...this._musicEntities(), ...this._ciEntities(), ...this._chLists()];
     const sig = watch.map((e) => {
@@ -3964,7 +3965,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
             <span class="htxt"><span class="hname">${esc(this._mName(p))}</span><span class="hsub">${esc(radio || this._mStatus(sst))}</span></span>
           </button>
           <div class="volrow">
-            <ha-icon icon="${this._mVolSt(p)?.attributes.is_volume_muted || !vol ? "mdi:volume-off" : vol < 35 ? "mdi:volume-low" : vol < 70 ? "mdi:volume-medium" : "mdi:volume-high"}"></ha-icon>
+            <ha-icon icon="${this._muted([p.entity]) || !vol ? "mdi:volume-off" : vol < 35 ? "mdi:volume-low" : vol < 70 ? "mdi:volume-medium" : "mdi:volume-high"}"></ha-icon>
             <input type="range" min="0" max="100" step="2" value="${vol}" data-mvol="${esc(p.entity)}" aria-label="Lydstyrke ${esc(this._mName(p))}" ${unav ? "disabled" : ""} style="--v:${vol}%">
             <span class="volnum">${vol}</span>
           </div>
@@ -4606,6 +4607,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const w = on ? this._mWifi() : null;
     const cover = has ? a.entity_picture_local || a.entity_picture : "";
     const up = (p.up || []).slice(0, 8);
+    const canPlay = !!this._mQSvc("queue_play", "ma_koe_spil");
     if (!p.loading && has && p.lastTitle !== a.media_title) {
       p.lastTitle = a.media_title;
       setTimeout(() => this._mParty === p && this._mPartyLoad(), 800);
@@ -4614,6 +4616,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       <div class="pbg"></div>
       <div class="ptopbar">
         ${this._lyAdj(has ? a : null)}
+        ${this._pvHtml(t)}
         ${canToggle ? `<button class="ptoggle ${on ? "on" : ""}" data-mpartyset="${on ? 0 : 1}" ${p.busy ? "disabled" : ""}><span class="sw ${on ? "on" : ""}"></span>Gæsteadgang ${on ? "slået til" : "slået fra"}</button>` : ""}
         <button class="pclose" data-mpartyclose aria-label="Luk"><ha-icon icon="mdi:close"></ha-icon></button>
       </div>
@@ -4626,7 +4629,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
             <div class="partist">${esc(has ? a.media_artist || "" : "Start en playliste, eller lad gæsterne vælge")}</div>
           </div>
         </div>
-        <div class="pqueue">${up.length ? `<span class="pqlbl">Næste i køen</span>${up.map((it, i) => `<div class="pnext ${i ? "" : "first"}"><span class="pqn">${i + 1}</span>${this._mImg(it.image, "pnimg")}<div><b>${esc(it.name || "")}</b><small>${esc(it.artist || "")}</small></div></div>`).join("")}` : ""}</div>
+        <div class="pqueue">${up.length ? `<span class="pqlbl">Næste i køen</span>${up.map((it, i) => `<button class="pnext ${i ? "" : "first"} ${p.play === it.id && it.id ? "go" : ""}" ${canPlay && it.id && !p.play ? `data-ppl="${i}"` : "disabled"} aria-label="Spil nu: ${esc(it.name || "")}"><span class="pqn">${i + 1}</span>${this._mImg(it.image, "pnimg")}<div><b>${esc(it.name || "")}</b><small>${p.play === it.id && it.id ? "Starter …" : esc(it.artist || "")}</small></div></button>`).join("")}` : ""}</div>
         <div class="pqr">
           ${on ? `${w ? `<div class="pqi"><div class="qrbox">${ftQrSvg(w.qr)}</div><div><div class="pqrtxt">1. Wi-Fi</div><div class="pqrsub">${esc(w.ssid)}</div></div></div>` : ""}<div class="pqi"><div class="qrbox">${ftQrSvg(p.url)}</div><div><div class="pqrtxt">${w ? "2. " : ""}Vælg musik</div><div class="pqrsub">${!w && local ? "Kræver vores Wi-Fi" : "Scan med kameraet"}</div></div></div>`
           : p.loading && !p.sig ? "" : `<div class="pmsg"><b>Gæsteadgang er slået fra</b>${canToggle ? "Slå den til øverst, så kommer QR-koden frem." : "Slå Guest Access til i Music Assistant › Party (øverst til højre)."}${p.err ? `<small>${esc(p.err)}</small>` : ""}</div>`}
@@ -4756,8 +4759,120 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       try { localStorage.setItem("ft_lyrics", String(this._lyO)); } catch (e) {}
       this._render();
     }));
+    root.querySelectorAll("[data-ppl]").forEach((b) => b.addEventListener("click", () => {
+      const it = (this._mParty.up || [])[Number(b.getAttribute("data-ppl"))];
+      if (it) this._pPlay(lead, it);
+    }));
+    // Skærmen kan blive tegnet om midt i et tryk, når lydstyrken ændrer sig. Derfor virker knapperne, så snart de røres.
+    const mu = root.querySelector("[data-pmute]");
+    if (mu) mu.addEventListener("click", () => { const g = this._mGroup(lead); this._muteSet(g, !this._muted(g)); this._render(); });
+    root.querySelectorAll("[data-pvol]").forEach((b) => {
+      const go = () => this._pvStep(this._mGroup(lead), Number(b.getAttribute("data-pvol")));
+      b.addEventListener("pointerdown", (e) => { if (!e.button) go(); });
+      b.addEventListener("click", (e) => { if (!e.detail) go(); }); // tastatur
+    });
     this._lyBg();
     this._lyDraw(true);
+  }
+
+  // v1.72: tryk på en sang i Party-køen spiller den med det samme. Den flyttes først op forrest, så sangene foran den ikke
+  // ryger ud, men kommer bagefter. Køen kan have ændret sig siden den blev tegnet, så pladsen slås op lige før start.
+  async _pPlay(lead, it) {
+    const p = this._mParty;
+    if (!p || p.play) return;
+    p.play = it.id;
+    this._render();
+    const call = async (svc, data) => {
+      const r = await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "rest_command", service: svc, service_data: data, return_response: true });
+      if (r && r.response && r.response.status >= 400) throw new Error("status " + r.response.status);
+    };
+    const find = async () => {
+      const q = await this._mQFetch(lead.entity, 50);
+      const l = (q && (q.items || (q.next ? [q.next] : []))) || [];
+      const n = l.findIndex((x) => x.id === it.id);
+      if (n < 0) throw new Error("ikke i køen længere");
+      return { q, n, idx: l[n].idx };
+    };
+    try {
+      let f = await find();
+      const move = this._mQSvc("queue_move", "ma_koe_flyt");
+      if (f.n > 0 && move) {
+        // Music Assistant afviser at flytte en sang, den allerede har gjort klar som den næste. Så spilles den bare.
+        await call(move, { queue_id: f.q.qid, queue_item_id: it.id, pos_shift: 0 }).catch((e) => console.warn("Familietavle: party flyt", e));
+        f = await find();
+      }
+      const play = () => call(this._mQSvc("queue_play", "ma_koe_spil"), { queue_id: f.q.qid, index: f.idx });
+      const cold = this._st(lead.entity)?.state !== "playing";
+      await play();
+      if (cold) this._mWatch(lead, () => play().catch((e) => console.warn("Familietavle: party spil", e)));
+    } catch (e) {
+      console.warn("Familietavle: party spil", e);
+      this._toast(`«${it.name}» kunne ikke startes.`);
+    }
+    setTimeout(() => {
+      p.play = null;
+      p.sig = null; // tegn altid om, så "Starter …" forsvinder
+      if (this._mParty === p) this._mPartyLoad();
+    }, 1200);
+  }
+
+  // v1.72: lydstyrke på Party. Tallet er den højeste i gruppen, og alle højttalere i gruppen følger med.
+  _pvNow(ids) {
+    const w = this._pvW && Date.now() - this._pvW.at < 3000 ? this._pvW.v : {}; // det, der lige er sendt, men ikke meldt tilbage
+    return ids.map((id) => w[id] ?? Math.round(this._mVol(this._musicPlayers().find((x) => x.entity === id)) * 100));
+  }
+
+  _pvHtml(t) {
+    const v = Math.max(...this._pvNow(this._mGroup(t)));
+    const m = this._muted(this._mGroup(t));
+    return `<div class="pvol ${m ? "moff" : ""}" role="group" aria-label="Lydstyrke"><button data-pvol="-2" aria-label="Skru ned"><ha-icon icon="mdi:volume-minus"></ha-icon></button><b>${v}</b><button data-pvol="2" aria-label="Skru op"><ha-icon icon="mdi:volume-plus"></ha-icon></button><button class="pmute ${m ? "on" : ""}" data-pmute aria-pressed="${m}" aria-label="${m ? "Slå lyden til" : "Slå lyden fra"}"><ha-icon icon="mdi:${m ? "volume-off" : "volume-high"}"></ha-icon></button></div>`;
+  }
+
+  // Lyd slået fra. I gruppe kan Music Assistant eller HEOS stå med en gammel værdi, så den seneste ændring gælder,
+  // enten meldt af en af dem eller sendt herfra.
+  _muteTrack() {
+    const seen = (this._muSeen = this._muSeen || {});
+    const val = (this._muVal = this._muVal || {});
+    for (const p of this._musicPlayers()) {
+      for (const id of [p.radio_entity, p.entity]) {
+        const m = id && this._st(id)?.attributes.is_volume_muted;
+        if (m == null) continue;
+        if (seen[id] != null && seen[id] !== m) val[p.entity] = m;
+        seen[id] = m;
+      }
+      if (val[p.entity] == null) val[p.entity] = !!this._mVolSt(p)?.attributes.is_volume_muted;
+    }
+  }
+
+  _muted(ids) {
+    return ids.length > 0 && ids.every((id) => (this._muVal || {})[id]);
+  }
+
+  _muteSet(ids, on) {
+    for (const id of ids) {
+      if (!on && !this._muVal[id]) continue;
+      this._muVal[id] = on;
+      this._svc("media_player", "volume_mute", { entity_id: id, is_volume_muted: on });
+    }
+  }
+
+  _pvStep(ids, d) {
+    if (d > 0) this._muteSet(ids, false); // skruer man op, vil man høre noget
+    const now = this._pvNow(ids);
+    const top = Math.max(...now);
+    const off = top + d <= 0;
+    const w = { at: Date.now(), v: {} };
+    ids.forEach((id, i) => {
+      // Lige tal som resten af tavlen. En stille højttaler i gruppen bliver først helt tavs, når hele gruppen gør det.
+      const v = off ? 0 : Math.min(100, Math.max(now[i] > 0 ? 2 : 0, (d > 0 ? Math.floor(now[i] / 2) : Math.ceil(now[i] / 2)) * 2 + d));
+      w.v[id] = v;
+      if (v !== now[i]) this._svc("media_player", "volume_set", { entity_id: id, volume_level: v / 100 });
+    });
+    this._pvW = w;
+    const b = this.shadowRoot.querySelector(".pvol b");
+    if (b) b.textContent = Math.max(...Object.values(w.v));
+    clearTimeout(this._pvT);
+    this._pvT = setTimeout(() => this._mParty && this._render(), 3100);
   }
 
   // Coveret som baggrund: tegnes én gang meget småt og strækkes, så skærmen ikke skal regne på en stor sløring.
@@ -4845,6 +4960,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       });
       r.addEventListener("change", () => {
         this._mDrag = false;
+        this._muteSet([r.getAttribute("data-mvol")], false);
         this._svc("media_player", "volume_set", { entity_id: r.getAttribute("data-mvol"), volume_level: Number(r.value) / 100 });
       });
     });
@@ -4858,6 +4974,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         this._mDrag = false;
         const from = Number(mm.getAttribute("data-mmaster")) / 100;
         const to = Number(mm.value) / 100;
+        this._muteSet(this._mGroup(t), false);
         for (const id of this._mGroup(t)) {
           const v = this._mVol(this._musicPlayers().find((p) => p.entity === id));
           const nv = from > 0 ? Math.min(1, Math.max(0, v * (to / from))) : to;
@@ -6845,6 +6962,14 @@ main.musicmain .col > .card.grow { flex:1 0 auto; }
 .lynone { height:100%; display:flex; align-items:center; font-size:22px; color:rgba(255,255,255,.6); }
 .lyadj { display:flex; align-items:center; gap:10px; margin-right:auto; padding-left:calc(4vw - 22px); font-size:15px; color:rgba(255,255,255,.6); }
 .lyadj button { padding:10px 14px; border-radius:999px; border:1px solid rgba(255,255,255,.2); background:none; color:rgba(255,255,255,.8); font:600 15px var(--bfont); cursor:pointer; }
+.pvol { display:flex; align-items:center; gap:4px; border-radius:999px; border:1px solid rgba(255,255,255,.25); background:rgba(0,0,0,.35); margin-left:auto; }
+.pvol button { width:64px; height:52px; border:0; border-radius:999px; background:none; color:#fff; display:grid; place-items:center; cursor:pointer; touch-action:manipulation; --mdc-icon-size:30px; }
+.pvol button:active { background:rgba(255,255,255,.2); }
+.pvol b { min-width:40px; text-align:center; font:800 22px var(--hfont); font-variant-numeric:tabular-nums; }
+.pvol.moff b { opacity:.45; }
+.pvol .pmute { border-left:1px solid rgba(255,255,255,.2); border-radius:0 999px 999px 0; }
+.pvol .pmute.on { background:#fff; color:#1c1a17; }
+.lyadj + .pvol { margin-left:0; }
 .pnow { grid-area:now; display:flex; align-items:center; gap:22px; min-width:0; }
 .pnow > div:last-child { min-width:0; }
 .pcover { flex:none; width:clamp(96px, 17vh, 180px); aspect-ratio:1; height:auto; border-radius:18px; object-fit:cover; background:rgba(255,255,255,.08); --mdc-icon-size:64px; color:rgba(255,255,255,.5); }
@@ -6854,8 +6979,10 @@ main.musicmain .col > .card.grow { flex:1 0 auto; }
 .pqueue { grid-area:q; display:flex; flex-flow:column wrap; align-content:flex-start; column-gap:40px; row-gap:6px; min-height:0; overflow:hidden; }
 .pqueue > * { width:100%; box-sizing:border-box; }
 .pqlbl { font:700 15px var(--bfont); color:rgba(255,255,255,.6); margin-bottom:2px; }
-.pnext { display:flex; align-items:center; gap:12px; padding:7px 12px; border-radius:14px; background:rgba(255,255,255,.07); }
+.pnext { display:flex; align-items:center; gap:12px; padding:7px 12px; border-radius:14px; border:0; background:rgba(255,255,255,.07); color:#fff; font:inherit; text-align:left; cursor:pointer; }
+.pnext:disabled { cursor:default; }
 .pnext.first { background:rgba(255,255,255,.16); }
+.pnext:active:not(:disabled), .pnext.go { background:rgba(255,255,255,.32); }
 .pqn { flex:0 0 20px; font:700 15px var(--bfont); color:rgba(255,255,255,.55); text-align:right; }
 .pnimg { width:44px; height:44px; flex:0 0 44px; border-radius:8px; object-fit:cover; --mdc-icon-size:22px; }
 .pqr { grid-area:qr; display:grid; grid-template-columns:1fr 1fr; gap:20px; }
@@ -6897,7 +7024,7 @@ main.musicmain .col > .card.grow { flex:1 0 auto; }
 .pnext b, .pnext small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .pnext small { color:rgba(255,255,255,.7); }
 @media (max-width: 900px), (orientation: portrait) { .pbody { grid-template:"now" auto "ly" minmax(0,1.6fr) "q" minmax(0,1fr) "qr" auto / minmax(0,1fr); } }
-@media (max-width: 600px) { .pbody { grid-template:"now" auto "ly" minmax(0,1fr) "qr" auto / minmax(0,1fr); gap:16px; } .pqueue, .lyadj > span { display:none; } .lyadj { padding:0; gap:6px; } .lyadj button { padding:8px 10px; font-size:13px; } .ptopbar { padding:12px; gap:8px; } .ptoggle { font-size:13px; padding:8px 10px; gap:6px; } .pcover { width:80px; } .party .ptitle { font-size:22px; } .partist { font-size:16px; } .lylist p { font-size:22px; } .pqi { flex-direction:column; align-items:flex-start; gap:6px; } .pqr { gap:12px; } }
+@media (max-width: 600px) { .pbody { grid-template:"now" auto "ly" minmax(0,1fr) "qr" auto / minmax(0,1fr); gap:16px; } .pqueue, .lyadj > span { display:none; } .lyadj { padding:0; gap:6px; } .lyadj button { padding:8px 10px; font-size:13px; } .ptopbar { padding:12px; gap:8px; flex-wrap:wrap; } .pvol { order:1; margin:0 !important; } .pclose { order:2; margin-left:auto; } .ptoggle { font-size:13px; padding:8px 10px; gap:6px; } .pcover { width:80px; } .party .ptitle { font-size:22px; } .partist { font-size:16px; } .lylist p { font-size:22px; } .pqi { flex-direction:column; align-items:flex-start; gap:6px; } .pqr { gap:12px; } }
 /* v1.49: Roborock rum */
 .rbmodal .chead { align-items:center; }
 .rbrooms { display:flex; flex-wrap:wrap; gap:10px; margin:6px 0 16px; }
