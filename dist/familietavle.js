@@ -28,7 +28,7 @@ const FT_DEFAULTS = {
   chores: null, // opgaver fra Donetick: { all: "todo.all_tasks", people: { J: "todo.x_s_tasks" }, days_ahead: 7, title: "Opgaver i dag" }
   house: null, // Hjemmet-side: { title, sections: [{ title, tiles: [...] }] } – sættes i dashboardets YAML
   return_after_minutes: 3, // personside -> forside efter så mange minutter uden berøring (0 = aldrig)
-  screensaver: null, // { minutes: 10 } – sort pauseskærm med ur og musik; slås til pr. skærm i skærm-menuen. night: { from: "22:00", to: "06:00", percent: 2 } dæmper den om natten
+  screensaver: null, // { minutes: 10 } – sort pauseskærm med ur og musik; slås til pr. skærm i skærm-menuen. night: { from: "00:00", to: "05:30", percent: 2 } dæmper den om natten
   people: [], // sættes i dashboardets YAML (holdes ude af den offentlige /local-fil)
   groups: [],
   presence: [], // fx [{ titles: ["Børn"], people: ["G","S"] }] – vises som status, ikke som aftale
