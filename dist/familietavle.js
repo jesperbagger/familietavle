@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.74.1";
+const FT_VERSION = "1.75.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -2320,6 +2320,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       btn("saver", sv ? "mdi:sleep-off" : "mdi:sleep", sv ? "Slå pauseskærm fra" : "Slå pauseskærm til", `Ur og musik på sort efter ${this._saverMin()} min. Gælder kun denne skærm`),
       btn("savernow", "mdi:clock-outline", "Vis pauseskærm nu", "Tryk på skærmen for at vende tilbage"),
       (this._config.screensaver || {}).night ? btn("savernat", "mdi:weather-night", "Vis natskærm nu", "Pauseskærmen, som den ser ud om natten") : "",
+      btn("test3d", "mdi:cube-outline", "Test 3D på skærmen", "Opdigtet hus med regn og sne. Måler billeder pr. sekund"),
       btn("ha", "mdi:application-cog-outline", "Vis Home Assistants menuer", "Til at redigere dashboardet"),
       k.exit ? btn("exit", "mdi:exit-to-app", "Afslut kiosk", "Lukker browseren, så skrivebordet kommer frem") : "",
       k.start ? btn("start", "mdi:play-circle-outline", "Start kiosk igen", "Åbner tavlen på skærmen igen") : "",
@@ -2356,6 +2357,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       this._render();
       return this._saverShow();
     }
+    if (act === "test3d") return this._test3d();
     if (act === "ha") {
       location.href = location.pathname + "?disable_km";
       return;
@@ -2379,6 +2381,24 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const q = { exit: "Afslut kiosk? Skrivebordet kommer frem, og tavlen er væk, til den startes igen.", reboot: "Genstart skærmen?", poweroff: "Sluk skærmen? Den tændes igen med knappen på computeren." }[act];
     this._admin = false;
     this._confirm = { confirm: q, run };
+    this._render();
+  }
+
+  // v1.75: 3D-testen ligger i sin egen fil og hentes kun, når nogen trykker på knappen.
+  async _test3d() {
+    if (this._t3Busy) return;
+    this._t3Busy = true;
+    this._admMsg = "Henter 3D-testen …";
+    this._render();
+    try {
+      const m = await import(`./familietavle-3d.js?v=${FT_VERSION}`);
+      this._admin = false;
+      this._admMsg = "";
+      m.open3dTest({ version: FT_VERSION });
+    } catch (e) {
+      this._admMsg = `3D-testen kunne ikke hentes: ${e && e.message ? e.message : e}`;
+    }
+    this._t3Busy = false;
     this._render();
   }
 

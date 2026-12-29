@@ -1,0 +1,12 @@
+{
+  "name": "familietavle-3d",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/test.js --bundle --minify --format=esm --target=chrome100 --legal-comments=inline --outfile=../../dist/familietavle-3d.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "three": "0.188.0"
+  }
+}
