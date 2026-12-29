@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.72.0";
+const FT_VERSION = "1.73.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -2562,7 +2562,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
   _energyEntities() {
     const e = this._config.energy || {};
     const u = e.usage || {};
-    return [e.price, u.day_total, u.year_total, ...this._cars().flatMap((c) => Object.values(c)), ...Object.values(e.charger || {}), ...Object.values((e.charger || {}).monta || {}), ...Object.values(e.heat || {})].filter((x) => typeof x === "string" && x.includes("."));
+    return [e.price, u.day_total, u.year_total, ...this._cars().flatMap((c) => Object.values(c)), ...Object.values(e.charger || {}), ...Object.values((e.charger || {}).monta || {}), ...Object.values(e.heat || {}), ...Object.values(e.water || {})].filter((x) => typeof x === "string" && x.includes("."));
   }
 
   _num(id) {
@@ -2920,12 +2920,13 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const d = date ? new Date(date + "T12:00:00") : null;
     const dayTxt = d ? `${DAY_LONG[d.getDay()]} ${d.getDate()}. ${MONTH_SHORT[d.getMonth()]}` : "";
     const year = this._num(u.year_total);
+    const two = !!(this._config.energy || {}).water; // v1.73: Vand står ved siden af, så teksterne er kortere
     const bars = hours.map((k, h) => `<div class="bar use"><i style="height:${Math.max(2, ((k || 0) / max) * 100)}%"></i>${h % 6 === 0 ? `<span class="bl">${pad(h)}</span>` : ""}</div>`).join("");
     return `<div class="card usage">
-      <div class="chead"><h2>Forbrug</h2>${this._staleTag(date, 96) || `<span class="sub">Fra Eloverblik, 1–3 døgn forsinket</span>`}</div>
+      <div class="chead"><h2>${two ? "Elforbrug" : "Forbrug"}</h2>${this._staleTag(date, 96) || `<span class="sub">${two ? "1–3 døgn forsinket" : "Fra Eloverblik, 1–3 døgn forsinket"}</span>`}</div>
       <div class="ustats">
-        <div class="pstat"><span>Brugt ${esc(dayTxt)}</span><b>${this._num(u.day_total)?.toFixed(1).replace(".", ",") ?? "–"} kWh</b></div>
-        <div class="pstat"><span>Pris for dagen, ca.${fixedM ? " inkl. abonnement" : ""}</span><b>${cost != null ? `${Math.round(cost).toLocaleString("da-DK")} kr.` : prices === false ? "Ingen prisdata" : "Beregner …"}</b></div>
+        <div class="pstat"><span>${two ? esc(dayTxt.replace(/^(.)(..)\S*/, (m, a, b) => `${a.toUpperCase()}${b}.`)) : `Brugt ${esc(dayTxt)}`}</span><b>${this._num(u.day_total)?.toFixed(1).replace(".", ",") ?? "–"} kWh</b></div>
+        <div class="pstat"><span>${two ? "Pris, ca." : `Pris for dagen, ca.${fixedM ? " inkl. abonnement" : ""}`}</span><b>${cost != null ? `${Math.round(cost).toLocaleString("da-DK")} kr.` : prices === false ? "Ingen prisdata" : "Beregner …"}</b></div>
         <div class="pstat"><span>I år</span><b>${year != null ? Math.round(year).toLocaleString("da-DK") : "–"} kWh</b></div>
       </div>
       <div class="chart usechart">${bars}</div>
@@ -2952,7 +2953,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       <div class="chead"><h2>${esc(h.name || "Fjernvarme")}</h2><span class="sub">${esc(syTxt)}</span></div>
       <div class="carbat">
         <div><span class="eyebrow">Seneste døgn</span><div class="bigv">${nf(day, 0)}<small>kWh</small></div></div>
-        <div><span class="eyebrow">Vand</span><div class="bigv">${nf(vol, 2)}<small>m³</small></div></div>
+        <div><span class="eyebrow">Gennemløb</span><div class="bigv">${nf(vol, 2)}<small>m³</small></div></div>
         ${diff != null ? `<div class="hdiff ${diff > 5 ? "up" : diff < -5 ? "down" : ""}"><span class="eyebrow">Mod forventet</span><b>${diff > 0 ? "+" : ""}${diff} %</b><span>${nf(exp, 0)} kWh</span></div>` : ""}
       </div>
       <div class="facts">
@@ -2966,11 +2967,73 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     </div>`;
   }
 
+  // v1.73: vandforbrug (fx Aalborg Forsyning/Novafos via Watts). Dagssøjler fra langtidsstatistikken (statistic), tal fra sensorerne.
+  _waterDays(stat) {
+    this._wDays = this._wDays || { at: 0, list: null };
+    const w = this._wDays;
+    if (!stat || !this._hass.connection || Date.now() - w.at < 30 * 60000) return w.list;
+    w.at = Date.now();
+    const d0 = new Date();
+    d0.setHours(0, 0, 0, 0);
+    d0.setDate(d0.getDate() - 16);
+    this._hass.connection
+      .sendMessagePromise({ type: "recorder/statistics_during_period", start_time: d0.toISOString(), statistic_ids: [stat], period: "day", types: ["change"] })
+      .then((r) => {
+        const rows = (r && r[stat]) || [];
+        w.list = rows
+          .map((x) => ({ t: typeof x.start === "number" ? x.start : Date.parse(x.start), v: Number(x.change) }))
+          .filter((x) => isFinite(x.t) && isFinite(x.v));
+        this._render();
+      })
+      .catch((e) => {
+        console.warn("Familietavle: vandstatistik", e);
+        w.list = w.list || [];
+      });
+    return w.list;
+  }
+
+  _renderWater() {
+    const w = (this._config.energy || {}).water;
+    if (!w) return "";
+    const n = (id) => this._num(id);
+    const nf = (v, d) => (v == null ? "–" : v.toLocaleString("da-DK", { minimumFractionDigits: d, maximumFractionDigits: d }));
+    const day = n(w.last_day);
+    const untilS = this._st(w.data_until)?.state;
+    const until = untilS && !isNaN(Date.parse(untilS)) ? new Date(untilS) : null;
+    const today = startOfDay(new Date());
+    // Den dag, dataene slutter, er ikke hel endnu. Seneste hele døgn er dagen før.
+    const cut = until ? startOfDay(until) : today;
+    const last = addDays(cut, -1);
+    const dayTxt = !until ? "Seneste døgn" : sameDay(last, addDays(today, -1)) ? "I går" : `${DAY_LONG[last.getDay()].replace(/^(.)(..).*/, (m, a, b) => `${a.toUpperCase()}${b}.`)} ${last.getDate()}. ${MONTH_SHORT[last.getMonth()]}`;
+    const upTxt = !until ? "" : sameDay(until, today) ? `Til kl. ${hm(until)}` : sameDay(until, addDays(today, -1)) ? "Til i går" : `Til ${until.getDate()}. ${MONTH_SHORT[until.getMonth()]}`;
+    const old = until && Date.now() - until.getTime() > 72 * 3600e3; // normalt under et døgn; ældre betyder oftest, at login er udløbet
+    const days = (this._waterDays(w.statistic) || []).filter((x) => x.t < cut.getTime()).slice(-14);
+    const avg = days.length ? days.reduce((a, b) => a + b.v, 0) / days.length : null;
+    const max = Math.max(...days.map((x) => x.v), 0.05);
+    const bars = days
+      .map((x, i) => {
+        const d = new Date(x.t);
+        const lab = i === 0 || i === days.length - 1 ? `<span class="bl ${i ? "end" : ""}">${d.getDate()}/${d.getMonth() + 1}</span>` : "";
+        return `<div class="bar water"><i style="height:${Math.max(2, (x.v / max) * 100)}%"></i>${lab}</div>`;
+      })
+      .join("");
+    const stat = (label, val) => `<div class="pstat"><span>${label}</span><b>${val}</b></div>`;
+    return `<div class="card watercard">
+      <div class="chead"><h2>${esc(w.name || "Vand")}</h2>${old ? `<span class="stale" title="Kilden er ikke opdateret"><ha-icon icon="mdi:clock-alert-outline"></ha-icon>${esc(upTxt)}</span>` : `<span class="sub">${esc(upTxt)}</span>`}</div>
+      <div class="ustats">
+        ${stat(esc(dayTxt), `${day != null ? Math.round(day * 1000).toLocaleString("da-DK") : "–"} liter`)}
+        ${stat("Snit/døgn", `${avg != null ? Math.round(avg * 1000).toLocaleString("da-DK") : "–"} liter`)}
+        ${stat("I år", `${nf(n(w.this_year), 0)} m³`)}
+      </div>
+      ${days.length ? `<div class="chart usechart waterchart">${bars}</div>` : ""}
+    </div>`;
+  }
+
   _renderEnergy() {
     this._hActions = [];
     // v1.65: højre side er to under-kolonner (biler | lader + fjernvarme) på brede skærme, så alt ses uden at rulle.
     // Under 1400 px er under-kolonnerne "display:contents", og siden opfører sig som før.
-    return `<section class="col">${this._renderPrice()}${this._renderUsage()}</section>
+    return `<section class="col">${this._renderPrice()}<div class="uwrow ${this._config.energy?.water ? "two" : ""}">${this._renderUsage()}${this._renderWater()}</div></section>
       <section class="col eright"><div class="ecol">${this._cars().map((c) => this._renderCar(c)).join("")}</div><div class="ecol">${this._renderCharger()}${this._renderHeat()}</div></section>`;
   }
 
@@ -5055,7 +5118,12 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     root.querySelectorAll("[data-mtrack]").forEach((b) =>
       b.addEventListener("click", () => {
         const i = (this._mTracks || [])[Number(b.getAttribute("data-mtrack"))];
-        if (i) this._mPlayTrack(i, b.getAttribute("data-mten") === "next" ? "next" : "play", lead);
+        if (!i) return;
+        if (b.getAttribute("data-mten") === "next") return this._mPlayTrack(i, "next", lead);
+        // v1.73: "Spil nu" afbryder sangen, og Music Assistant kan springe den næste i køen over (den er hentet på forhånd). Spørg, når noget er i gang.
+        if (!["playing", "paused", "buffering"].includes(this._st(lead.entity)?.state)) return this._mPlayTrack(i, "play", lead);
+        this._confirm = { confirm: `Spil «${i.name}» nu? Sangen, der er i gang, bliver afbrudt, og den næste i køen kan blive sprunget over.`, run: () => this._mPlayTrack(i, "play", lead) };
+        this._render();
       })
     );
     const msc = root.querySelector("[data-msclear]");
@@ -6297,6 +6365,17 @@ main.energymain .col { overflow-y:auto; overscroll-behavior:contain; scrollbar-w
 .usage .ustats { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:6px; }
 .chart.usechart { min-height:90px; flex:0 0 110px; padding:8px 0 20px; }
 .bar.use i { background:var(--val); opacity:.85; }
+.uwrow { display:contents; }
+.watercard .ustats { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:6px; }
+.bl.end { left:auto; right:0; }
+@media (min-width: 1400px) and (orientation: landscape) {
+  .uwrow.two { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); gap:16px; flex:none; }
+  .wrap .uwrow.two > .card { display:flex; flex-direction:column; min-width:0; }
+  .wrap .uwrow.two .chead { white-space:nowrap; }
+  .wrap .uwrow.two .ustats { gap:8px; justify-content:space-between; flex-wrap:nowrap; }
+  .wrap .uwrow.two .pstat span { font-size:13px; white-space:nowrap; } .wrap .uwrow.two .pstat b { font-size:16px; white-space:nowrap; }
+}
+.bar.water i, .wrap.glas .chart.usechart.waterchart .bar i { background:#2a9db0; opacity:.9; }
 .cmodal { width:min(480px, 92vw); } .ctext { font-size:19px; font-weight:600; line-height:1.35; margin-bottom:16px; }
 @media (max-width: 1100px) { .hgrid { grid-template-columns:repeat(2, 1fr); } }
 @media (max-width: 700px) { .hgrid { grid-template-columns:1fr; } }
