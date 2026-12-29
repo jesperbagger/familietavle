@@ -40,4 +40,6 @@ kiosk:
 
 **Pauseskærm:** sort skærm med ur, dato og den musik, der spiller. Kommer efter 10 minutter uden berøring (`screensaver: { minutes: 10 }`), og et tryk lukker den. Slås til pr. skærm i skærm-menuen eller med `?ft_saver=1` i adressen.
 
+**Natdæmpning:** `screensaver: { minutes: 5, night: { from: "22:00", to: "06:00", percent: 2 } }` lader ur, dato og musik lyse med 2 % i tidsrummet. Et tryk viser tavlen med fuld lysstyrke, indtil pauseskærmen kommer igen. Baggrundslyset ændres ikke. "Vis natskærm nu" i skærm-menuen viser den om dagen.
+
 **Skærmtastatur:** dansk tastatur (æ, ø, å) i bunden af skærmen, når man trykker i et tekstfelt (indkøb, besked til alle, musiksøgning). Slås til pr. skærm i skærm-menuen eller med `?ft_keyboard=1` i adressen (gemmes i browseren). `keyboard: true` slår det til på alle skærme, `keyboard: false` helt fra.
