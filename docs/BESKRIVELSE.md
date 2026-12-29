@@ -53,6 +53,7 @@ Integrationer, tavlen henter data fra:
 | Vejr | Met.no (time- og dagsprognose) |
 | Elpris og forbrug | Energi Data Service + Eloverblik |
 | Fjernvarme | Dansk Fjernvarme (eForsyning) |
+| Vand | Novafos water / Watts On (HACS) |
 | Biler | Officiel Škoda-integration + VW Group EU Data Act |
 | Elbillader | Zaptec (kun data) |
 | Musik | Music Assistant (Spotify + SoundCloud) på Denon HEOS-højttalere |
