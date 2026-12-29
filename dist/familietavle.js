@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.74.0";
+const FT_VERSION = "1.74.1";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -2019,12 +2019,21 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
   // v1.67: navnet på den radiostation, HEOS spiller, ellers "". HEOS kan hænge fast i den sidste station, så hvis
   // Music Assistant selv spiller (eller melder en anden kilde end HEOS), er det ikke radio.
   _saverStation(p) {
-    const h = this._st(p.radio_entity);
+    const h = this._mHeos(p);
     if (!h || h.state !== "playing" || !h.attributes.source || this._isInput(h)) return "";
     const ma = this._st(p.entity);
     const app = ma && ma !== h && ma.state === "playing" ? ma.attributes.app_id : null;
     if (app != null && h.attributes.media_source_id != null && String(app) !== String(h.attributes.media_source_id)) return "";
     return String(h.attributes.source);
+  }
+
+  // v1.74.1: gruppelederens HEOS-data kan hænge (står på "idle", mens gruppen spiller). Hele gruppen spiller det samme,
+  // så ellers bruges det første medlem, der spiller.
+  _mHeos(p) {
+    const own = this._st(p.radio_entity);
+    if (own && own.state === "playing") return own;
+    const ps = this._musicPlayers();
+    return this._mGroup(p).map((id) => this._st((ps.find((x) => x.entity === id) || {}).radio_entity)).find((x) => x && x.state === "playing") || own;
   }
 
   // Program og aktuelt nummer fra DR. HEOS' egen tekst er lange programbeskrivelser og bruges ikke.
@@ -3976,10 +3985,28 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
 
   _mRadioToggle(r) {
     const ent = r.lead.radio_entity;
-    if (!r.on) return this._mSvc("media_player", "select_source", { entity_id: ent, source: r.source });
-    const f = this._st(ent)?.attributes.supported_features || 0;
+    if (!r.on) return this._mPlayRadio(r.lead, r.source);
+    const f = this._mHeos(r.lead)?.attributes.supported_features || 0;
     this._mRadOff = { ent, source: r.source };
     return this._mSvc("media_player", f & 1 || !(f & 4096) ? "media_pause" : "media_stop", { entity_id: ent });
+  }
+
+  // v1.74.1: Music Assistant opfatter radioen som en afbrudt forbindelse og starter sin egen kø igen efter få sekunder.
+  // Derfor stoppes den først, og radioen startes, når den er stille (eller senest efter 5 sekunder).
+  async _mPlayRadio(lead, source) {
+    const busy = () => this._mGroup(lead).filter((id) => {
+      const s = this._st(id);
+      return s && ["playing", "paused", "buffering"].includes(s.state) && s.attributes.app_id === "music_assistant";
+    });
+    const stop = busy();
+    if (stop.length) {
+      const calls = stop.map((id) => this._mSvc("media_player", "media_stop", { entity_id: id }));
+      const seq = this._mSeq; // et nyere tryk på musik eller radio gælder i stedet
+      await Promise.all(calls);
+      for (const t0 = Date.now(); seq === this._mSeq && busy().length && Date.now() - t0 < 5000; ) await new Promise((r) => setTimeout(r, 100));
+      if (seq !== this._mSeq) return;
+    }
+    return this._mSvc("media_player", "select_source", { entity_id: lead.radio_entity, source });
   }
 
   _renderNowPlaying(t) {
@@ -3999,7 +4026,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const party = this._mPartyOn() ? `<button class="mini mparty" data-mparty><ha-icon icon="mdi:party-popper"></ha-icon>Party</button>` : "";
     const queue = `<button class="mini mqueue" data-mqopen><ha-icon icon="mdi:playlist-music-outline"></ha-icon>Kø</button>`;
     if (rad) {
-      const h = this._st(rad.lead.radio_entity)?.attributes || {};
+      const h = this._mHeos(rad.lead)?.attributes || {};
       const [ti, su] = this._mRadioTxt(rad);
       return `<div class="card nowcard">
       <div class="chead"><h2>${rad.on ? "Spiller nu" : "Radio på pause"}</h2><span class="sub">${esc(where)}</span>${queue}${party}</div>
@@ -4201,7 +4228,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const radioEnt = lead.radio_entity;
     const rsrc = radioEnt ? this._st(radioEnt)?.attributes.source_list || [] : [];
     const radio = (m.radio || rsrc.filter((s) => !/ - /.test(s))).map((r) => (typeof r === "string" ? { name: r, source: r } : { source: r.source || r.name, name: r.name || r.source }));
-    const cur = radioEnt ? this._st(radioEnt)?.attributes.source : null;
+    const cur = this._mRadio(t)?.source;
     if (!radioEnt || !radio.length) return "";
     const grp = this._mGroup(t).map((id) => this._musicPlayers().find((p) => p.entity === id)).filter(Boolean).map((p) => this._mName(p)).join(", ") || this._mName(lead);
     return `<div class="card radiocard" style="--rn:${Math.min(radio.length, 8)}">
@@ -5157,7 +5184,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         const src = lead.radio_entity ? this._st(lead.radio_entity)?.attributes.source_list || [] : [];
         const list = (m.radio || src.filter((s) => !/ - /.test(s))).map((r) => (typeof r === "string" ? r : r.source || r.name));
         const s = list[Number(b.getAttribute("data-mradio"))];
-        if (s && lead.radio_entity) this._mSvc("media_player", "select_source", { entity_id: lead.radio_entity, source: s });
+        if (s && lead.radio_entity) this._mPlayRadio(lead, s);
       })
     );
   }
@@ -5270,6 +5297,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
   }
 
   _mWatchOff() {
+    this._mSeq = (this._mSeq || 0) + 1;
     clearInterval(this._mWatchT);
     this._mWatchT = null;
   }
