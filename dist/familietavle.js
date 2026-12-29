@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.73.0";
+const FT_VERSION = "1.74.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -28,7 +28,7 @@ const FT_DEFAULTS = {
   chores: null, // opgaver fra Donetick: { all: "todo.all_tasks", people: { J: "todo.x_s_tasks" }, days_ahead: 7, title: "Opgaver i dag" }
   house: null, // Hjemmet-side: { title, sections: [{ title, tiles: [...] }] } – sættes i dashboardets YAML
   return_after_minutes: 3, // personside -> forside efter så mange minutter uden berøring (0 = aldrig)
-  screensaver: null, // { minutes: 10 } – sort pauseskærm med ur og musik; slås til pr. skærm i skærm-menuen
+  screensaver: null, // { minutes: 10 } – sort pauseskærm med ur og musik; slås til pr. skærm i skærm-menuen. night: { from: "00:00", to: "05:30", percent: 2 } dæmper den om natten
   people: [], // sættes i dashboardets YAML (holdes ude af den offentlige /local-fil)
   groups: [],
   presence: [], // fx [{ titles: ["Børn"], people: ["G","S"] }] – vises som status, ikke som aftale
@@ -1916,6 +1916,23 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     return Number((this._config.screensaver || {}).minutes) || 10;
   }
 
+  // v1.74: om natten lyser pauseskærmen kun med nogle få procent. Returnerer dæmpningen som CSS-opacity, ellers null.
+  // Procenten er lysmængde. Skærmens farveskala (sRGB) er ikke lineær, så 2 % lys svarer til opacity 0,15.
+  _saverNight(now) {
+    const n = (this._config.screensaver || {}).night;
+    if (!n) return null;
+    const min = (x) => {
+      const m = /^(\d{1,2})[:.](\d{2})$/.exec(String(x ?? "").trim());
+      return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+    };
+    const from = min(n.from), to = min(n.to), t = now.getHours() * 60 + now.getMinutes();
+    const nat = from <= to ? t >= from && t < to : t >= from || t < to; // forbi midnat, når "from" er senest
+    if (!this._svTest && (isNaN(from) || isNaN(to) || !nat)) return null;
+    const pct = Number(n.percent ?? 2);
+    const l = Math.min(100, Math.max(0, isNaN(pct) ? 2 : pct)) / 100;
+    return l <= 0.0031308 ? 12.92 * l : 1.055 * Math.pow(l, 1 / 2.4) - 0.055;
+  }
+
   _saverBind() {
     this._svLast = Date.now();
     if (this._svAct) return;
@@ -1961,6 +1978,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       e.stopPropagation();
       if (this._svEl !== host) return;
       this._svEl = null;
+      this._svTest = false;
       this._svLast = Date.now();
       sv.style.setProperty("--shown", getComputedStyle(sr.querySelector(".in")).opacity); // uret toner ud sammen med det sorte
       sv.classList.remove("on");
@@ -2063,6 +2081,10 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       const el = root.querySelector(q);
       if (el._h !== html) { el._h = html; el.innerHTML = html; }
     };
+    const nat = this._saverNight(now);
+    const sv = root.querySelector(".sv");
+    sv.classList.toggle("nat", nat != null);
+    sv.style.setProperty("--lys", nat ?? 1);
     set(".t", hm(now).replace(/^(\d+)\D(\d+)$/, "<span>$1</span><i>:</i><span>$2</span>"));
     // v1.66.2: udetemperaturen fra tavlens vejr-entitet efter datoen (hele grader som resten af tavlen).
     const temp = this._st(this._config.weather)?.attributes.temperature;
@@ -2288,6 +2310,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       kbFixed ? "" : btn("kb", kb ? "mdi:keyboard-off-outline" : "mdi:keyboard-outline", kb ? "Slå skærmtastatur fra" : "Slå skærmtastatur til", "Gælder kun denne skærm"),
       btn("saver", sv ? "mdi:sleep-off" : "mdi:sleep", sv ? "Slå pauseskærm fra" : "Slå pauseskærm til", `Ur og musik på sort efter ${this._saverMin()} min. Gælder kun denne skærm`),
       btn("savernow", "mdi:clock-outline", "Vis pauseskærm nu", "Tryk på skærmen for at vende tilbage"),
+      (this._config.screensaver || {}).night ? btn("savernat", "mdi:weather-night", "Vis natskærm nu", "Pauseskærmen, som den ser ud om natten") : "",
       btn("ha", "mdi:application-cog-outline", "Vis Home Assistants menuer", "Til at redigere dashboardet"),
       k.exit ? btn("exit", "mdi:exit-to-app", "Afslut kiosk", "Lukker browseren, så skrivebordet kommer frem") : "",
       k.start ? btn("start", "mdi:play-circle-outline", "Start kiosk igen", "Åbner tavlen på skærmen igen") : "",
@@ -2318,7 +2341,8 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       this._admMsg = on ? `Pauseskærmen er slået til på denne skærm (efter ${this._saverMin()} min. uden berøring).` : "Pauseskærmen er slået fra på denne skærm.";
       return this._render();
     }
-    if (act === "savernow") {
+    if (act === "savernow" || act === "savernat") {
+      this._svTest = act === "savernat";
       this._admin = false;
       this._render();
       return this._saverShow();
@@ -7672,7 +7696,7 @@ const SAVER_STYLE = `
 /* v1.68: tavlen toner langsomt til sort, og først derefter kommer uret. Ved tryk forsvinder det hurtigt igen. */
 .sv.on { opacity:1; transition:opacity 1.5s ease; }
 .sv .in { opacity:0; }
-.sv.on .in { opacity:1; transition:opacity .8s ease 1.3s; }
+.sv.on .in { opacity:var(--lys, 1); transition:opacity .8s ease 1.3s; }
 .sv:not(.on) .in { opacity:var(--shown, 0); }
 .in { position:relative; width:86vw; }
 /* Kolon står fast midt på skærmen; timer og minutter vokser udad på hver sin side. */
@@ -7688,6 +7712,8 @@ const SAVER_STYLE = `
 .s b { font-weight:500; font-size:max(20px, min(2.3vw, 4vh)); line-height:1.25; }
 .s span { font-weight:500; font-size:max(16px, min(1.5vw, 2.7vh)); line-height:1.3; opacity:.72; }
 .s small { font-weight:500; font-size:max(13px, min(1vw, 1.8vh)); opacity:.55; }
+/* Natten: alt lyser lige svagt, ellers forsvinder de små linjer. */
+.nat .d, .nat .s span, .nat .s small { opacity:1; }
 @media (prefers-reduced-motion: reduce) { .sv, .sv.on, .sv.on .in { transition:none; } }
 `;
 

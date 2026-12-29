@@ -27,6 +27,14 @@ Den sidste kommando beder om skærm-pc'ens adgangskode én gang. Nøglen kan bag
 
 Tilføj `shell_command` fra [ha-shell-commands.yaml](ha-shell-commands.yaml) i `configuration.yaml` og genstart Home Assistant.
 
+## 2b. Skru ned for baggrundslyset om natten (valgfrit)
+Kræver en skærm, der kan styres over HDMI (DDC/CI). Skærmen går ikke i dvale, så tryk virker stadig. Tider og lysstyrke rettes i `/etc/tavle-natlys.conf`.
+
+```sh
+wget -qO install-natlys.sh https://raw.githubusercontent.com/jesperbagger/familietavle/main/tools/compute-stick/install-natlys.sh && sudo sh install-natlys.sh
+```
+Fjernes igen med `sudo sh install-natlys.sh fjern`.
+
 ## 3. Kortet
 ```yaml
 kiosk:
@@ -39,5 +47,7 @@ kiosk:
 **Skjult skærm-menu:** hold fingeren på uret i 3 sekunder (`admin_hold_seconds`). Er `adult_pin` sat, skal koden tastes. Menuen har Genindlæs, Skærmtastatur til/fra, Vis Home Assistants menuer (`?disable_km`) og, når `kiosk:` er sat, Afslut kiosk, Start kiosk igen, Genstart og Sluk.
 
 **Pauseskærm:** sort skærm med ur, dato og den musik, der spiller. Kommer efter 10 minutter uden berøring (`screensaver: { minutes: 10 }`), og et tryk lukker den. Slås til pr. skærm i skærm-menuen eller med `?ft_saver=1` i adressen.
+
+**Natdæmpning:** `screensaver: { minutes: 5, night: { from: "00:00", to: "05:30", percent: 2 } }` lader ur, dato og musik lyse med 2 % i tidsrummet. Et tryk viser tavlen med fuld lysstyrke, indtil pauseskærmen kommer igen. Baggrundslyset skrues ned med `install-natlys.sh` (2b). "Vis natskærm nu" i skærm-menuen viser den om dagen.
 
 **Skærmtastatur:** dansk tastatur (æ, ø, å) i bunden af skærmen, når man trykker i et tekstfelt (indkøb, besked til alle, musiksøgning). Slås til pr. skærm i skærm-menuen eller med `?ft_keyboard=1` i adressen (gemmes i browseren). `keyboard: true` slår det til på alle skærme, `keyboard: false` helt fra.
