@@ -31,7 +31,7 @@ CONF
 
 cat > /usr/local/bin/tavle-natlys <<'SCRIPT'
 #!/bin/sh
-# tavle-natlys [nat|dag]   Uden ord bestemmer klokken. Findes $GEMT, er lyset skruet ned.
+# tavle-natlys [nat|dag]   Uden ord bestemmer klokken. $GEMT holder dagens værdi, og $GEMT.ok findes, når skærmen har bekræftet natlyset.
 . "${TAVLE_NATLYS_CONF:-/etc/tavle-natlys.conf}"
 GEMT="${TAVLE_NATLYS_GEMT:-/var/lib/tavle-natlys/dag}"
 minut() { echo "$1" | awk -F: '{ print $1 * 60 + $2 }'; }
@@ -47,17 +47,20 @@ if [ -z "$HVAD" ]; then
   elif [ "$M" -ge "$F" ] || [ "$M" -lt "$T" ]; then HVAD=nat; fi
 fi
 if [ "$HVAD" = nat ]; then
-  [ ! -f "$GEMT" ] || exit 0
-  NU="$(ddcutil getvcp 10 --brief | awk '$1 == "VCP" && $2 == "10" { print $4 }')"
+  [ ! -f "$GEMT.ok" ] || exit 0
+  # Skærmen kan være skruet ned, selv om svaret gik tabt. Derfor glemmes dagens værdi aldrig før om morgenen.
+  if [ -f "$GEMT" ]; then NU="$(cat "$GEMT")"
+  else NU="$(ddcutil getvcp 10 --brief | awk '$1 == "VCP" && $2 == "10" { print $4 }')"; fi
   case "$NU" in ''|*[!0-9]*) echo "Kan ikke læse skærmens lysstyrke. Prøver igen om 5 minutter." >&2; exit 1 ;; esac
   [ "$NU" -gt "$LYS" ] || exit 0
   mkdir -p "$(dirname "$GEMT")"; echo "$NU" > "$GEMT"
-  saet "$LYS" || { rm -f "$GEMT"; exit 1; }
+  saet "$LYS" || exit 1
+  touch "$GEMT.ok"
   echo "Nat: baggrundslys $NU -> $LYS."
 elif [ -f "$GEMT" ]; then
   D="$(cat "$GEMT")"
   saet "$D" || exit 1
-  rm -f "$GEMT"
+  rm -f "$GEMT" "$GEMT.ok"
   echo "Dag: baggrundslys $D."
 fi
 SCRIPT
