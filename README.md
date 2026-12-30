@@ -1,14 +1,64 @@
 # Familietavle
 
-**[Se hele beskrivelsen med skærmbilleder](docs/BESKRIVELSE.md)**
+Custom Lovelace-kort (`custom:familie-tavle`) til Home Assistant: en familietavle til en vægskærm med dagens aftaler pr. person, kommende dage, vejr, opgaver, indkøb, energi, musik og husets apparater. Hele tavlen er ét kort i én JavaScript-fil uden byggetrin.
+
+**[Se beskrivelsen med skærmbilleder](docs/BESKRIVELSE.md)**
 
 ![Forsiden](docs/billeder/01-forside.jpg)
 
-Custom Lovelace-kort (`custom:familie-tavle`) til Home Assistant: familiens forside med i dag pr. person, de næste 30 dage, vejr og besked til alle. Ingen eksterne afhængigheder.
+Navne og data på billederne er opfundne.
 
-- `dist/familietavle.js` – selve kortet
-- `dist/familietavle-3d.js` – 3D-test med et opdigtet hus (hentes kun fra Skærm-menuen › Test 3D på skærmen). Kilde i `tools/3d`, bygges med `npm ci && npm run build`. Indeholder three.js (MIT).
-- `dashboard.example.yaml` – eksempel på konfiguration
+## Indhold i repoet
+
+| Sti | Indhold |
+| --- | --- |
+| `dist/familietavle.js` | Selve kortet |
+| `dist/familietavle-3d.js` | 3D-test med et opdigtet hus. Hentes kun fra Skærm-menuen. Kilde i `tools/3d`, bygges med `npm ci && npm run build`. Indeholder three.js (MIT) |
+| `dashboard.example.yaml` | Eksempel på konfiguration |
+| `tools/compute-stick` | [Kiosk på en lille Linux-pc](tools/compute-stick/README.md): fuld skærm, styring fra HA, natdæmpning |
+| `tools/aula-skema` | Skoleskema og komme/gå fra Aula til HA |
+
+## Installation
+
+Kortet hentes gennem Marketplace i Home Assistant (tidligere HACS):
+
+1. Åbn *Indstillinger › Marketplace* som administrator.
+2. Vælg *Add from link*, indsæt `https://github.com/jesperbagger/familietavle`, og installér *Familietavle*.
+3. Genindlæs browseren.
+4. Opret et dashboard med én visning af typen *Panel*, og brug [dashboard.example.yaml](dashboard.example.yaml) som start.
+
+Med HACS i en ældre Home Assistant: HACS → ⋮ → Brugerdefinerede repositories → repoets URL → type *Dashboard*.
+
+Der må kun være én ressource til kortet (`/local/community/familietavle/…`). Ligger der også en ældre kopi, kan den blokere den nye version.
+
+Efter en ny version i `main` kan der gå op til 5 minutter, før GitHub udleverer den nye fil. Vent derfor lidt med at installere. Tavlen genindlæser selv, når `update.familietavle` skifter version (`update_entity` vælger en anden entitet, `auto_reload: false` slår det fra).
+
+## Hold personlige data ude af repoet
+
+Navne, kalendere og entiteter hører til i dashboardets YAML, ikke i JS-filen. Alt i `/config/www` kan hentes uden login via `/local/`, og repoet er offentligt.
+
+## Generelle indstillinger
+
+| Nøgle | Standard | Virkning |
+| --- | --- | --- |
+| `mode` | `auto` | Lyst om dagen og mørkt om aftenen. `light` og `dark` låser det |
+| `style` | glas | `glow` og `flat` giver ældre udseender |
+| `font` | | `classic` giver den tidligere skrift |
+| `soft` | til | `false` slår bløde sideskift fra |
+| `season` | til | `false` slår jule- og nytårstema fra |
+| `days_ahead` | 30 | Antal dage i listen over kommende aftaler |
+| `calendar_weeks` | 6 | Antal uger på kalendersiden |
+| `refresh_minutes` | 5 | Hvor tit kalendere hentes |
+| `return_after_minutes` | 3 | Tilbage til forsiden uden berøring. 0 = aldrig |
+| `evening_from` | 19 | Tidspunkt, hvor "I dag" bliver til "I morgen". `false` slår det fra |
+| `countdowns` | | Egne nedtællinger: `[{name, date: "ÅÅÅÅ-MM-DD", from_days: 30, emoji}]` |
+| `info` | | Aftaler uden person, der får et ikon: `[{match: "Vinduespudser", icon: "mdi:…"}]` |
+| `filtered_calendars` | | Private kalendere, hvor kun aftaler med bestemte præfikser vises: `[{entity, prefixes: [Mads]}]` |
+| `adult_pin` | | Kode til skærm-menu, belønninger og ønsker. Holder børn ude, men er ikke sikkerhed |
+
+### Vægskærm
+
+`screensaver`, `kiosk`, `keyboard` og `admin_hold_seconds` er beskrevet i [vejledningen til skærm-pc'en](tools/compute-stick/README.md). Hold på uret i 3 sekunder for at åbne skærm-menuen.
 
 ## Kalenderregler
 - Første ord i titlen i familiekalenderen afgør personen (`prefixes` pr. person). `groups` giver flere personer ét præfiks. Resten er Fælles.
@@ -16,7 +66,7 @@ Custom Lovelace-kort (`custom:familie-tavle`) til Home Assistant: familiens fors
 - `presence`: aftaler med en bestemt titel vises som hjemme-status i stedet for som aftale.
 
 ## Personsider
-- Tryk på et bogstav i højre side for at åbne personens side (egne aftaler + fælles, næste 30 dage).
+- Tryk på et bogstav i højre side for at åbne personens side (egne aftaler + fælles, de næste `days_ahead` dage).
 - Siden går tilbage til forsiden efter `return_after_minutes` uden berøring (standard 3, 0 = aldrig).
 - Åbn en bestemt side direkte med `#navn` i adressen, fx `/familie-tavle/forside#anna`.
 - Sæt `user:` på en person til personens HA-brugernavn, så åbner tavlen automatisk deres side, når de logger ind.
@@ -25,21 +75,6 @@ Custom Lovelace-kort (`custom:familie-tavle`) til Home Assistant: familiens fors
 - En knap med `popup: shopping` åbner indkøbslisten (`shopping:`, standard `todo.indkobsliste`).
 - "+ Opret" åbner kategorier (`shopping_categories`). Vælg varer eller skriv selv, og tryk "Vi mangler" eller "Jeg ønsker".
 - Ønsker gemmes på samme liste med præfikset `wish_prefix` (standard "Ønske") og vises for sig med "Køb" og "Nej tak".
-- Tallet på knappen viser, hvor mange varer der mangler.
-
-## Kalenderregler
-- Første ord i titlen i familiekalenderen afgør personen (`prefixes` pr. person). `groups` giver flere personer ét præfiks. Resten er Fælles.
-- Aftaler i en persons egen kalender (`calendar`) hører altid til personen.
-- `presence`: aftaler med en bestemt titel vises som hjemme-status i stedet for som aftale.
-
-## Personsider
-- Tryk på et bogstav i højre side for at åbne personens side (egne aftaler + fælles, næste 30 dage).
-- Siden går tilbage til forsiden efter `return_after_minutes` uden berøring (standard 3, 0 = aldrig).
-- Åbn en bestemt side direkte med `#navn` i adressen, fx `/familie-tavle/forside#anna`.
-- Sæt `user:` på en person til personens HA-brugernavn, så åbner tavlen automatisk deres side, når de logger ind.
-
-## Indkøb
-- En knap med `popup: shopping` åbner indkøbslisten (`shopping:`, standard `todo.indkobsliste`) som popup med hurtigvalg (`shopping_quick`).
 - Tallet på knappen viser, hvor mange varer der mangler.
 
 ## Kalender
@@ -53,6 +88,39 @@ En knap med `page: energy` åbner siden "Energi", sat op under `energy:`: `price
 
 ## Musik
 En knap med `page: music` åbner siden "Musik", sat op under `music:`: `config_entry_id` (Music Assistant), `players` (liste med `entity`, valgfrit `name` og `radio_entity` = HEOS-afspilleren, hvis radiostationer skal vælges som kilde), `playlist_limit` (standard 8), `playlists` (faste URI'er først) og `radio` (stationsnavne; ellers bruges kildelisten fra `radio_entity`). Siden viser hvad der spiller, styrer afspilning og lydstyrke, samler og opdeler grupper og starter playlister via `music_assistant.play_media`.
+
+### Musikkø, favoritter og Party
+
+Home Assistant kan ikke selv vise hele køen fra Music Assistant. Kortet bruger derfor `rest_command` til Music Assistants API, hvis de findes:
+
+| Kommando | Felter fra kortet | Bruges til |
+| --- | --- | --- |
+| `ma_koe` | `queue_id`, `offset`, `limit` | Vise køen (`player_queues/items`) |
+| `ma_koe_flyt` | `queue_id`, `queue_item_id`, `pos_shift` | Flytte et nummer (`player_queues/move_item`) |
+| `ma_koe_slet` | `queue_id`, `queue_item_id` | Fjerne et nummer (`player_queues/delete_item`) |
+| `ma_koe_spil` | `queue_id`, `index` | Spille et nummer nu (`player_queues/play_index`) |
+| `ma_favoritter` | | Læse favoritter |
+| `ma_favorit_til` / `ma_favorit_fra` | `uri` / `item_id` | Sætte og fjerne hjerte |
+| `ma_party_url` / `ma_party_til_fra` | / `til` | Gæsteadgang med QR-kode |
+
+```yaml
+rest_command:
+  ma_koe:
+    url: http://<ha-ip>:8095/api
+    method: POST
+    headers:
+      authorization: !secret ma_token      # "Bearer <nøgle>"
+    content_type: "application/json; charset=utf-8"
+    payload: >
+      {"message_id": "1", "command": "player_queues/items",
+       "args": {"queue_id": "{{ queue_id }}", "limit": {{ limit }}, "offset": {{ offset }}}}
+```
+
+Nøglen laves i Music Assistant under *Settings › Profile › Security*. Se [API-vejledningen](https://www.music-assistant.io/api/) og `http://<ha-ip>:8095/api-docs` på din egen server. Uden kommandoerne virker siden stadig, men viser kun det næste nummer.
+
+`wifi: {ssid, password}` viser en QR-kode til gæstenetværket på Party-siden. Skriv ikke koden direkte i YAML: peg på hjælpere (`input_text.…`). `party_corner: false` skjuler QR-hjørnet på Musik.
+
+Sangtekster hentes af browseren fra lrclib.net (titel og kunstner sendes), og programnavne fra DR's uofficielle radio-API.
 
 ## Tjek ind
 `checkin:` med `tasks` (id, name, icon, points, evt. `people: [S]`), `week_goal`, `goal_text` og `people` pr. nøgle med `points` (en `counter`) og `done` (en `input_text`, max 255, gemmer dagens afkrydsninger som `ÅÅÅÅ-MM-DD|id,id`). Personsiden viser en Tjek ind-knap (én gang om dagen, `checkin_points` point, standard 1, med dage i træk; slå fra med `daily_checkin: false`) og opgaverne. `done` gemmer `dato|opgaver|stribe|sidste tjek ind|klokkeslæt`. Et tryk giver point, og et tryk mere fortryder. Ugens point (fra mandag, beregnet ud fra tællerens historik) vises på personsiden og som stjerne ved navnet på forsiden.
@@ -73,9 +141,9 @@ Tryk på vejr-kortet for at åbne en underside med "føles som" (beregnet vindaf
 `birthdays: [{name, key, date: "ÅÅÅÅ-MM-DD"}]` giver et banner med flag og alder på dagen, og "X fylder N" i listen over kommende dage. Fødselsdagskalenderen virker stadig ved siden af.
 
 ## Arbejde
-`work: {people: {<key>: {match: ["vagt"]}}, days: 7}` finder aftaler for personen, hvis titel indeholder et af ordene (fx "KT Dagvagt 6:45-19"), og viser en uge med dag-, aften- og nattevagter. Vagterne skjules i "Næste 30 dage" (`hide_in_lists: false` viser dem).
+`work: {people: {<key>: {match: ["vagt"]}}, days: 7}` finder aftaler for personen, hvis titel indeholder et af ordene (fx "Line Dagvagt 7-15"), og viser en uge med dag-, aften- og nattevagter. Vagterne skjules i listen over kommende dage (`hide_in_lists: false` viser dem).
 
-Vagter uden præfiks i titlen (fx "Dagvagt 6:45-19") regnes som den persons, hvis `match` passer, når kun én person passer. Slå det fra med `claim: false`.
+Vagter uden præfiks i titlen (fx "Dagvagt 7-15") regnes som den persons, hvis `match` passer, når kun én person passer. Slå det fra med `claim: false`.
 
 ## Tjek ind i 6 trin og belønninger
 Tryk "Tjek ind" på en personside, så åbner en guide: 1) humør (kan springes over eller skjules), 2) dagens besked ("Set"), 3) dagens aftaler og opgaver ("Set" / "Kan ikke i dag"), 4) dagens citat + quiz på gårsdagens (`quiz_points`, standard 1), 5) pligter, 6) færdig med point, stribe og sparegris. `checkin.wizard: false` giver den gamle ét-tryks tjek ind. Forsiden viser, hvem der har tjekket ind, humør (hvis ikke skjult) og antal "kan ikke i dag".
@@ -89,7 +157,7 @@ Kræver en server med [Aula-huskeliste](https://github.com/jesperbagger/aula-hus
 curl -fsSL https://raw.githubusercontent.com/jesperbagger/familietavle/main/tools/aula-skema/install.sh | sudo bash
 ```
 
-Scriptet spørger om HA-adressen og et langtidsholdbart adgangstoken (gemmes kun på serveren) og sender løbende denne og næste uges timer til HA som `sensor.skoleskema_<navn>`. I kortet: `school: {people: {<key>: sensor.skoleskema_<navn>}, hide: ["PÆ2"]}`. Personsiden viser de næste tre skoledage, og forsiden viser "Skole 8.00–13.30".
+Scriptet spørger om HA-adressen og et langtidsholdbart adgangstoken (gemmes kun på serveren) og sender løbende denne og næste uges timer til HA som `sensor.skoleskema_<navn>`. I kortet: `school: {people: {<key>: sensor.skoleskema_<navn>}, hide: ["Pause"]}`. Personsiden viser de næste tre skoledage, og forsiden viser "Skole 8.00–13.30".
 
 ### Komme/gå
 Samme script sender også dagens komme/gå-status som `sensor.kommegaa_<navn>` (Kommet, Gået, Syg, Fri …, med tjek ind-/ud-tid og planlagt hentetid). Hvilke børn styres af `KOMMEGAA_BOERN` i `/etc/aula-skema/skema.env` (samme format som `SKEMA_BOERN`). Opdateres hvert 10. minut mellem 6 og 18, ellers hver time. I kortet: `kommegaa: {<key>: sensor.kommegaa_<navn>}`. Vises kun på barnets egen side, øverst i "Mine aftaler i dag".
@@ -103,8 +171,6 @@ Opgaver fra Donetick har en "Klaret"-knap i månedslisterne, når de forfalder i
 ## Affald
 `waste:` med `days_before` og `types` (name, icon, color, dates som "ÅÅÅÅ-MM-DD"). Tømninger vises i kalendersiden og øverst på forsiden fra `days_before` dage før. `image:` (fx en data-URL) bruges i stedet for ikonet, hvis den er sat.
 
-## Installation (HACS)
-HACS → ⋮ → Brugerdefinerede repositories → tilføj repoets URL som type *Dashboard* → installér *Familietavle*.
+## Licens
 
-## Bemærk
-Alt i `/config/www` kan hentes uden login via `/local/`. Derfor står navne og kalendere i dashboardets YAML, ikke i JS-filen.
+[MIT](LICENSE). `dist/familietavle-3d.js` indeholder three.js, som også er MIT-licenseret.
