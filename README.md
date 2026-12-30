@@ -50,7 +50,7 @@ Navne, kalendere og entiteter hører til i dashboardets YAML, ikke i JS-filen. A
 | `calendar_weeks` | 6 | Antal uger på kalendersiden |
 | `refresh_minutes` | 5 | Hvor tit kalendere hentes |
 | `return_after_minutes` | 3 | Tilbage til forsiden uden berøring. 0 = aldrig |
-| `phone` | til | Eget layout på skærme op til 600 px. `false` giver det gamle. Personen findes ud fra den person i Home Assistant, som brugeren er koblet til (fornavn = `people[].name`), ellers `people[].user`. `owner: M` på en bil vælger, hvis bil der vises |
+| `phone` | til | Eget layout på skærme op til 600 px. Toppen viser vejret nu som en tegning (sol, skyer, regn, sne, måne) ud fra `weather`. `false` giver det gamle. Personen findes ud fra den person i Home Assistant, som brugeren er koblet til (fornavn = `people[].name`), ellers `people[].user`. `owner: M` på en bil vælger, hvis bil der vises |
 | `evening_from` | 19 | Tidspunkt, hvor "I dag" bliver til "I morgen". `false` slår det fra |
 | `countdowns` | | Egne nedtællinger: `[{name, date: "ÅÅÅÅ-MM-DD", from_days: 30, emoji}]` |
 | `info` | | Aftaler uden person, der får et ikon: `[{match: "Vinduespudser", icon: "mdi:…"}]` |

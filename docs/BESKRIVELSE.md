@@ -139,7 +139,7 @@ Indkøbsliste med et katalog på 357 varer i 15 kategorier og søgning. "Vi mang
 - **Personfarver** går igen i prikker, knapper, ✓-bokse og personsider.
 - **Sæson:** juletema 1.–27. december og nytårstema 28. december–1. januar med nedtælling. Sneen er statisk og dæmpet.
 - **Ældre udseender:** `style: "glow"` og `style: "flat"`.
-- **Mobil:** op til 600 px har tavlen egen forside (næste aftale for den, der er logget ind, resten af dagen, elpris, opvask, bil, affald), fast menu og musiklinje nederst samt en indkøbsliste til afkrydsning i butikken. Afkrydsninger uden dækning gemmes på telefonen og sendes senere.
+- **Mobil:** op til 600 px har tavlen egen forside (næste aftale for den, der er logget ind, resten af dagen, elpris, opvask, bil, affald), fast menu og musiklinje nederst samt en indkøbsliste til afkrydsning i butikken. Afkrydsninger uden dækning gemmes på telefonen og sendes senere. Himlen øverst på forsiden følger vejret og døgnet, og alle sider på telefonen har samme rolige udseende med ensfarvede kort og én fremhævningsfarve.
 
 <img src="billeder/11-mobil-forside.jpg" alt="Forside, musik og indkøb på mobil" width="900">
 
