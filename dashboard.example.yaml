@@ -43,6 +43,7 @@ views:
           file: media-source://media_source/local/husmodel.png   # privat fil i Home Assistants medier
           people: { A: person.anna, B: person.bo }
           robot_room: sensor.robot_nuvaerende_rum
+          car_trackers: [null, person.bo]   # valgfri: bil nr. 2 har ingen egen placering og følger telefonen
         house:                # siden bag knappen med page: house
           title: Hjemmet
           sections:

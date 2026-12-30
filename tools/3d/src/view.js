@@ -65,7 +65,7 @@ export const parseHouse = readModel;
 
 // opt: { model, quality: "hoej" | "mellem", onPick(id), onDrag(bool), onFail(tekst) }
 export function openHouse(box, opt) {
-  const { model } = opt, { meta } = model, high = opt.quality === "hoej";
+  const { model } = opt, { meta } = model, biler = meta.biler || [meta.bil], high = opt.quality === "hoej";
   const canvas = document.createElement("canvas");
   canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none";
   box.appendChild(canvas);
@@ -79,7 +79,7 @@ export function openHouse(box, opt) {
   const ctl = new OrbitControls(cam, canvas);
   ctl.maxPolarAngle = 1.47; ctl.screenSpacePanning = false; ctl.rotateSpeed = 0.8;
   const tex = { glow: glowTex(), cone: coneTex(), curtain: curtainTex(), screen: screenTex() }, pins = {}, groups = {}, extra = {}, disp = [];
-  let S = { el: 30, az: 180, weather: "", month: 6, on: {}, color: {}, marks: [], car: false, robot: null, sel: null };
+  let S = { el: 30, az: 180, weather: "", month: 6, on: {}, color: {}, marks: [], cars: [], robot: null, sel: null };
   let view = null, dead = false, dirty = true, raf = 0, prev = 0, clock = 0, sky = null, wx = null, near = [], wxView = "", robotAt = null, shadowKey = "", token = 0, W = 1, H = 1;
 
   /* ---- visninger ---- */
@@ -108,7 +108,7 @@ export function openHouse(box, opt) {
     }
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(meta.kaede.p.flat(), 3));
     put(new THREE.Points(g, new THREE.PointsMaterial({ map: tex.glow, color: "#ffd48a", size: 0.34, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })), meta.kaede.id, { k: 1, dark: 0.4 });
-    const b = groups[meta.bil.gruppe]; b.position.set(...meta.bil.p); b.rotation.z = meta.bil.haeld;
+    for (const c of biler) { groups[c.gruppe].position.set(...c.p); groups[c.gruppe].rotation.z = c.haeld; }
   }
 
   function setView(v) {
@@ -158,7 +158,7 @@ export function openHouse(box, opt) {
       if (x.k) { const f = x.k * (x.dark ? 1 - x.dark * 0.9 * sky.day : 1); x.o.material.opacity = f * (x.tint ? 0.55 + 0.45 * (S.level?.[x.id] ?? 1) : 1); x.o.material.transparent = true; }
       if (x.tint) x.o.material.color.set(S.color[x.id] || "#ffd9a0");
     }
-    if (groups.ude) { const b = groups[meta.bil.gruppe]; if (b.visible !== !!S.car) { b.visible = !!S.car; shade(); } }
+    if (groups.ude) biler.forEach((c, i) => { const b = groups[c.gruppe]; if (b.visible !== !!S.cars[i]) { b.visible = !!S.cars[i]; shade(); } });
     robot(force); marks(); weather(inside); dirty = true;
   }
   const shade = () => { renderer.shadowMap.needsUpdate = true; dirty = true; };
