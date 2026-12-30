@@ -94,7 +94,7 @@ export function openHouse(box, opt) {
   const ctl = new OrbitControls(cam, canvas);
   ctl.maxPolarAngle = 1.47; ctl.screenSpacePanning = false; ctl.rotateSpeed = 0.8;
   const tex = { glow: glowTex(), cone: coneTex(), curtain: curtainTex(), wash: washTex(), screen: screenTex() }, pins = {}, groups = {}, extra = {}, disp = [];
-  let S = { klipper: "", el: 30, az: 180, weather: "", month: 6, on: {}, color: {}, marks: [], cars: [], robot: null, sel: null };
+  let S = { klipper: "", slots: {}, cable: -1, el: 30, az: 180, weather: "", month: 6, on: {}, color: {}, marks: [], cars: [], robot: null, sel: null };
   let view = null, dead = false, dirty = true, raf = 0, prev = 0, clock = 0, sky = null, wx = null, near = [], wxView = "", robotAt = null, shadowKey = "", token = 0, W = 1, H = 1;
 
   /* ---- visninger ---- */
@@ -155,7 +155,7 @@ export function openHouse(box, opt) {
     }
     const l = c.l || 4.5, b = blob(l * 1.22, 2.7, cut); b.visible = false; g.add(b);
     const lys = [-0.66, 0.66].map((z) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glow, color: "#fff3d6", blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false })); s.position.set(-l / 2 - 0.06, 0.68, z); s.scale.setScalar(1.1); s.layers.set(1); s.userData.lys = 1; s.visible = false; g.add(s); return s; });
-    drives[i] = { c, g, b, lys, l, s: 0, to: 0, t: 1, from: 0 }; pose(drives[i]);
+    c = { ...c }; drives[i] = { c, g, b, lys, l, s: 0, to: 0, t: 1, from: 0 }; pose(drives[i]);
   }
   const high2 = (x) => { let i = 0; while (i < KX.length - 2 && x > KX[i + 1][0]) i++; const [a, b] = KX[i], [c, d] = KX[i + 1]; return b + (d - b) * clamp((x - a) / (c - a), 0, 1); };
   function pose(D) { // s = meter kørt væk fra pladsen
@@ -167,6 +167,12 @@ export function openHouse(box, opt) {
     for (const w of c.hjul || []) groups[w.gruppe].rotation.z = s / w.r;
   }
   function park(D, home) { Object.assign(D, { s: 0, to: home ? 0 : 1, t: 1 }); pose(D); D.g.visible = home; D.b.visible = false; for (const l of D.lys) l.visible = false; lane(D.g, 0, true); D.b.layers.set(1); shade(); }
+  function cable() { // kablet sidder i bilen, når den holder stille på pladsen; ellers hænger det på væggen
+    const L = meta.lader; if (!L || !groups.ude) return; let used = false;
+    const show = (n, on) => { const g = groups[n]; if (g && g.visible !== on) { g.visible = on; shade(); } };
+    L.biler.forEach((b, i) => { const D = drives[i], on = S.cable === i && !!D && D.t >= 1 && D.g.visible; used ||= on; if (b?.gruppe) show(b.gruppe, on); });
+    show(L.gruppe, !used);
+  }
   const gone = (D) => D.c.p[0] + D.l / 2 - EDGE + FADE; // så langt skal den køre for at være helt ude over kanten
   function drive(D, home) {
     const L = gone(D); if (D.t >= 1) D.s = home ? L : 0;
@@ -179,7 +185,7 @@ export function openHouse(box, opt) {
       if (D.t >= 1) continue;
       D.t = Math.min(1, D.t + dt / D.sec); const t = D.t;
       D.s = D.from + (D.to - D.from) * (D.to ? t * t * (1.6 - 0.6 * t) : 1 - (1 - t) ** 2 * (1 + 0.6 * t)); // ud: tager fart på. Ind: bremser blødt op
-      pose(D); on = true; if (D.t >= 1) park(D, !D.to);
+      pose(D); on = true; if (D.t >= 1) { park(D, !D.to); cable(); }
     }
     return on;
   }
@@ -283,10 +289,12 @@ export function openHouse(box, opt) {
       if (x.tint) x.o.material.color.set(S.color[x.id] || x.farve || "#ffd9a0"); if (x.hvid) x.o.material.color.lerp(WHITE, x.hvid);
     }
     if (groups.ude) drives.forEach((D, i) => {
+      const spot = S.slots?.[i], P = spot != null && D.c.plads?.[spot]; // bilen med kablet i holder ved laderen
+      if (P && D.spot !== spot) { D.spot = spot; Object.assign(D.c, P); pose(D); shade(); }
       const home = !!S.cars[i], was = D.t < 1 ? !D.to : D.g.visible; if (!force && home === was) return;
       if (force || view !== "ude" || canvas.style.visibility) park(D, home); else drive(D, home);
     });
-    mower(force); robot(force); marks(); weather(inside); dirty = true;
+    cable(); mower(force); robot(force); marks(); weather(inside); dirty = true;
   }
   const shade = () => { renderer.shadowMap.needsUpdate = true; dirty = true; };
 

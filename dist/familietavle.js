@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.83.0";
+const FT_VERSION = "1.85.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -1092,6 +1092,11 @@ class Familietavle extends HTMLElement {
     return !["flat", "glow"].includes(this._config.style);
   }
 
+  // v1.82: de rolige flader (telefon og den store vægskærm) deler farver og enkle søjler.
+  _calm() {
+    return this._fon() || (this._glas() && this._vid());
+  }
+
   _vid() {
     return matchMedia("(min-width: 1400px) and (orientation: landscape)").matches;
   }
@@ -1251,6 +1256,8 @@ class Familietavle extends HTMLElement {
     if (!st) return [];
     const hide = ((this._config.school || {}).hide || []).map((x) => String(x).toLowerCase());
     const d = ymd(day);
+    // Aula sender skemaet uændret i ferierne. school.free: ["2026-12-23/2027-01-03", "2027-06-05"], begge dage med.
+    if (((this._config.school || {}).free || []).some((x) => { const [f, t] = String(x).split("/"); return d >= f.trim() && d <= (t || f).trim(); })) return [];
     const slots = [];
     for (const l of st.attributes.lessons || []) {
       if (l.d !== d || hide.includes(String(l.t).toLowerCase())) continue;
@@ -1589,7 +1596,7 @@ class Familietavle extends HTMLElement {
     return html;
   }
 
-  _renderWeather() {
+  _renderWeather(sky) {
     const s = this._hass && this._hass.states[this._config.weather];
     if (!s) return `<div class="empty">Vejret er ikke tilgængeligt.</div>`;
     const a = s.attributes;
@@ -1602,8 +1609,9 @@ class Familietavle extends HTMLElement {
     }
     const days = (this._forecast || []).slice(1, 4);
     const today = (this._forecast || [])[0];
+    const art = sky ? skyArt(s.state, this._dark()) : "";
     return `<div class="wrow"><div class="wnow">
-        <ha-icon class="wicon" icon="${WEATHER_ICON[s.state] || "mdi:weather-cloudy"}"></ha-icon>
+        ${art ? `<span class="wart">${art}</span>` : `<ha-icon class="wicon" icon="${WEATHER_ICON[s.state] || "mdi:weather-cloudy"}"></ha-icon>`}
         <div class="wtemp">${a.temperature != null ? Math.round(a.temperature) : "–"}°</div>
         <div class="wdesc">
           <div class="wtxt">${esc(WEATHER_TEXT[s.state] || s.state)}</div>
@@ -2512,7 +2520,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const c = this._h3Cfg();
     if (!c || this._page !== "house3d") return [];
     const m = this._h3?.model?.meta;
-    return [...(m ? m.enheder.map((e) => e.id) : []), ...Object.values(c.people || {}), c.robot_room, ...this._h3Cars().map((x) => x.at), ...this._musicPlayers().map((p) => p.radio_entity), ...this._houseEntities()].filter(Boolean);
+    return [...(m ? m.enheder.map((e) => e.id) : []), ...Object.values(c.people || {}), c.robot_room, ...this._h3Cars().map((x) => x.at), ...(m?.lader ? [m.lader.id, ...m.lader.biler.map((x) => x?.id)] : []), ...this._musicPlayers().map((p) => p.radio_entity), ...this._houseEntities()].filter(Boolean);
   }
 
   // Bilerne i samme rækkefølge som i modellen. En bil uden egen placering kan følge en telefon: model3d.car_trackers.
@@ -2668,7 +2676,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
 
   // Bilens position er ofte ukendt et øjeblik. Den bliver derfor stående, som den stod sidst, til den med sikkerhed er kørt.
   _h3CarStates() {
-    return this._h3Cars().map(({ c, i, id, at }) => {
+    const list = this._h3Cars().map(({ c, i, id, at }) => {
       const s = this._st(at)?.state, known = s && !["unknown", "unavailable"].includes(s), key = "ft_h3car:" + at;
       let home = known ? s === "home" : null;
       try {
@@ -2678,6 +2686,32 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       const soc = this._num(c.battery), ch = this._isCharging(c);
       return { c, i, id, home: !!home, soc, charging: ch, name: c.name || "Bilen", text: [home ? (known ? "Hjemme" : "Hjemme, sidst set") : "Ude", soc != null ? `${soc} %` : "", ch ? "lader" : ""].filter(Boolean).join(" · ") };
     });
+    const k = list.find((x) => x.i === this._h3Cable(list));
+    if (k && !k.charging) k.text += " · kabel i";
+    return list;
+  }
+
+  // Hvilken bil sidder ladekablet i? Laderen siger, at der er en bil; bilernes egne data siger hvilken. -1 = ingen.
+  _h3Cable(cars) {
+    const L = this._h3?.model?.meta.lader;
+    if (!L) return -1;
+    const val = (id) => { const v = this._st(id)?.state; return !v || ["unknown", "unavailable"].includes(v) ? null : v; };
+    const box = val(L.id), home = cars.filter((k) => k.home);
+    if (box != null && !box.startsWith("connected")) return -1;
+    const has = home.find((k) => { const b = L.biler[k.i], v = b && val(b.id); return v != null && (b.til ? b.til.includes(v) : !b.fra.includes(v)); });
+    return has ? has.i : box != null && home.length === 1 ? home[0].i : -1;
+  }
+
+  // Pladserne i indkørslen: 0 = til højre ved laderen, 1 = til venstre. Bilen med kablet i holder til højre. En bil beholder sin plads, til den kører.
+  _h3Slots(cars, cable) {
+    let old = {};
+    try { old = JSON.parse(localStorage.getItem("ft_h3slots")) || {}; } catch (e) {}
+    const slot = {}, home = cars.filter((k) => k.home);
+    for (const k of home) if (old[k.i] === 0 || old[k.i] === 1) slot[k.i] = old[k.i];
+    if (cable >= 0) for (const k of home) slot[k.i] = k.i === cable ? 0 : 1;
+    for (const k of home) if (slot[k.i] == null) { const want = Math.min(k.i, 1); slot[k.i] = home.some((o) => o !== k && slot[o.i] === want) ? 1 - want : want; }
+    try { localStorage.setItem("ft_h3slots", JSON.stringify(slot)); } catch (e) {}
+    return slot;
   }
 
   // Er en bil kommet eller kørt inden for et kvarter, siden siden sidst var åben her, vises turen, når huset åbnes.
@@ -2712,12 +2746,13 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     }
     this._h3People().filter((p) => p.home).forEach((p, i) => marks.push({ id: p.id, text: p.key, color: p.color, on: true, view: "ude", p: meta.personer, dx: i * 1.05 }));
     const biler = meta.biler || [meta.bil], cars = [];
-    for (const k of this._h3CarStates()) {
+    const states = this._h3CarStates(), cable = this._h3Cable(states), slots = this._h3Slots(states, cable);
+    for (const k of states) {
       if (!biler[k.i]) continue;
       cars[k.i] = h.before?.[k.i] ?? k.home;
-      if (k.home) marks.push({ id: k.id, type: "bil", color: "#1f8f63", on: k.charging, view: "ude", p: biler[k.i].maerke });
+      if (k.home) marks.push({ id: k.id, type: "bil", color: "#1f8f63", on: k.charging, view: "ude", p: biler[k.i].plads?.[slots[k.i]]?.maerke || biler[k.i].maerke });
     }
-    h.api.update({ el: sun.elevation ?? 30, az: sun.azimuth ?? 180, weather: this._st(this._config.weather)?.state || "", month: new Date().getMonth() + 1, on, color, level, marks, cars, robot, klipper, sel: h.sel });
+    h.api.update({ el: sun.elevation ?? 30, az: sun.azimuth ?? 180, weather: this._st(this._config.weather)?.state || "", month: new Date().getMonth() + 1, on, color, level, marks, cars, slots, cable, robot, klipper, sel: h.sel });
   }
 
   _h3Weather() {
@@ -2832,7 +2867,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         if (!evs.length) continue;
         const isToday = sameDay(day, today);
         days += `<div class="cday ${isToday ? "today" : ""}">
-          <div class="cdl">${DAY_SHORT[day.getDay()]} ${day.getDate()}.${isToday ? `<small>${this._fon() ? "I dag" : "I DAG"}</small>` : ""}</div>
+          <div class="cdl">${DAY_SHORT[day.getDay()]} ${day.getDate()}.${isToday ? `<small>${this._calm() ? "I dag" : "I DAG"}</small>` : ""}</div>
           <div class="cevs">${evs
             .map((e) => {
               if (e.kind === "waste") return `<div class="cev waste"><span class="ct">Tømning</span><span class="cn">${this._wasteIcon(e, 18)}${esc(e.title)}</span><span class="cb"></span></div>`;
@@ -3033,6 +3068,12 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     return `hsl(${Math.round(125 * (1 - t))} 62% 46%)`;
   }
 
+  // v1.82: på vægskærmen er kun de billigste og de dyreste timer farvede.
+  _priceBand(p, lo, hi) {
+    const t = hi > lo ? (p - lo) / (hi - lo) : 0.5;
+    return t < 0.24 ? " lo" : t > 0.76 ? " hi" : "";
+  }
+
   // Vandrette linjer ved hver hele krone (uden tal).
   _kLines(hi) {
     if (!(hi > 1)) return "";
@@ -3053,7 +3094,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const prices = rows.map((r) => r.p);
     const lo = Math.min(...prices), hi = Math.max(...prices);
     const cur = Number(a.current_price ?? st.state) + this._extra();
-    const fon = this._fon();
+    const fon = this._fon(), calm = this._calm();
     const fut = rows.filter((r, i) => i >= nowIdx);
     const cheapest = fut.length ? fut.reduce((m, r) => (r.p < m.p ? r : m)) : null;
     const dayLbl = (d) => (sameDay(d, now) ? "" : "i morgen ");
@@ -3065,7 +3106,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         const sel = this._pSel === r.t.getTime();
         const edge = i < 3 ? "l" : i > rows.length - 4 ? "r" : "";
         const tag = sel ? `<span class="seltag ${edge}">kl. ${pad(r.t.getHours())}${r.t.getMinutes() ? `.${pad(r.t.getMinutes())}` : ""} · <b>${this._kr(r.p)} kr.</b></span>` : i === nowIdx ? '<span class="nowtag">Nu</span>' : "";
-        return `<div class="bar ${i < nowIdx ? "past" : ""} ${i === nowIdx ? "now" : ""} ${sel ? "sel" : ""}${fon && r === cheapest ? " best" : ""}" data-pbar="${r.t.getTime()}" role="button" tabindex="0" aria-label="${DAY_LONG[r.t.getDay()]} kl. ${hm(r.t)}: ${this._kr(r.p)} kr." title="${hm(r.t)} ${this._kr(r.p)} kr."><i style="height:${h}%${fon ? "" : `;background:${this._priceColor(r.p, lo, hi)}`}"></i>${tag}${lbl}</div>`;
+        return `<div class="bar ${i < nowIdx ? "past" : ""} ${i === nowIdx ? "now" : ""} ${sel ? "sel" : ""}${fon ? (r === cheapest ? " best" : "") : calm ? this._priceBand(r.p, lo, hi) : ""}" data-pbar="${r.t.getTime()}" role="button" tabindex="0" aria-label="${DAY_LONG[r.t.getDay()]} kl. ${hm(r.t)}: ${this._kr(r.p)} kr." title="${hm(r.t)} ${this._kr(r.p)} kr."><i style="height:${h}%${calm ? "" : `;background:${this._priceColor(r.p, lo, hi)}`}"></i>${tag}${lbl}</div>`;
       })
       .join("");
     const mm = (m) => (m && m.price != null ? `${this._kr(Number(m.price) + this._extra())} <small>kl. ${pad(new Date(m.hour).getHours())}</small>` : "–");
@@ -3075,7 +3116,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     return `<div class="card grow pricecard">
       <div class="chead"><h2>Elpris</h2><span class="sub">kr./kWh inkl. tariffer og afgifter${this._extra() ? " samt tillæg" : ""}</span></div>
       <div class="ptop">
-        <div class="prnow"><span class="eyebrow">Pris nu</span><div class="pbig" style="color:${this._priceColor(cur, lo, hi)}">${this._kr(cur)}<small>kr.</small></div></div>
+        <div class="prnow"><span class="eyebrow">Pris nu</span><div class="pbig"${calm ? "" : ` style="color:${this._priceColor(cur, lo, hi)}"`}>${this._kr(cur)}<small>kr.</small></div></div>
         <div class="pstats">
           <div class="pstat"><span>I dag lav / høj</span><b>${mm(a.today_min)} / ${mm(a.today_max)}</b></div>
           ${tomorrow}
@@ -3101,10 +3142,11 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const cur = Number(a.current_price ?? st.state) + this._extra();
     const fut = rows.filter((r, i) => i >= nowIdx);
     const cheap = fut.length ? fut.reduce((m, r) => (r.p < m.p ? r : m)) : null;
-    const bars = rows.map((r, i) => `<div class="bar ${i < nowIdx ? "past" : ""} ${i === nowIdx ? "now" : ""}"><i style="height:${Math.max(4, (r.p / hi) * 100)}%;background:${this._priceColor(r.p, lo, hi)}"></i></div>`).join("");
+    const calm = this._calm();
+    const bars = rows.map((r, i) => `<div class="bar ${i < nowIdx ? "past" : ""} ${i === nowIdx ? "now" : ""}${calm ? this._priceBand(r.p, lo, hi) : ""}"><i style="height:${Math.max(4, (r.p / hi) * 100)}%${calm ? "" : `;background:${this._priceColor(r.p, lo, hi)}`}"></i></div>`).join("");
     return `<button class="card mini-price" data-page="energy">
       <div class="chead"><h2>Elpris</h2></div>
-      <div class="mp-row"><div class="pbig sm" style="color:${this._priceColor(cur, lo, hi)}">${this._kr(cur)}<small>kr./kWh</small></div>
+      <div class="mp-row"><div class="pbig sm"${calm ? "" : ` style="color:${this._priceColor(cur, lo, hi)}"`}>${this._kr(cur)}<small>kr./kWh</small></div>
       ${cheap ? `<div class="mp-cheap">Billigst resten af dagen<b>kl. ${hm(cheap.t)} · ${this._kr(cheap.p)} kr.</b></div>` : ""}</div>
       <div class="chart minichart">${this._kLines(hi)}${bars}</div>
     </button>`;
@@ -4774,7 +4816,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         .join("");
       out += `<g class="ymg ${m === cur ? "cur" : ""} ${m === sel ? "sel" : ""}" data-ymonth="${m}" role="button" tabindex="0" aria-label="${cap(MONTHS[m])}: ${n} opgaver">
         <path d="${seg(R0, R1, a0, a1)}" class="yseg ${m % 2 ? "alt" : ""}"/>
-        <text x="${lx}" y="${ly}" class="ymon" text-anchor="middle" dominant-baseline="middle">${fon ? cap(MONTHS[m].slice(0, 3)) : MONTHS[m].slice(0, 3).toUpperCase()}</text>
+        <text x="${lx}" y="${ly}" class="ymon" text-anchor="middle" dominant-baseline="middle">${this._calm() ? cap(MONTHS[m].slice(0, 3)) : MONTHS[m].slice(0, 3).toUpperCase()}</text>
         ${txt}
       </g>`;
     }
@@ -6209,7 +6251,11 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const art = skyArt(wx, this._dark());
     const next = `<div class="fhero ${art ? "art" : ""}"><div class="card fnext" data-opencal role="button" tabindex="0"><span>${me ? "Næste for dig" : "Næste aftale"}</span>${nx ? `<b>${esc(this._plainTitle(nx))}${nxToday ? ` kl. ${hm(nx.start)}` : ""}</b><span id="fnrel">%REL%</span>` : `<b>Ingen aftaler</b><span>de næste 7 dage</span>`}</div>${art ? `<button class="fart" data-openweather aria-label="Vejret: ${esc(WEATHER_TEXT[wx] || wx)}">${art}</button>` : ""}</div>`;
     const eve = this._config.evening_from !== false && now.getHours() >= Number(this._config.evening_from ?? 19);
-    const list = (rows, max) => rows.slice(0, max).map((r) => this._fonRow(r)).join("") + (rows.length > max ? `<button class="frow fmore" data-opencal><span class="fn">${rows.length - max} mere i kalenderen</span><ha-icon icon="mdi:chevron-right"></ha-icon></button>` : "");
+    // Er skærmen lav, står resten som "3 mere" i overskriften i stedet for på sin egen linje.
+    const tight = this._fonMax || 0;
+    const cut = (n) => (tight ? Math.min(n, tight) : n);
+    const list = (rows, max) => rows.slice(0, cut(max)).map((r) => this._fonRow(r)).join("") + (rows.length > max && !tight ? `<button class="frow fmore" data-opencal><span class="fn">${rows.length - max} mere i kalenderen</span><ha-icon icon="mdi:chevron-right"></ha-icon></button>` : "");
+    const head = (t, rows, max) => `<div class="fhd"><h2>${t}</h2>${tight && rows.length > cut(max) ? `<button data-opencal aria-label="${rows.length - cut(max)} mere i kalenderen">${rows.length - cut(max)} mere<ha-icon icon="mdi:chevron-right"></ha-icon></button>` : ""}</div>`;
     const rest = this._fonRows(today, now, nxToday ? nx : null);
     // Dagens opgaver: mine og dem, ingen har taget.
     const c = this._chCfg();
@@ -6224,8 +6270,8 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const tHtml = tasks.slice(0, 2).map(tRow).join("") + tMore;
     const both = eve || !rest.length;
     const morgen = both ? this._fonRows(tom, now, nx && !nxToday ? nx : null) : [];
-    const cToday = rest.length || tHtml ? `<div class="card flist"><h2>${rest.length ? "Resten af dagen" : "Opgaver i dag"}</h2>${list(rest, 4)}${tHtml}</div>` : "";
-    const cTom = both ? `<div class="card flist"><h2>I morgen</h2>${morgen.length ? list(morgen, rest.length || tHtml ? 3 : 5) : `<div class="frow"><span class="fn fdim">Ingen aftaler</span></div>`}</div>` : "";
+    const cToday = rest.length || tHtml ? `<div class="card flist">${head(rest.length ? "Resten af dagen" : "Opgaver i dag", rest, 4)}${list(rest, 4)}${tHtml}</div>` : "";
+    const cTom = both ? `<div class="card flist">${head("I morgen", morgen, rest.length || tHtml ? 3 : 5)}${morgen.length ? list(morgen, rest.length || tHtml ? 3 : 5) : `<div class="frow"><span class="fn fdim">Ingen aftaler</span></div>`}</div>` : "";
     return { nx, html: next + cToday + cTom };
   }
 
@@ -6247,10 +6293,11 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       const day = map(a.raw_today);
       const step = day.length > 1 ? day[1].t - day[0].t : 3600000;
       let fut = day.filter((r) => +r.t + step > +now), pre = "billigst kl. ";
+      const hk = (t) => (t.getMinutes() ? hm(t) : String(t.getHours()));
       if (fut.length < 2 && a.tomorrow_valid) { fut = map(a.raw_tomorrow); pre = "i morgen billigst kl. "; }
       const best = fut.length ? fut.reduce((m, r) => (r.p < m.p ? r : m)) : null;
       const cur = Number(a.current_price ?? pst.state) + this._extra();
-      out.push(this._fonTile({ icon: "mdi:lightning-bolt", page: "energy", big: Number.isFinite(cur) ? `${this._kr(cur)} kr.` : "–", small: !best ? "elpris nu" : best.t <= now ? "billigst lige nu" : pre + hm(best.t) }));
+      out.push(this._fonTile({ icon: "mdi:lightning-bolt", page: "energy", big: Number.isFinite(cur) ? `${this._kr(cur)} kr.` : "–", small: !best ? "elpris nu" : best.t <= now ? "billigst lige nu" : pre + hk(best.t) }));
     }
     const d = this._fonDish();
     if (d) out.push(this._fonDishTile(d));
@@ -6297,11 +6344,40 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     return this._fonTile({ icon, cls: s === "run" || s === "finished" ? "on" : ["unavailable", "unknown"].includes(s) ? "off" : "", big, small, attr: `data-more="${esc(t.state)}"` });
   }
 
+  _greySky() {
+    return /cloudy|rain|pouring|snow|hail|fog|lightning/.test(String((this._st(this._config.weather) || {}).state).replace("partlycloudy", ""));
+  }
+
   _fonHome(now) {
+    this._fonMax = 0;
+    const main = this._fonMain(now);
+    const grey = this._greySky();
+    return `<i class="fsky ${grey ? "grey" : ""}" aria-hidden="true">${this._dark() && !grey ? skyStars(390, 300) : ""}</i>${this._fonHead(now)}${main}`;
+  }
+
+  _fonMain(now) {
     const c = this._fonCards(now);
     this._fonSig = c.html;
-    const grey = /cloudy|rain|pouring|snow|hail|fog|lightning/.test(String((this._st(this._config.weather) || {}).state).replace("partlycloudy", ""));
-    return `<i class="fsky ${grey ? "grey" : ""}" aria-hidden="true">${this._dark() && !grey ? skyStars(390, 300) : ""}</i>${this._fonHead(now)}<main class="fmain">${this._msgText() ? this._renderMessage(true) : ""}${c.html.replace("%REL%", c.nx ? this._fonRel(c.nx.start, now) : "")}${this._fonTiles(now)}</main>`;
+    return `<main class="fmain">${this._msgText() ? this._renderMessage(true) : ""}${c.html.replace("%REL%", c.nx ? this._fonRel(c.nx.start, now) : "")}${this._fonTiles(now)}</main>`;
+  }
+
+  // Forsiden skal kunne ses uden at rulle: først strammes luften, så vises færre aftaler ("3 mere i kalenderen").
+  // Kører lige efter tegningen og før knapperne kobles til, så intet hopper.
+  _fonFit(now) {
+    const root = this.shadowRoot, wrap = root.querySelector(".wrap"), pr = root.querySelector(".fsafe");
+    if (!wrap) return;
+    if (pr) wrap.style.setProperty("--ftop", Math.max(0, pr.offsetHeight - Math.max(0, this.getBoundingClientRect().top + window.scrollY)) + "px");
+    const main = root.querySelector(".fmain"), bar = root.querySelector(".fmp") || root.querySelector(".fnav");
+    if (this._page || !main || !bar) return;
+    const over = () => root.querySelector(".fmain").getBoundingClientRect().bottom + window.scrollY > bar.getBoundingClientRect().top - (wrap.classList.contains("ftight") ? 8 : 16);
+    if (!over()) return;
+    wrap.classList.add("ftight");
+    for (this._fonMax = 5; this._fonMax > 2 && over(); ) {
+      this._fonMax--;
+      root.querySelector(".fmain").outerHTML = this._fonMain(now);
+    }
+    if (this._fonMax === 5) this._fonMax = 0;
+    if (over()) wrap.classList.add("ftight2");
   }
 
   // Hvert 15. sekund: ret "om 2 timer", og tegn kun om, når en aftale er slut, eller musikken har skiftet uden besked.
@@ -6739,7 +6815,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">Kalender</h1>`
       : pageP
       ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Hjem</button>
-         <div class="date">${fon ? `<h1 class="ptitle">${esc(pageP.name)}</h1>` : `<span class="hello" style="color:${pageP.color}">Hej ${esc(pageP.name)}!</span>`}<span>${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]} · uge ${isoWeek(now)}</span></div>`
+         <div class="date">${fon ? `<h1 class="ptitle">${esc(pageP.name)}</h1>` : `<span class="hello" style="color:${pageP.color}">${vid ? esc(pageP.name) : `Hej ${esc(pageP.name)}!`}</span>`}<span>${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]} · uge ${isoWeek(now)}</span></div>`
       : `<div id="clock" class="clock">${hm(now).replace(".", ":")}</div>
          <div class="date">${cap(DAY_LONG[now.getDay()])} ${now.getDate()}. ${MONTHS[now.getMonth()]}<span>uge ${isoWeek(now)} · ${now.getFullYear()}</span></div>`;
     const headerRight = is3d || (isHouse && this._h3Cfg()) ? `<div class="hright h3right">${is3d ? this._h3Weather() : `<button class="back h3open" data-page="house3d"><ha-icon icon="mdi:cube-outline"></ha-icon>Se huset i 3D</button>`}<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div></div>` : isSub ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : isCal ? `<div class="pills">${cal.pills}</div>` : pageP ? `<div class="hright">${this._renderCiHead(pageP.key)}<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div></div>` : `<div class="tquick">${this._carChip()}</div>`;
@@ -6803,17 +6879,18 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const samePage = this._renderedPage === (this._page || null);
     const winY = window.scrollY;
 
-    if (glas && !fon) {
-      const art = glasArt(this._mood(now), vid && !this._page);
+    if (glas && !fon && !vid) {
+      const art = glasArt(this._mood(now), false);
       for (const [k, v] of [["--glb", art.gl], ["--sky", art.sky]]) if (v && this.style.getPropertyValue(k) !== v) this.style.setProperty(k, v);
     }
+    const grey = vid && this._greySky();
     const fonBar = fon ? (this._fonBarHtml = this._fonBar()) : "";
     this.shadowRoot.innerHTML = `
-      <style>${fon ? fonStyle() : glas ? (vid ? GLAS_BASE : STYLE) + GLAS_STYLE : STYLE}</style>
-      <div ${this._kbVisible ? `style="--kbh:${this._kbH || 330}px" ` : ""}class="wrap ${this._kbVisible ? "kbopen" : ""} ${dark ? "dark" : "light"} ${this._config.font === "classic" ? "classic" : ""} ${this._config.style === "flat" ? "" : "glow"} ${glas ? `glas ${this._mood(now).replace("morgen", "dag morgen")}${vid ? " vid" : ""}${fon ? " fon" + (fonBar ? " fmus" : "") : ""} p-${pageP ? "person" : this._page || "home"}` : ""} ${!isCal && !isSub && !pageP ? this._season(now) : ""}">
+      <style>${fon ? fonStyle() : vid ? vidStyle() : glas ? STYLE + GLAS_STYLE : STYLE}</style>
+      <div ${this._kbVisible ? `style="--kbh:${this._kbH || 330}px" ` : ""}class="wrap ${this._kbVisible ? "kbopen" : ""} ${dark ? "dark" : "light"} ${this._config.font === "classic" ? "classic" : ""} ${this._config.style === "flat" ? "" : "glow"} ${glas ? `glas ${this._mood(now).replace("morgen", "dag morgen")}${vid ? ` vid${grey ? " grey" : ""}` : ""}${fon ? " fon" + (fonBar ? " fmus" : "") : ""} p-${pageP ? "person" : this._page || "home"}` : ""} ${!isCal && !isSub && !pageP ? this._season(now) : ""}">
         ${fonOwn ? (!this._page ? this._fonHome(now) : this._page === "shop" ? this._fonShop() : this._fonMore()) : `<header class="${!isCal && !isSub && !pageP ? "top" : ""}"${pageP ? ` style="--pc:${pageP.color}"` : ""}>
-          ${headerLeft}
-          ${vid && !isCal && !isSub && !pageP ? `<div class="hw" data-openweather role="button" tabindex="0" aria-label="Åbn vejret">${this._renderWeather()}</div><div class="bannerrow">${this._countdowns(now)}${wasteB}</div>` : isCal || isSub ? "" : pageP ? (vid && banner.includes("bquote") ? "" : banner) : `<div class="bannerrow">${banner}${this._countdowns(now)}${wasteB}</div>`}
+          ${vid && dark && !grey && !isCal && !isSub && !pageP ? skyStars(1500, 44) : ""}${headerLeft}
+          ${vid && !isCal && !isSub && !pageP ? `<div class="hw" data-openweather role="button" tabindex="0" aria-label="Åbn vejret">${this._renderWeather(glas)}</div><div class="bannerrow">${this._countdowns(now)}${wasteB}</div>` : isCal || isSub ? "" : pageP ? (vid && banner.includes("bquote") ? "" : banner) : `<div class="bannerrow">${banner}${this._countdowns(now)}${wasteB}</div>`}
           ${headerRight}
         </header>
         <main class="${isCal ? "calmain" : isHouse ? "housemain" : is3d ? "h3main" : isEnergy ? "energymain" : isMusic ? "musicmain" : isYear ? "yearmain" : isWeather ? "weathermain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
@@ -6829,6 +6906,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         ${this._admin ? this._renderAdmin() : ""}
         ${this._confirm ? this._renderConfirm() : ""}
       </div>`;
+    if (fon) this._fonFit(now);
 
     this.shadowRoot.querySelectorAll("[data-person]").forEach((b) =>
       b.addEventListener("click", () => {
@@ -8589,11 +8667,6 @@ main.h3main { grid-template-columns:minmax(0,1fr) 340px; }
   --gl:var(--glb, linear-gradient(135deg,rgba(190,225,255,.21) 0,rgba(170,210,250,.08) 34%,rgba(170,210,250,.04) 62%,rgba(180,215,250,.12) 100%)); --rim:rgba(185,220,250,.34);
   --in:inset 0 1.5px 0 rgba(215,235,255,.42),inset 1.5px 0 0 rgba(200,228,255,.2); --drop:0 6px 16px rgba(0,0,0,.24);
   background:var(--sky, linear-gradient(180deg,#12304a 0,#0f2235 40%,#081320 100%)); }
-/* himlen på forsiden: bakkerne er én lille SVG på 180 px; farverne bagved (--sky) er det færdige billede fra glasArt */
-.wrap.glas.vid.p-home.dag { background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1536 180' preserveAspectRatio='none'><linearGradient id='f' x2='0' y1='160' y2='180' gradientUnits='userSpaceOnUse'><stop stop-color='%23eef4f8'/><stop offset='1' stop-color='%23eef4f8' stop-opacity='0'/></linearGradient><path d='M0 128C130 104 250 112 380 126S640 146 800 122 1080 92 1240 108s210 24 296 12V160H0Z' fill='%23b9cfe2'/><path d='M0 158C180 138 330 160 520 156S820 134 1010 150s350 20 526-8V160H0Z' fill='%23cfdfec'/><path d='M0 150C260 136 480 158 760 148s520-10 776 4V180H0Z' fill='url(%23f)'/></svg>") center top/100% 180px no-repeat,var(--sky, var(--solid)); }
-.wrap.glas.vid.p-home.morgen { background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1536 180' preserveAspectRatio='none'><linearGradient id='f' x2='0' y1='160' y2='180' gradientUnits='userSpaceOnUse'><stop stop-color='%23f7ebe6'/><stop offset='1' stop-color='%23f7ebe6' stop-opacity='0'/></linearGradient><path d='M0 128C130 104 250 112 380 126S640 146 800 122 1080 92 1240 108s210 24 296 12V160H0Z' fill='%23d9b9cf'/><path d='M0 158C180 138 330 160 520 156S820 134 1010 150s350 20 526-8V160H0Z' fill='%23ecc9c8'/><path d='M0 150C260 136 480 158 760 148s520-10 776 4V180H0Z' fill='url(%23f)'/></svg>") center top/100% 180px no-repeat,var(--sky, var(--solid)); }
-.wrap.glas.vid.p-home.aften { background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1536 180' preserveAspectRatio='none'><linearGradient id='f' x2='0' y1='160' y2='180' gradientUnits='userSpaceOnUse'><stop stop-color='%2326304f'/><stop offset='1' stop-color='%2326304f' stop-opacity='0'/></linearGradient><path d='M0 128C130 104 250 112 380 126S640 146 800 122 1080 92 1240 108s210 24 296 12V160H0Z' fill='%235b4a6e'/><path d='M0 158C180 138 330 160 520 156S820 134 1010 150s350 20 526-8V160H0Z' fill='%233a3a60'/><path d='M0 150C260 136 480 158 760 148s520-10 776 4V180H0Z' fill='url(%23f)'/></svg>") center top/100% 180px no-repeat,var(--sky, var(--solid)); }
-.wrap.glas.vid.p-home.nat { background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1536 180' preserveAspectRatio='none'><linearGradient id='f' x2='0' y1='160' y2='180' gradientUnits='userSpaceOnUse'><stop stop-color='%230f2235'/><stop offset='1' stop-color='%230f2235' stop-opacity='0'/></linearGradient><path d='M0 128C130 104 250 112 380 126S640 146 800 122 1080 92 1240 108s210 24 296 12V160H0Z' fill='%2316304a'/><path d='M0 158C180 138 330 160 520 156S820 134 1010 150s350 20 526-8V160H0Z' fill='%2311263c'/><path d='M0 150C260 136 480 158 760 148s520-10 776 4V180H0Z' fill='url(%23f)'/></svg>") center top/100% 180px no-repeat,var(--sky, var(--solid)); }
 
 /* glasflader */
 .wrap.glas .card, .wrap.glas .cweek, .wrap.glas .hsec { background:var(--gl); border:1px solid var(--rim); border-radius:24px; box-shadow:var(--in),var(--drop); }
@@ -8744,6 +8817,48 @@ const GLAS_BASE = STYLE.replace(/([^{}]*)\{([^{}]*)\}/g, (all, sel, body) =>
         .replace(/(font(?:-size)?:[^;]*?)(\d+(?:\.\d+)?)px/g, (x, a, n) => `${a}${glasSize(Number(n))}px`)
         .replace(/text-transform:uppercase/g, "text-transform:none")}}`);
 
+/* v1.82: den store vægskærm følger telefonens rolige stil: himmel kun øverst, ensfarvede kort, vægt 400/500 og én accent.
+   Ingen gennemsigtige kort, skygger, sløring eller animation, så en lille kiosk-pc har mindst muligt at tegne. */
+let vidCss = "";
+const vidStyle = () => (vidCss = vidCss || (GLAS_BASE + GLAS_STYLE).replace(/(font(?:-weight)?:\s*)[6-9]\d\d\b/g, "$1500") + VID_STYLE);
+const VID_STYLE = `
+.wrap.glas.vid { --h2:36px; --h3:22px; --in:0 0 #0000; --drop:0 0 #0000; --shadow:none; --gl:var(--card); --rim:var(--hair); --solid:var(--card); --card2:var(--card); --r:16px; --ri:10px; }
+.wrap.glas.vid.dag { --page:#f4f5f6; --card:#fff; --soft:#f1f2f4; --text:#191a1c; --muted:#4d5055; --hair:rgba(25,26,28,.1); --val:#1f5f9e; --on:#fff; --accent:#a86a08; --accentbg:#f8efdc; --good:#1c7a45; --bad:#b42f2c; --sk1:#a9cdea; --sk2:#cfe2f0; --veil:rgba(255,255,255,.6); --b0:#c3c7cc; --blo:#4c9c70; --bhi:#c2574f; }
+.wrap.glas.vid.aften, .wrap.glas.vid.nat { --page:#131416; --card:#1c1d20; --soft:#27282c; --text:#ededed; --muted:#a6a7ac; --hair:rgba(237,237,237,.11); --val:#8ab8e6; --on:#131416; --accent:#e3b35a; --accentbg:#2e2920; --good:#6cc795; --bad:#f0928a; --sk1:#1b2c47; --sk2:#1a2536; --veil:rgba(28,29,32,.6); --b0:#5b5d64; --blo:#5fae84; --bhi:#c9675f; }
+.wrap.glas.vid.dag.grey { --sk1:#b7c6d2; --sk2:#d5dde3; } .wrap.glas.vid.dark.grey { --sk1:#232a34; --sk2:#1d2229; }
+.wrap.glas.vid { background:linear-gradient(180deg, var(--sk1), var(--page) 160px) var(--page); }
+.wrap.glas.vid.p-home { background:linear-gradient(180deg, var(--sk1), var(--sk2) 150px, var(--page) 330px) var(--page); }
+/* solopgang og solnedgang (75 minutter hver) farver hele siden; ved gråvejr bliver himlen grå */
+.wrap.glas.vid.morgen:not(.grey) { --card:#fffcf8; --soft:#f6f0ea; --hair:rgba(70,40,25,.12); --page:#f3dcd3; background:linear-gradient(180deg,#9db9e0 0,#d3c5dc 55px,#f6cdbd 110px,#fbdcb4 170px,#f7e3d2 420px,#f3dcd3 100%) var(--page); }
+.wrap.glas.vid.aften:not(.grey) { --card:#251f2b; --soft:#322a38; --hair:rgba(255,225,205,.13); --veil:rgba(37,31,43,.62); --page:#1c1827; background:linear-gradient(180deg,#232b54 0,#4b3a69 50px,#8a4766 100px,#b55a4a 150px,#74404f 300px,#33233a 620px,#1c1827 100%) var(--page); }
+.wrap.glas.vid.aften:not(.grey) header { --muted:#e8dbe0; }
+.wrap.vid :is(b, strong, h1, h2, h3) { font-weight:500; }
+/* flader */
+.wrap.glas.vid .card, .wrap.glas.vid .cweek, .wrap.glas.vid .hsec, .wrap.glas.vid .dock, .wrap.glas.vid .modal { border-radius:var(--r); }
+.wrap.glas.vid .cweek.now { border:2px solid var(--val); }
+.wrap.glas.vid .tile, .wrap.glas.vid .spk, .wrap.glas.vid .estat, .wrap.glas.vid .htile { background:var(--soft); border-color:transparent; border-radius:12px; box-shadow:none; }
+.wrap.glas.vid .hico, .wrap.glas.vid .chico { background:none; border:0; box-shadow:none; }
+.wrap.glas.vid .back, .wrap.glas.vid header .pill:not(.on), .wrap.glas.vid header.top .qchip-top, .wrap.glas.vid header.top .wchip { background:var(--veil); border:0; border-radius:12px; }
+.wrap.glas.vid .hbtn { border-radius:var(--ri); } .wrap.glas.vid .hbtn.go { background:var(--val); border-color:var(--val); color:var(--on); }
+.wrap.glas.vid .circle { border-radius:16px; box-shadow:none; }
+.wrap.glas.vid .dbtn { border-radius:12px; } .wrap.glas.vid .dbtn.on, .wrap.glas.vid .dbtn.on:hover { background:var(--soft); color:var(--val); } .wrap.glas.vid .dbtn.on ha-icon { color:var(--val); }
+/* toppen */
+.wrap.vid header.top .clock { font-weight:500; letter-spacing:-.02em; }
+.wrap.vid header.top > *:not(.skystars) { position:relative; }
+.wrap.vid .skystars { position:absolute; left:0; top:-12px; width:100%; height:44px; pointer-events:none; }
+.wrap.vid .wart { flex:none; width:92px; height:78px; margin:-8px 0; } .skyart { display:block; width:100%; height:100%; }
+.wrap.glas.vid .hello { color:var(--text) !important; }
+/* i dag */
+.wrap.glas.vid.p-home .card.msg { background:none; border:0; padding:4px 0 8px; min-height:44px; } .wrap.glas.vid .msg ha-icon { color:var(--muted); }
+.wrap.vid .prow .pitems { display:flex; flex-direction:column; align-items:flex-start; gap:2px; }
+.wrap.glas.vid .card h2 { color:var(--text) !important; }
+.wrap.glas.vid.p-person .card.msg { background:var(--soft); border-color:transparent; }
+.wrap.vid .pitems > *, .wrap.vid .pitems b, .wrap.vid .utitle, .wrap.vid .chname, .wrap.vid .chname b { font-weight:400; }
+/* elpris */
+.wrap.glas.vid :is(.pchart, .minichart) .bar i { background:var(--b0); } .wrap.glas.vid :is(.pchart, .minichart) .bar.lo i { background:var(--blo); } .wrap.glas.vid :is(.pchart, .minichart) .bar.hi i { background:var(--bhi); }
+.wrap.glas.vid .chart.usechart .bar i, .wrap.glas.vid .chart.usechart.waterchart .bar i { background:color-mix(in srgb, var(--val) 60%, var(--card)); opacity:1; }
+`;
+
 // v1.66: pauseskærmens eget udseende (ligger i sin egen shadow-DOM over hele siden).
 const SAVER_STYLE = `
 :host { all:initial; }
@@ -8840,7 +8955,8 @@ const FON_STYLE = `
 .wrap.fon .flist h2 { margin:0; font-size:16px; }
 .wrap.fon .frow, .wrap.fon .fsrow, .wrap.fon .fswh { border-radius:0; }
 .frow { width:100%; min-height:48px; display:flex; align-items:center; gap:12px; padding:0; border:0; border-top:1px solid var(--hair); background:none; color:var(--text); font-size:16px; text-align:left; cursor:pointer; --mdc-icon-size:24px; }
-.flist > .frow:first-child, h2 + .frow { border-top:0; }
+.flist > .frow:first-child, .fhd + .frow { border-top:0; }
+.fhd { display:flex; align-items:center; justify-content:space-between; } .fhd button { display:flex; align-items:center; gap:4px; min-height:44px; margin:-12px -8px -12px 0; padding:0 0 0 16px; border:0; background:none; color:var(--val); font-size:14px; --mdc-icon-size:20px; }
 .ft { flex:0 0 48px; color:var(--muted); font-variant-numeric:tabular-nums; }
 .ft ha-icon { color:var(--muted); }
 .fn { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -8900,6 +9016,12 @@ const FON_STYLE = `
 .wrap.fon .radios { display:flex; flex-wrap:wrap; gap:8px; } .wrap.fon .radio { min-height:44px; padding:0 12px; width:auto; border-radius:var(--ri); background:none; --mdc-icon-size:20px; } .wrap.fon .radio:not(.on) ha-icon { color:var(--muted); }
 .wrap.fon .radio.on { background:var(--val); border-color:var(--val); color:var(--on); }
 .fwide { width:100%; min-height:52px; margin-top:16px; border-radius:var(--ri); border:1px solid var(--hair); background:var(--card); color:var(--text); font-size:16px; font-weight:500; }
+/* forsiden på en lav skærm (se _fonFit) */
+.wrap.fon.ftight { gap:8px; } .wrap.fon.ftight main.fmain { gap:8px; } .wrap.fon.ftight { padding-bottom:calc(var(--fnavh) + 8px); } .wrap.fon.ftight.fmus { padding-bottom:calc(var(--fnavh) + 72px); }
+.wrap.fon.ftight header.fhead { min-height:52px; } .ftight .fhero { min-height:100px; } .wrap.glas.fon.ftight .fnext { padding-top:4px; padding-bottom:8px; } .ftight .fart { top:0; width:116px; height:98px; } .ftight .fhero.art .fnext { padding-right:120px !important; } .ftight .fnext b { -webkit-line-clamp:2; }
+.ftight2 .fnext > span:first-child { display:none; } .wrap.fon.ftight2 .fhero { min-height:84px; } .ftight2 .fart { top:-8px; } .wrap.glas.fon.ftight2 .ftile { min-height:56px; padding-top:4px; padding-bottom:4px; }
+.wrap.glas.fon.ftight .flist { padding:8px 16px 0; } .ftight .frow { min-height:44px; } .wrap.glas.fon.ftight .ftile { min-height:60px; padding:8px 12px; }
+@media (max-width: 380px) { .wrap.glas.fon .ftile { padding-left:10px; padding-right:8px; gap:8px; } }
 /* mere */
 .fpeople { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
 .wrap.glas.fon .fpeople .card { display:flex; flex-direction:row; align-items:center; gap:12px; min-height:60px; padding:8px 12px; color:var(--text); font-size:16px; } .wrap.fon .fpeople .badge { width:32px; height:32px; font-size:14px; } .fpeople b { min-width:0; overflow:hidden; text-overflow:ellipsis; }
@@ -8956,6 +9078,9 @@ const FON_STYLE = `
 .wrap.fon .batbar { height:8px; border-radius:4px; } .wrap.fon .batbar i { background:var(--good); border-radius:4px; } .wrap.fon .batbar b { width:2px; height:16px; top:-4px; }
 .wrap.fon .facts, .wrap.fon .wfacts { gap:0 16px; margin-top:12px; } .wrap.glas.fon :is(.fact, .wfact) { background:none; border:0; border-top:1px solid var(--hair); border-radius:0; padding:12px 0; gap:0 12px; align-items:center; } .wrap.fon :is(.fact, .wfact) ha-icon { --mdc-icon-size:24px; } .wrap.fon :is(.fact, .wfact) span { font-size:14px; } .wrap.fon :is(.fact, .wfact) b { font-size:16px; }
 /* musik */
+.wrap.glas.fon .mini.mparty { background:var(--val); border-color:var(--val); color:var(--on); } .wrap.glas.fon .mtbtn.pri { background:var(--val); border-color:var(--val); color:var(--on); }
+.wrap.fon .nowcard .chead h2 { flex:1; } .wrap.fon .nowcard .chead .sub { flex:1 0 100%; order:3; white-space:normal; }
+.wrap.glas.fon .spkmaster { background:none; border:0; border-bottom:1px solid var(--hair); border-radius:0; box-shadow:none; padding:4px 0 12px; margin:0; }
 .wrap.glas.fon .spk { background:none; border:0; border-top:1px solid var(--hair); border-radius:0; padding:12px 0; box-shadow:none; } .wrap.fon .spkgrid { gap:0; } .wrap.fon .spkgrid > .spk:first-child { border-top:0; }
 .wrap.glas.fon .mctl { width:44px; height:44px; flex-basis:44px; border:0; border-radius:50%; --mdc-icon-size:24px; } .wrap.glas.fon .mctl.mplay { width:56px; height:56px; flex-basis:56px; background:var(--text); color:var(--card); --mdc-icon-size:28px; }
 .wrap.fon .plimg, .wrap.fon .cover { border-radius:var(--ri) !important; box-shadow:none; border:0; background:var(--soft); color:var(--muted); } .wrap.fon .plsrc { width:20px; height:20px; box-shadow:none; --mdc-icon-size:14px; }
