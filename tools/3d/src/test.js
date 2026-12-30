@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { buildHouse } from "./house.js";
+import { LOAD, makeHeavy } from "./heavy.js";
 import { makeWeather } from "./weather.js";
 
 const GOAL = 30;
@@ -10,9 +11,11 @@ const PROFILES = [
   { id: "mellem", name: "Mellem", sub: "75 % opløsning, skygger", scale: 0.75, shadows: true, aa: false },
   { id: "lav", name: "Lav", sub: "50 % opløsning, ingen skygger", scale: 0.5, shadows: false, aa: false },
 ];
-const VIEWS = { out: "Udefra", f0: "Stueetage", f1: "1. sal" };
+const n0 = (x) => x.toLocaleString("da-DK");
+const VIEWS = { out: "Udefra", f0: "Stueetage", f1: "1. sal", t1: "Møbleret", t1n: "Møbleret tæt på", t2: "Ekstra tung" };
 const WEATHER = { clear: "Klart", rain: "Regn", snow: "Sne" };
-const RUNS = [["out", "clear"], ["out", "rain"], ["out", "snow"], ["f0", "rain"], ["f1", "rain"]];
+// 1. sal med regn er samme måling som i v1.75 (sammenligning); resten er den tunge, opdigtede etage.
+const RUNS = [["f1", "rain"], ["t1", "clear"], ["t1", "rain"], ["t1n", "clear"], ["t2", "clear"]];
 const WARM = 1500, MEASURE = 6000, IDLE = 4 * 60000;
 
 const CSS = `
@@ -31,7 +34,7 @@ button[aria-pressed=true], button.go { background: #fff; color: #14202c; font-we
 .res h2 { margin: 0 0 4px; font-size: 24px; } .res p { margin: 0 0 14px; color: #d5dee7; } table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; margin-bottom: 14px; } th, td { text-align: right; padding: 7px 6px; border-top: 1px solid rgba(255, 255, 255, .16); } th { font-weight: 500; color: #c6d2de; border: 0; } th:first-child, td:first-child { text-align: left; }
 .low { color: #ffb4a4; } .ok { color: #9be8b8; } .meta { font-size: 15px; color: #c6d2de; overflow-wrap: anywhere; } .acts { display: flex; gap: 8px; margin-top: 16px; }
 [hidden] { display: none !important; }
-@media (max-width: 700px) { .head { max-width: 36%; padding: 10px 12px; } .head small { display: none; } .head b { font-size: 16px; } .fps { min-width: 0; padding: 8px 12px; } .fps b { font-size: 22px; } .bar { gap: 6px; padding: 8px; max-width: none; width: auto; left: 16px; right: 16px; transform: none; } button { padding: 0 11px; } }
+@media (max-width: 700px) { .g { flex-wrap: wrap; justify-content: center; } .head { max-width: 36%; padding: 10px 12px; } .head small { display: none; } .head b { font-size: 16px; } .fps { min-width: 0; padding: 8px 12px; } .fps b { font-size: 22px; } .bar { gap: 6px; padding: 8px; max-width: none; width: auto; left: 16px; right: 16px; transform: none; } button { padding: 0 11px; } }
 `;
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -68,13 +71,13 @@ export function open3dTest({ version = "", onClose } = {}) {
     sun.position.set(-10, 20, 24); sun.target.position.set(6, 0, 4.5);
     sun.castShadow = prof.shadows; sun.shadow.mapSize.set(1024, 1024); sun.shadow.normalBias = 0.06;
     Object.assign(sun.shadow.camera, { left: -19, right: 19, top: 17, bottom: -17, near: 1, far: 60 });
-    const house = buildHouse(prof.shadows), wx = makeWeather();
-    scene.add(hemi, sun, sun.target, house.root, wx.rain, wx.snow);
+    const house = buildHouse(prof.shadows), heavy = makeHeavy(prof.shadows), wx = makeWeather();
+    scene.add(hemi, sun, sun.target, house.root, heavy.root, wx.rain, wx.snow);
     const ctl = new OrbitControls(cam, canvas);
-    ctl.enablePan = false; ctl.minDistance = 9; ctl.maxDistance = 60; ctl.maxPolarAngle = 1.45;
+    ctl.enablePan = false; ctl.minDistance = 5; ctl.maxDistance = 60; ctl.maxPolarAngle = 1.45;
     ctl.addEventListener("change", () => (dirty = true));
     canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); if (R && R.canvas === canvas) fail("Skærmens grafik løb tør for hukommelse eller genstartede under testen."); });
-    R = { prof, canvas, renderer, scene, cam, hemi, sun, house, wx, ctl };
+    R = { prof, canvas, renderer, scene, cam, hemi, sun, house, heavy, wx, ctl };
     size();
     camera();
     apply();
@@ -102,7 +105,7 @@ export function open3dTest({ version = "", onClose } = {}) {
   function camera() {
     const inside = S.view !== "out";
     R.ctl.target.set(6, inside ? 0 : 1.6, inside ? 4.2 : 4.6);
-    R.cam.position.set(...(inside ? [8.5, 17, 15.5] : [-13, 13, 28]));
+    R.cam.position.set(...(S.view === "t1n" ? [8, 5, 11.2] : inside ? [8.5, 17, 15.5] : [-13, 13, 28]));
     R.ctl.update();
   }
 
@@ -110,8 +113,8 @@ export function open3dTest({ version = "", onClose } = {}) {
     for (const [k, v] of Object.entries(S)) sr.querySelectorAll(`[data-${k}]`).forEach((b) => b.setAttribute("aria-pressed", String(b.getAttribute(`data-${k}`) === String(v))));
     $(".t").className = `t${S.night ? " night" : S.w !== "clear" ? " dull" : ""}`;
     if (!R) return;
-    const { house, wx, hemi, sun } = R, inside = S.view !== "out", wet = S.w !== "clear";
-    house.groups.out.visible = !inside; house.groups.f0.visible = S.view === "f0"; house.groups.f1.visible = S.view === "f1";
+    const { house, heavy, wx, hemi, sun } = R, inside = S.view !== "out", wet = S.w !== "clear";
+    house.groups.out.visible = !inside; house.groups.f0.visible = S.view === "f0"; house.groups.f1.visible = S.view === "f1"; heavy.show(S.view);
     house.setSnow(S.w === "snow");
     wx.rain.visible = S.w === "rain"; wx.snow.visible = S.w === "snow";
     wx.u.inside.value = inside ? 1 : 0; wx.u.dim.value = S.night ? 0.6 : 1;
@@ -136,6 +139,7 @@ export function open3dTest({ version = "", onClose } = {}) {
     if (test) { R.ctl.autoRotate = true; R.ctl.autoRotateSpeed = 6; R.ctl.update(dt / 1000); }
     if (moving || dirty) {
       dirty = false;
+      if (S.view[0] === "t" && R.heavy.follow(R.cam.position)) R.renderer.shadowMap.needsUpdate = true;
       try { R.renderer.render(R.scene, R.cam); } catch (e) { return fail(`3D kunne ikke tegnes: ${e.message}`); }
       frames.push(now);
       while (frames.length && now - frames[0] > 1000) frames.shift();
@@ -187,7 +191,7 @@ export function open3dTest({ version = "", onClose } = {}) {
     try { const g = R.renderer.getContext(), x = g.getExtension("WEBGL_debug_renderer_info"); return g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER); } catch (e) { return "ukendt"; }
   }
   function finish() {
-    const { rows, p } = test, info = R.renderer.info.render, name = gpu();
+    const { rows, p } = test, name = gpu();
     stopTest();
     const mine = rows.filter((r) => r.p === p), pass = mine.every((r) => r.avg >= GOAL), P = PROFILES[p];
     const soft = /swiftshader|llvmpipe|softpipe|software/i.test(name);
@@ -196,7 +200,7 @@ export function open3dTest({ version = "", onClose } = {}) {
     show(`<h2>${pass ? `Bestået på ${P.name.toLowerCase()} kvalitet` : "Ikke bestået"}</h2>
       <p>${pass ? `Mindst ${GOAL} billeder pr. sekund i alle fem visninger (${P.sub}).` : `Under ${GOAL} billeder pr. sekund, selv på laveste kvalitet.`}${soft ? " Browseren bruger ikke grafikchippen, så tallene er for lave." : ""}</p>
       <table><tr><th>Visning</th>${PROFILES.slice(0, p + 1).map((q) => `<th>${q.name}</th>`).join("")}<th>Langsomst</th></tr>${RUNS.map(([v, w], i) => `<tr><td>${VIEWS[v]}, ${WEATHER[w].toLowerCase()}</td>${PROFILES.slice(0, p + 1).map((q, j) => { const r = rows.find((x) => x.p === j && x.view === v && x.w === w); return `<td class="${r.avg < GOAL ? "low" : "ok"}">${n(r.avg)}</td>`; }).join("")}<td>${n(mine[i].p95)} ms</td></tr>`).join("")}</table>
-      <div class="meta">Skærm ${innerWidth}×${innerHeight}, pixelforhold ${devicePixelRatio}. Grafik: ${esc(name)}. Browserens hukommelse: ${mem}. ${info.triangles.toLocaleString("da-DK")} trekanter i sidste visning.${version ? ` Version ${esc(version)}.` : ""}</div>
+      <div class="meta">Skærm ${innerWidth}×${innerHeight}, pixelforhold ${devicePixelRatio}. Grafik: ${esc(name)}. Browserens hukommelse: ${mem}. Møbleret: ca. ${n0(LOAD.t1)} trekanter. Ekstra tung: ca. ${n0(LOAD.t2)}.${version ? ` Version ${esc(version)}.` : ""}</div>
       <div class="acts"><button class="go" data-hide>Se huset selv</button><button data-run>Mål igen</button></div>`);
   }
   function stopTest() {
