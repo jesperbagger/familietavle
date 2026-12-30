@@ -35,6 +35,7 @@ const ICON = {
   lys: (g) => { g.beginPath(); g.arc(0, -4, 10, 0, 7); g.fill(); g.fillRect(-5, 4, 10, 5); g.beginPath(); g.roundRect(-4, 10.5, 8, 4, 2); g.fill(); },
   maskine: (g) => { g.beginPath(); g.roundRect(-12, -14, 24, 28, 3.5); g.fill(); g.globalCompositeOperation = "destination-out"; g.beginPath(); g.arc(0, 3, 7.5, 0, 7); g.fill(); g.fillRect(-9, -11, 7, 3); g.globalCompositeOperation = "source-over"; g.beginPath(); g.arc(0, 3, 4, 0, 7); g.fill(); },
   robot: (g) => { g.beginPath(); g.arc(0, 0, 13.5, 0, 7); g.fill(); g.globalCompositeOperation = "destination-out"; g.beginPath(); g.arc(0, -3, 5, 0, 7); g.fill(); g.fillRect(-7, 6, 14, 2.6); g.globalCompositeOperation = "source-over"; g.beginPath(); g.arc(0, -3, 2.6, 0, 7); g.fill(); },
+  klipper: (g) => { g.beginPath(); g.moveTo(-15, 6); g.lineTo(-15, -1); g.quadraticCurveTo(-14, -8, -6, -8.5); g.lineTo(5, -7); g.quadraticCurveTo(14, -5, 15, 2); g.lineTo(15, 6); g.closePath(); g.fill(); for (const [x, r] of [[-7, 6.4], [9.5, 3.6]]) { g.globalCompositeOperation = "destination-out"; g.beginPath(); g.arc(x, 9.6 - r + 2, r + 1.4, 0, 7); g.fill(); g.globalCompositeOperation = "source-over"; g.beginPath(); g.arc(x, 9.6 - r + 2, r, 0, 7); g.fill(); } },
   bil: (g) => { g.beginPath(); g.moveTo(-15, 5); g.lineTo(-15, -1); g.quadraticCurveTo(-14, -3, -11, -3.5); g.lineTo(-7, -9.5); g.quadraticCurveTo(-6, -11, -4, -11); g.lineTo(6, -11); g.quadraticCurveTo(8, -11, 9.5, -9); g.lineTo(13, -3.5); g.quadraticCurveTo(15.5, -3, 15.5, 0); g.lineTo(15.5, 5); g.closePath(); g.fill(); for (const x of [-8.5, 8.5]) { g.beginPath(); g.arc(x, 6, 4.4, 0, 7); g.fill(); } },
 };
 function pinTex({ type, text, color, on, na, sel }) {
@@ -77,12 +78,13 @@ export function openHouse(box, opt) {
   scene.fog = new THREE.Fog("#ffffff", 200, 900);
   const hemi = new THREE.HemisphereLight(), sun = new THREE.DirectionalLight();
   sun.castShadow = true; sun.shadow.mapSize.setScalar(high ? 2048 : opt.quality === "lav" ? 1024 : 1536);
-  scene.add(hemi, sun, sun.target);
+  hemi.layers.enable(1); sun.layers.enable(1); // lyset gælder også det, der kører (lag 1)
+  scene.add(hemi, sun, sun.target); renderer.localClippingEnabled = true;
   cam.layers.enable(1); // lag 1: regn, sne og mærker
   const ctl = new OrbitControls(cam, canvas);
   ctl.maxPolarAngle = 1.47; ctl.screenSpacePanning = false; ctl.rotateSpeed = 0.8;
   const tex = { glow: glowTex(), cone: coneTex(), curtain: curtainTex(), screen: screenTex() }, pins = {}, groups = {}, extra = {}, disp = [];
-  let S = { el: 30, az: 180, weather: "", month: 6, on: {}, color: {}, marks: [], cars: [], robot: null, sel: null };
+  let S = { klipper: "", el: 30, az: 180, weather: "", month: 6, on: {}, color: {}, marks: [], cars: [], robot: null, sel: null };
   let view = null, dead = false, dirty = true, raf = 0, prev = 0, clock = 0, sky = null, wx = null, near = [], wxView = "", robotAt = null, shadowKey = "", token = 0, W = 1, H = 1;
 
   /* ---- visninger ---- */
@@ -111,11 +113,91 @@ export function openHouse(box, opt) {
     }
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(meta.kaede.p.flat(), 3));
     put(new THREE.Points(g, new THREE.PointsMaterial({ map: tex.glow, color: "#ffd48a", size: 0.34, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })), meta.kaede.id, { k: 1, dark: 0.4 });
-    for (const c of biler) { groups[c.gruppe].position.set(...c.p); groups[c.gruppe].rotation.z = c.haeld; }
+    biler.forEach(garage);
+    if (meta.klipper) { const g = groups[meta.klipper.gruppe]; g.add(blob(0.8, 0.62)); lane(g, 1, false); }
+  }
+
+  /* ---- det, der kører ----
+     Biler og klipper tegnes i lag 1 oven på det stille billede, mens de kører. Så skal huset ikke tegnes igen for hver bevægelse. */
+  const KX = meta.koer || null, EDGE = KX ? KX[0][0] : LAND[0] + 0.05, cut = [new THREE.Plane(new THREE.Vector3(1, 0, 0), -EDGE - 0.005)], drives = [], FADE = 1.8;
+  function lane(g, n, shadow) { g.traverse((o) => { if (o.userData.lys) return; o.layers.set(n); if (o.userData.deep) { o.visible = n === 1; return; } if (o.isMesh && !o.userData.blob) { o.userData.cs ??= o.castShadow; o.castShadow = shadow && o.userData.cs; } }); }
+  function blob(l, w, clip) { // blød skygge under det, der kører; den rigtige skygge regnes kun, når det holder stille
+    const m = quad([[0, 0.025, 0], [l / 2, 0, 0], [0, 0, w / 2]], new THREE.MeshBasicMaterial({ map: tex.glow, color: "#000000", transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, clippingPlanes: clip || null }));
+    m.userData.blob = 1; m.layers.set(1); return m;
+  }
+  function garage(c, i) {
+    const g = groups[c.gruppe], own = new Map();
+    for (const h of c.hjul || []) { const w = groups[h.gruppe]; w.position.set(h.x, h.r, 0); g.add(w); }
+    // Bilen kører ud over modellens kant og toner ud derefter. Dybden tegnes først, så man ikke ser ind i den, mens den toner. Egne materialer,
+    // så resten af huset ikke bliver dyrere at tegne.
+    const fade = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace("void main() {", "varying float vEdge;\nvoid main() {").replace("#include <project_vertex>", "#include <project_vertex>\nvEdge = (modelMatrix * vec4(transformed, 1.)).x;");
+      sh.fragmentShader = sh.fragmentShader.replace("void main() {", "varying float vEdge;\nvoid main() {").replace("#include <opaque_fragment>", `#include <opaque_fragment>\ngl_FragColor.a *= smoothstep(${(EDGE - FADE).toFixed(2)}, ${EDGE.toFixed(2)}, vEdge);`);
+    };
+    const deep = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide }), all = []; g.traverse((o) => o.isMesh && all.push(o));
+    for (const o of all) {
+      if (!own.has(o.material)) { const m = o.material.clone(); m.transparent = true; m.depthWrite = true; m.onBeforeCompile = fade; m.customProgramCacheKey = () => "kant"; own.set(o.material, m); }
+      o.material = own.get(o.material); const d = new THREE.Mesh(o.geometry, deep); d.userData.deep = 1; d.visible = false; o.parent.add(d);
+    }
+    const l = c.l || 4.5, b = blob(l * 1.22, 2.7, cut); b.visible = false; g.add(b);
+    const lys = [-0.66, 0.66].map((z) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glow, color: "#fff3d6", blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false })); s.position.set(-l / 2 - 0.06, 0.68, z); s.scale.setScalar(1.1); s.layers.set(1); s.userData.lys = 1; s.visible = false; g.add(s); return s; });
+    drives[i] = { c, g, b, lys, l, s: 0, to: 0, t: 1, from: 0 }; pose(drives[i]);
+  }
+  const high2 = (x) => { let i = 0; while (i < KX.length - 2 && x > KX[i + 1][0]) i++; const [a, b] = KX[i], [c, d] = KX[i + 1]; return b + (d - b) * clamp((x - a) / (c - a), 0, 1); };
+  function pose(D) { // s = meter kørt væk fra pladsen
+    const { c, g, s } = D, A = 1.38, x = c.p[0] - s;
+    g.position.set(x, c.p[1], c.p[2]); g.rotation.z = c.haeld;
+    if (s && KX) { const h = (q) => [high2(q - A), high2(q + A)], [a, b] = h(x), [a0, b0] = h(c.p[0]); g.position.y += (a + b - a0 - b0) / 2; g.rotation.z += (b - a - b0 + a0) / (2 * A); }
+    else if (s) g.position.y -= Math.tan(c.haeld) * Math.min(s, 3);
+    for (const l of D.lys) l.material.opacity = clamp((x - D.l / 2 - EDGE + FADE) / FADE, 0, 1);
+    for (const w of c.hjul || []) groups[w.gruppe].rotation.z = s / w.r;
+  }
+  function park(D, home) { Object.assign(D, { s: 0, to: home ? 0 : 1, t: 1 }); pose(D); D.g.visible = home; D.b.visible = false; for (const l of D.lys) l.visible = false; lane(D.g, 0, true); D.b.layers.set(1); shade(); }
+  const gone = (D) => D.c.p[0] + D.l / 2 - EDGE + FADE; // så langt skal den køre for at være helt ude over kanten
+  function drive(D, home) {
+    const L = gone(D); if (D.t >= 1) D.s = home ? L : 0;
+    Object.assign(D, { from: D.s, to: home ? 0 : L, t: 0, sec: Math.max(1.5, (home ? 6.5 : 5) * Math.abs((home ? 0 : L) - D.s) / L) });
+    D.g.visible = true; lane(D.g, 1, false); D.b.visible = true; for (const l of D.lys) l.visible = sky.night > 0.35; shade();
+  }
+  function roll(dt) {
+    let on = false;
+    for (const D of drives) {
+      if (D.t >= 1) continue;
+      D.t = Math.min(1, D.t + dt / D.sec); const t = D.t;
+      D.s = D.from + (D.to - D.from) * (D.to ? t * t * (1.6 - 0.6 * t) : 1 - (1 - t) ** 2 * (1 + 0.6 * t)); // ud: tager fart på. Ind: bremser blødt op
+      pose(D); on = true; if (D.t >= 1) park(D, !D.to);
+    }
+    return on;
+  }
+
+  // Robotklipperen melder ikke, hvor den er. Når den klipper, følger den en opdigtet rute med lige stræk som en rigtig robotklipper.
+  const mow = { mode: "", x: 0, z: 0, a: 0, k: 0, way: [] };
+  function mower(force) {
+    const K = meta.klipper, g = K && groups[K.gruppe]; if (!g) return;
+    const mode = S.klipper || "", was = mow.mode; g.visible = !!mode; if (!mode) { mow.mode = ""; return; }
+    if (mode === was && !force) return;
+    const face = Math.atan2(-(K.ud[1] - K.dok[1]), K.ud[0] - K.dok[0]), dock = () => Object.assign(mow, { x: K.dok[0], z: K.dok[1], a: face + Math.PI, way: [] });
+    if (force || !was) {
+      if (mode === "dock") dock();
+      else if (!mow.x || was === "dock") { mow.k = Math.floor(Date.now() / 20000) % K.bane.length; const a = K.bane[mow.k], b = K.bane[(mow.k + 1) % K.bane.length]; mow.x = (a[0] + b[0]) / 2; mow.z = (a[1] + b[1]) / 2; mow.a = Math.atan2(-(b[1] - a[1]), b[0] - a[0]); mow.k = (mow.k + 1) % K.bane.length; mow.way = []; }
+      if (mode === "home") mow.way = [K.ind, K.ud, K.dok];
+    } else if (mode === "mow") mow.way = was === "dock" ? [[...K.ud, 1], K.ind] : [];
+    else if (mode === "home" || mode === "dock") mow.way = Math.hypot(mow.x - K.dok[0], mow.z - K.dok[1]) < 0.05 ? [] : [K.ind, K.ud, K.dok];
+    mow.mode = mode; put();
+  }
+  function put() { const g = groups[meta.klipper.gruppe]; g.position.set(mow.x, G ? ground(mow.x, mow.z) + 0.004 : 0.42, mow.z); g.rotation.y = mow.a; for (const { o, m } of near) if (m.klipper) o.position.set(mow.x, g.position.y + 0.55, mow.z); }
+  const mowing = () => !!mow.mode && mow.mode !== "stop" && (mow.mode === "mow" || mow.way.length > 0);
+  function step(dt) {
+    const K = meta.klipper, w = mow.way[0] || K.bane[mow.k], dx = w[0] - mow.x, dz = w[1] - mow.z, d = Math.hypot(dx, dz);
+    if (d < 0.03) { if (mow.way.length) mow.way.shift(); else mow.k = (mow.k + 1) % K.bane.length; return; }
+    let da = Math.atan2(-dz, dx) + (w[2] ? Math.PI : 0) - mow.a; da = Math.atan2(Math.sin(da), Math.cos(da));
+    if (Math.abs(da) > 0.02) mow.a += Math.sign(da) * Math.min(Math.abs(da), 1.7 * dt);
+    else { const q = Math.min(d, (w[2] ? 0.3 : 0.5) * dt); mow.x += dx / d * q; mow.z += dz / d * q; }
+    put();
   }
 
   // Grundens højde i et net på 1 m, regnet af græsset. Bruges, så blikket følger bakken, og kameraet ikke kommer ned under den.
-  let G = null, crisp = false;
+  let G = null, crisp = false, drawn = 0;
   function land() {
     if (G) return;
     const [x0, x1, z0, z1] = [-14, 44, -8, 24], n = x1 - x0 + 1, h = new Float32Array(n * (z1 - z0 + 1)), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
@@ -186,8 +268,11 @@ export function openHouse(box, opt) {
       if (x.k) { const f = x.k * (x.dark ? 1 - x.dark * 0.9 * sky.day : 1); x.o.material.opacity = f * (x.tint ? 0.55 + 0.45 * (S.level?.[x.id] ?? 1) : 1); x.o.material.transparent = true; }
       if (x.tint) x.o.material.color.set(S.color[x.id] || "#ffd9a0");
     }
-    if (groups.ude) biler.forEach((c, i) => { const b = groups[c.gruppe]; if (b.visible !== !!S.cars[i]) { b.visible = !!S.cars[i]; shade(); } });
-    robot(force); marks(); weather(inside); dirty = true;
+    if (groups.ude) drives.forEach((D, i) => {
+      const home = !!S.cars[i], was = D.t < 1 ? !D.to : D.g.visible; if (!force && home === was) return;
+      if (force || view !== "ude" || canvas.style.visibility) park(D, home); else drive(D, home);
+    });
+    mower(force); robot(force); marks(); weather(inside); dirty = true;
   }
   const shade = () => { renderer.shadowMap.needsUpdate = true; dirty = true; };
 
@@ -207,7 +292,7 @@ export function openHouse(box, opt) {
       const k = [m.type, m.text, m.color, m.on, m.na, S.sel === m.id].join("|");
       const mat = (pins[k] ??= new THREE.SpriteMaterial({ map: pinTex({ ...m, sel: S.sel === m.id }), depthTest: false, depthWrite: false, sizeAttenuation: false, transparent: true, fog: false }));
       const o = new THREE.Sprite(mat); o.center.set(0.5 - (m.dx || 0), 0.06); o.renderOrder = S.sel === m.id ? 12 : 10; o.layers.set(1);
-      const p = V3(m.p); if (m.robot && groups[meta.robot.gruppe]) p.add(groups[meta.robot.gruppe].position);
+      const p = V3(m.p); if (m.robot && groups[meta.robot.gruppe]) p.add(groups[meta.robot.gruppe].position); if (m.klipper && mow.mode && G) p.set(mow.x, ground(mow.x, mow.z) + 0.55, mow.z);
       o.position.copy(p); scene.add(o); near.push({ o, m });
     }
     scalePins();
@@ -290,6 +375,7 @@ export function openHouse(box, opt) {
     raf = requestAnimationFrame(loop);
     const dt = Math.min(now - prev, 100) / 1000; prev = now;
     if (!view || !canvas.isConnected || document.hidden || opt.paused?.()) return;
+    const cars = view === "ude" && roll(dt), mows = view === "ude" && mowing(); if (mows) step(dt);
     const falling = wx && (wx.rain.visible || wx.snow.visible);
     if (falling) { clock += dt; wx.u.t.value = clock; }
     if (robotAt && robotAt.t < 1 && view === "f0") {
@@ -298,9 +384,10 @@ export function openHouse(box, opt) {
     }
     // kan skærmen ikke følge med til det skarpe billede, sænkes det ét trin
     if (probe) { if (now - probe > 450 && ++slow > 1) { slow = 0; ss = ss > 1.5 ? 1.5 : 1; if (ss === 1) blur(); dirty = true; } probe = 0; }
-    const rest = ss > 1 && now > calm && !fingers.size, fresh = dirty || !crisp;
-    if (!falling && !dirty && (crisp || !rest)) return;
-    if (dirty) { cull(); spread(); }
+    const rest = ss > 1 && now > calm && !fingers.size, fresh = dirty || !crisp, live = falling || cars || mows;
+    if (!live && !dirty && (crisp || !rest)) return;
+    if (crisp && rest && !fresh && !cars && !falling && now - drawn < 30) return; // klipperen alene behøver ikke fuld fart
+    drawn = now; if (dirty) cull(); if (dirty || mows) spread();
     dirty = false;
     if (rest) { still(fresh); if (fresh) probe = now; } else renderer.render(scene, cam);
     crisp = rest; api.frames++;
@@ -337,7 +424,7 @@ export function openHouse(box, opt) {
 
   const ro = new ResizeObserver(size); ro.observe(box); disp.push(() => ro.disconnect());
   const api = {
-    frames: 0, setView, update, home, spots, get view() { return view; }, get size() { return [W, H]; }, get sharp() { return crisp ? ss : 1; }, get target() { return ctl.target.toArray(); }, info: () => renderer.info.render,
+    frames: 0, setView, update, home, spots, get view() { return view; }, get size() { return [W, H]; }, get sharp() { return crisp ? ss : 1; }, get moving() { return drives.some((D) => D.t < 1) || mowing(); }, get mower() { return { ...mow }; }, get target() { return ctl.target.toArray(); }, info: () => renderer.info.render,
     look: (p, t) => { cam.position.set(...p); ctl.target.set(...t); ctl.update(); dirty = true; },
     destroy() {
       if (dead) return;

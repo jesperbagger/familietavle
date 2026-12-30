@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.79.0";
+const FT_VERSION = "1.80.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -2515,6 +2515,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       }
       if (this._h3 !== h) return;
       h.model = this._h3Model.model;
+      h.before = this._h3Mv;
       h.api = m.openHouse(el, {
         model: h.model,
         quality: this._h3Cfg().quality || (navigator.hardwareConcurrency > 4 ? "hoej" : "mellem"),
@@ -2528,6 +2529,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       if (this._h3 !== h) return;
       h.busy = false;
       this._render();
+      setTimeout(() => { if (this._h3 === h && h.before) { h.before = null; this._h3Sync(); } }, 1200);
     } catch (e) {
       console.warn("Familietavle 3D:", e);
       if (this._h3 === h) this._h3Fail(e && e.message ? e.message : String(e));
@@ -2612,6 +2614,10 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       const T = { cleaning: "Støvsuger", returning: "Kører hjem", idle: "Holder stille", paused: "Pause", error: "Fejl", docked: "I dock" };
       return { on: s === "cleaning" || s === "returning", na, name: e.navn, out, room: /^(unknown|unavailable)?$/.test(room || "") ? null : room, text: na ? "Ikke tilgængelig" : (T[s] || s) + (out && room && !/^(unknown|unavailable)$/.test(room) ? ` · ${room}` : "") };
     }
+    if (d === "lawn_mower") {
+      const T = { mowing: ["Klipper", "mow"], returning: ["Kører hjem", "home"], docked: ["I laderen", "dock"], paused: ["Pause", "stop"], error: ["Fejl", "stop"] }[s];
+      return { on: s === "mowing" || s === "returning", na, name: e.navn, mode: T ? T[1] : "", text: na ? "Ikke tilgængelig" : T ? T[0] : s };
+    }
     const t = this._h3Tile(e.id);
     if (t && t.type === "washer") { const left = parseInt(this._st(t.time_left)?.state, 10) || 0; return { on: !na, na: false, name: t.name || e.navn, text: na ? "Slukket" : left ? `Kører · ${left} min tilbage` : "Kører" }; }
     if (t && t.type === "dishwasher") return { on: s === "run", na: false, name: t.name || e.navn, text: { run: "Kører", finished: "Færdig", delayedstart: "Udskudt start", ready: "Klar", pause: "Pause", actionrequired: "Kræver handling", error: "Fejl" }[s] || "Slukket" };
@@ -2646,12 +2652,25 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     });
   }
 
+  // Er en bil kommet eller kørt inden for et kvarter, siden siden sidst var åben her, vises turen, når huset åbnes.
+  _h3Moved() {
+    const out = [];
+    for (const { i, at } of this._h3Cars()) {
+      const st = this._st(at);
+      if (!st || ["unknown", "unavailable"].includes(st.state) || Date.now() - Date.parse(st.last_changed) > 15 * 60000) continue;
+      let old = null;
+      try { old = localStorage.getItem("ft_h3car:" + at); } catch (e) {}
+      if (old != null && (old === "1") !== (st.state === "home")) out[i] = old === "1";
+    }
+    return out.length ? out : null;
+  }
+
   _h3Sync() {
     const h = this._h3;
     if (!h || !h.api) return;
-    const COL = { lyd: "#2f7fe0", tv: "#7a4fd0", lys: "#d9861a", maskine: "#1f8f63", robot: "#d2503c" };
+    const COL = { lyd: "#2f7fe0", tv: "#7a4fd0", lys: "#d9861a", maskine: "#1f8f63", robot: "#d2503c", klipper: "#4b8a2b" };
     const sun = this._st("sun.sun")?.attributes || {}, meta = h.model.meta, on = {}, color = {}, level = {}, marks = [];
-    let robot = null;
+    let robot = null, klipper = "";
     for (const e of meta.enheder) {
       const d = this._h3Dev(e), a = this._st(e.id)?.attributes || {};
       on[e.id] = d.on;
@@ -2660,16 +2679,17 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         if (a.brightness) level[e.id] = a.brightness / 255;
       }
       if (e.type === "robot") robot = { out: d.out, room: d.room };
-      marks.push({ id: e.id, type: e.type, color: COL[e.type], on: d.on, na: d.na, view: e.view, p: e.m || e.p, robot: e.type === "robot" });
+      if (e.type === "klipper") klipper = d.mode;
+      marks.push({ id: e.id, type: e.type, color: COL[e.type], on: d.on, na: d.na, view: e.view, p: e.m || e.p, robot: e.type === "robot", klipper: e.type === "klipper" });
     }
     this._h3People().filter((p) => p.home).forEach((p, i) => marks.push({ id: p.id, text: p.key, color: p.color, on: true, view: "ude", p: meta.personer, dx: i * 1.05 }));
     const biler = meta.biler || [meta.bil], cars = [];
     for (const k of this._h3CarStates()) {
       if (!biler[k.i]) continue;
-      cars[k.i] = k.home;
+      cars[k.i] = h.before?.[k.i] ?? k.home;
       if (k.home) marks.push({ id: k.id, type: "bil", color: "#1f8f63", on: k.charging, view: "ude", p: biler[k.i].maerke });
     }
-    h.api.update({ el: sun.elevation ?? 30, az: sun.azimuth ?? 180, weather: this._st(this._config.weather)?.state || "", month: new Date().getMonth() + 1, on, color, level, marks, cars, robot, sel: h.sel });
+    h.api.update({ el: sun.elevation ?? 30, az: sun.azimuth ?? 180, weather: this._st(this._config.weather)?.state || "", month: new Date().getMonth() + 1, on, color, level, marks, cars, robot, klipper, sel: h.sel });
   }
 
   _h3Weather() {
@@ -2708,11 +2728,12 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
 
   _render3d() {
     this._hActions = [];
+    if (!this._h3) this._h3Mv = this._h3Moved(); // skal læses, før bilernes nye tilstand gemmes
     const h = this._h3, names = h?.model?.meta.navne || { ude: "Udefra", f0: "Stueetage", f1: "1. sal" };
     const view = h ? h.view : "ude", ready = h && h.api && h.model;
     const seg = `<div class="h3seg" role="group" aria-label="Visning">${Object.entries(names).map(([k, n]) => `<button data-h3view="${k}" aria-pressed="${k === view}" class="${k === view ? "on" : ""}">${esc(n)}</button>`).join("")}</div>`;
     const over = h && h.err ? `<div class="h3msg"><b>Huset kan ikke vises</b><span>${esc(h.err)}</span><button class="hbtn go" data-h3retry>Prøv igen</button></div>` : !h || h.busy ? `<div class="h3msg"><span>Henter huset …</span></div>` : "";
-    const ICON = { lyd: "mdi:speaker", tv: "mdi:television", lys: "mdi:lightbulb-outline", maskine: "mdi:washing-machine", robot: "mdi:robot-vacuum" };
+    const ICON = { lyd: "mdi:speaker", tv: "mdi:television", lys: "mdi:lightbulb-outline", maskine: "mdi:washing-machine", robot: "mdi:robot-vacuum", klipper: "mdi:robot-mower" };
     const row = (id, icon, name, text, on, extra = "") => `<button class="h3row ${on ? "on" : ""}" data-h3sel="${esc(id)}">${icon}<span class="h3n"><b>${esc(name)}</b><small>${esc(text)}</small></span>${extra}<ha-icon class="h3go" icon="mdi:chevron-right"></ha-icon></button>`;
     const people = this._h3People(), cars = this._h3CarStates();
     let side = "";
@@ -8509,7 +8530,7 @@ main.h3main { grid-template-columns:minmax(0,1fr) 340px; }
 .h3go { --mdc-icon-size:20px; color:var(--muted); flex:none; }
 .h3p, .h3i { width:40px; height:40px; flex:none; border-radius:50%; display:flex; align-items:center; justify-content:center; --mdc-icon-size:22px; }
 .h3p { background:var(--pc); color:#fff; font-weight:700; } .h3p.away { background:none; border:2px solid var(--pc); color:var(--text); }
-.h3i { background:var(--soft); color:var(--muted); } .h3i.on { background:#1f8f63; color:#fff; } .h3i.on.t-lyd { background:#2f7fe0; } .h3i.on.t-tv { background:#7a4fd0; } .h3i.on.t-lys { background:#c97712; } .h3i.on.t-robot { background:#d2503c; }
+.h3i { background:var(--soft); color:var(--muted); } .h3i.on { background:#1f8f63; color:#fff; } .h3i.on.t-lyd { background:#2f7fe0; } .h3i.on.t-tv { background:#7a4fd0; } .h3i.on.t-lys { background:#c97712; } .h3i.on.t-robot { background:#d2503c; } .h3i.on.t-klipper { background:#4b8a2b; }
 .h3all { display:flex; align-items:center; gap:4px; min-height:44px; padding:0 12px 0 4px; margin-bottom:8px; border:0; background:none; color:var(--text); font:600 16px var(--bfont); cursor:pointer; align-self:flex-start; border-radius:12px; }
 .h3detail .htile { width:100%; } .h3vol { margin-top:14px; padding:0 4px; }
 .h3right { margin-left:auto; display:flex; align-items:center; gap:20px; } .h3right .clock.small { margin-left:0; } .h3wx { font-weight:600; font-size:18px; color:var(--muted); }
