@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.80.0";
+const FT_VERSION = "1.81.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -239,6 +239,34 @@ const WEATHER_TEXT = {
   windy: "Blæsende",
   "windy-variant": "Blæsende",
 };
+
+/* ---------- v1.81: vejret i himlen ----------
+   Flade, stillestående former uden filtre. skyArt fylder sin beholder (132 x 112), skyStars en flade på w x h. */
+const skyArt = (state, dark) => {
+  const S = String(state || "");
+  const wet = /rainy|pouring/.test(S), snow = /snowy|hail/.test(S), storm = /lightning/.test(S), fog = S === "fog", wind = /windy/.test(S);
+  const cloudy = S === "cloudy" || wet || snow || storm;
+  const known = cloudy || fog || wind || ["partlycloudy", "sunny", "clear-night"].includes(S);
+  if (!known) return "";
+  const c1 = dark ? "#8493a8" : "#fff", c2 = dark ? "#5b6a80" : "#dfe8ef", ink = dark ? "#9cc4ea" : "#3f7cb0";
+  const orb = (x, y, k) => dark ? `<path transform="translate(${x} ${y}) scale(${k})" d="M-6-22A23 23 0 1 0 19 13 19 19 0 0 1-6-22z" fill="#e6ebf3"/>` : `<circle cx="${x}" cy="${y}" r="${26 * k}" fill="#f4c766"/>`;
+  const cloud = (x, y, k, f) => `<path transform="translate(${x} ${y}) scale(${k})" fill="${f}" d="M16 46a16 16 0 0 1-2-31.9A20 20 0 0 1 51 9a15 15 0 0 1 23 9 14 14 0 0 1 2 28z"/>`;
+  const drops = (n) => Array.from({ length: n }, (_, i) => `<path d="M${40 + i * (60 / (n - 1))} ${80 + (i % 2) * 8}l-4 12" stroke="${ink}" stroke-width="3" stroke-linecap="round"/>`).join("");
+  const flakes = [[42, 84], [62, 94], [80, 84], [100, 94]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3.5" fill="${c1}"/>`).join("");
+  let g = "";
+  if (S === "sunny" || S === "clear-night") g = orb(78, 54, 1.15);
+  else if (S === "partlycloudy" || wind) g = (dark ? orb(92, wind ? 28 : 32, .95) : orb(82, wind ? 32 : 38, 1)) + cloud(18, wind ? 36 : 44, 1.08, c1);
+  else if (fog) g = orb(78, 40, .9) + [[24, 56, 92], [36, 70, 88], [18, 84, 84]].map(([x, y, w]) => `<rect x="${x}" y="${y}" width="${w}" height="8" rx="4" fill="${c1}"/>`).join("");
+  else g = cloud(50, 12, .8, c2) + cloud(20, 26, 1.08, c1);
+  if (wind) g += `<path d="M36 101h76M10 109h66" stroke="${c1}" stroke-width="4" stroke-linecap="round"/>`;
+  if (snow && wet) g += drops(3) + `<circle cx="55" cy="96" r="3.5" fill="${c1}"/><circle cx="85" cy="96" r="3.5" fill="${c1}"/>`;
+  else if (snow) g += flakes;
+  else if (wet) g += drops(S === "pouring" ? 6 : 4);
+  if (storm) g += `<path d="M70 68L54 90h12l-6 18 20-26H68l8-14z" fill="#f0b93f"/>`;
+  return `<svg class="skyart" viewBox="0 0 132 112" aria-hidden="true">${g}</svg>`;
+};
+const SKY_STARS = [[.44, .06], [.53, .16], [.67, .06], [.6, .25], [.71, .32], [.9, .27], [.56, .42], [.95, .43], [.8, .35], [.5, .58], [.62, .69], [.96, .66]];
+const skyStars = (w, h) => `<svg class="skystars" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true">${SKY_STARS.map(([x, y], i) => `<circle cx="${Math.round(x * w)}" cy="${Math.round(y * h)}" r="${i % 3 ? 1.6 : 1}" fill="#fff" fill-opacity=".65"/>`).join("")}</svg>`;
 
 /* ---------- hjælpefunktioner ---------- */
 
@@ -1667,7 +1695,7 @@ class Familietavle extends HTMLElement {
     if (!hours.length) {
       hourCard = `<div class="card"><div class="chead"><h2>De næste timer</h2></div><div class="empty">${this._hourlyFailed ? "Timeprognosen er ikke tilgængelig." : "Henter timeprognose…"}</div></div>`;
     } else {
-      const W = 960, H = 200, padT = 34, padB = 58, n = hours.length, step = W / n;
+      const fon = this._fon(), W = fon ? 324 : 960, H = fon ? 165 : 200, padT = 34, padB = 58, n = hours.length, step = W / n;
       const temps = hours.map((h) => h.temperature);
       const mn = Math.min(...temps), mx = Math.max(...temps);
       const span = Math.max(mx - mn, 4);
@@ -1680,7 +1708,7 @@ class Familietavle extends HTMLElement {
           const cx = (i + 0.5) * step;
           const pr = h.precipitation || 0;
           const ph = (pr / maxP) * 46;
-          const lbl = i % 2 === 0;
+          const lbl = (fon ? i % 3 === 1 : i % 2 === 0);
           return `${pr > 0 ? `<rect class="wpbar" x="${cx - step * 0.32}" y="${H - 22 - ph}" width="${step * 0.64}" height="${ph}" rx="3"></rect>` : ""}
             ${lbl ? `<text class="wtl" x="${cx}" y="${y(h.temperature) - 10}" text-anchor="middle">${Math.round(h.temperature)}°</text>` : ""}
             <circle class="wdot" cx="${cx}" cy="${y(h.temperature)}" r="3.5"></circle>
@@ -1695,7 +1723,7 @@ class Familietavle extends HTMLElement {
         ? `Nedbør nu · ${r1(rainH.reduce((x, h) => x + (h.precipitation || 0), 0))} mm i alt de næste 24 timer.`
         : `Nedbør fra kl. ${hm(firstRain)} · ${r1(rainH.reduce((x, h) => x + (h.precipitation || 0), 0))} mm i alt de næste 24 timer.`;
       const icons = hours
-        .map((h, i) => (i % 2 === 0 ? `<div class="whi" style="left:${((i + 0.5) / n) * 100}%"><ha-icon icon="${WEATHER_ICON[h.condition] || "mdi:weather-cloudy"}"></ha-icon><small>${h.wind_speed != null ? r1(this._wMs(h.wind_speed, wu)) : ""}</small></div>` : ""))
+        .map((h, i) => ((fon ? i % 3 === 1 : i % 2 === 0) ? `<div class="whi" style="left:${((i + 0.5) / n) * 100}%"><ha-icon icon="${WEATHER_ICON[h.condition] || "mdi:weather-cloudy"}"></ha-icon><small>${h.wind_speed != null ? r1(this._wMs(h.wind_speed, wu)) : ""}</small></div>` : ""))
         .join("");
       hourCard = `<div class="card whours">
           <div class="chead"><h2>De næste 24 timer</h2><span class="sub">${rainTxt}</span></div>
@@ -2804,7 +2832,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         if (!evs.length) continue;
         const isToday = sameDay(day, today);
         days += `<div class="cday ${isToday ? "today" : ""}">
-          <div class="cdl">${DAY_SHORT[day.getDay()]} ${day.getDate()}.${isToday ? "<small>I DAG</small>" : ""}</div>
+          <div class="cdl">${DAY_SHORT[day.getDay()]} ${day.getDate()}.${isToday ? `<small>${this._fon() ? "I dag" : "I DAG"}</small>` : ""}</div>
           <div class="cevs">${evs
             .map((e) => {
               if (e.kind === "waste") return `<div class="cev waste"><span class="ct">Tømning</span><span class="cn">${this._wasteIcon(e, 18)}${esc(e.title)}</span><span class="cb"></span></div>`;
@@ -3025,6 +3053,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const prices = rows.map((r) => r.p);
     const lo = Math.min(...prices), hi = Math.max(...prices);
     const cur = Number(a.current_price ?? st.state) + this._extra();
+    const fon = this._fon();
     const fut = rows.filter((r, i) => i >= nowIdx);
     const cheapest = fut.length ? fut.reduce((m, r) => (r.p < m.p ? r : m)) : null;
     const dayLbl = (d) => (sameDay(d, now) ? "" : "i morgen ");
@@ -3036,7 +3065,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         const sel = this._pSel === r.t.getTime();
         const edge = i < 3 ? "l" : i > rows.length - 4 ? "r" : "";
         const tag = sel ? `<span class="seltag ${edge}">kl. ${pad(r.t.getHours())}${r.t.getMinutes() ? `.${pad(r.t.getMinutes())}` : ""} · <b>${this._kr(r.p)} kr.</b></span>` : i === nowIdx ? '<span class="nowtag">Nu</span>' : "";
-        return `<div class="bar ${i < nowIdx ? "past" : ""} ${i === nowIdx ? "now" : ""} ${sel ? "sel" : ""}" data-pbar="${r.t.getTime()}" role="button" tabindex="0" aria-label="${DAY_LONG[r.t.getDay()]} kl. ${hm(r.t)}: ${this._kr(r.p)} kr." title="${hm(r.t)} ${this._kr(r.p)} kr."><i style="height:${h}%;background:${this._priceColor(r.p, lo, hi)}"></i>${tag}${lbl}</div>`;
+        return `<div class="bar ${i < nowIdx ? "past" : ""} ${i === nowIdx ? "now" : ""} ${sel ? "sel" : ""}${fon && r === cheapest ? " best" : ""}" data-pbar="${r.t.getTime()}" role="button" tabindex="0" aria-label="${DAY_LONG[r.t.getDay()]} kl. ${hm(r.t)}: ${this._kr(r.p)} kr." title="${hm(r.t)} ${this._kr(r.p)} kr."><i style="height:${h}%${fon ? "" : `;background:${this._priceColor(r.p, lo, hi)}`}"></i>${tag}${lbl}</div>`;
       })
       .join("");
     const mm = (m) => (m && m.price != null ? `${this._kr(Number(m.price) + this._extra())} <small>kl. ${pad(new Date(m.hour).getHours())}</small>` : "–");
@@ -4516,7 +4545,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     // v1.47: søg i Music Assistant (bibliotek + Spotify + SoundCloud).
     const q = this._mQ || "";
     const kind = this._mKind === "track" ? "track" : "playlist";
-    const box = `<div class="msrow"><div class="msearch"><ha-icon icon="mdi:magnify"></ha-icon><input id="msearch" type="search" enterkeyhint="search" placeholder="${kind === "track" ? "Søg sange på Spotify og SoundCloud" : "Søg playlister på Spotify og SoundCloud"}" value="${esc(q)}" autocomplete="off">${q ? '<button class="msclear" data-msclear aria-label="Ryd søgning"><ha-icon icon="mdi:close"></ha-icon></button>' : ""}</div>
+    const box = `<div class="msrow"><div class="msearch"><ha-icon icon="mdi:magnify"></ha-icon><input id="msearch" type="search" enterkeyhint="search" placeholder="${this._fon() ? (kind === "track" ? "Søg sange" : "Søg playlister") : kind === "track" ? "Søg sange på Spotify og SoundCloud" : "Søg playlister på Spotify og SoundCloud"}" value="${esc(q)}" autocomplete="off">${q ? '<button class="msclear" data-msclear aria-label="Ryd søgning"><ha-icon icon="mdi:close"></ha-icon></button>' : ""}</div>
       <div class="mkind" role="group" aria-label="Søg efter"><button class="${kind === "playlist" ? "on" : ""}" data-mkind="playlist">Playlister</button><button class="${kind === "track" ? "on" : ""}" data-mkind="track">Sange</button></div></div>`;
     let body = pl;
     if (q.trim().length >= 2) {
@@ -4719,11 +4748,12 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const step = (Math.PI * 2) / 12;
     let out = "";
     const sel = this._ySel ?? cur;
+    const fon = this._fon();
     for (let m = 0; m < 12; m++) {
       const a0 = m * step, a1 = (m + 1) * step, am = a0 + step / 2;
       const list = tasks.filter((t) => t.months.includes(m + 1));
       const n = list.length;
-      const [lx, ly] = pt(R1 - 26, am);
+      const [lx, ly] = pt(R1 - (fon ? 58 : 26), am);
       const shown = list.slice(0, n > 5 ? 4 : 5);
       // Lange navne deles over to linjer, når der er plads; ellers afkortes de.
       let free = 5 - shown.length - (n > shown.length ? 1 : 0);
@@ -4738,12 +4768,13 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       if (n > shown.length) lines.push({ t: `+${n - shown.length} mere`, more: true });
       const [tx, ty] = pt(352, am);
       const lh = 21;
-      const txt = lines
+      const [kx, ky] = pt(330, am);
+      const txt = fon ? (n ? `<text x="${kx}" y="${ky}" class="yfn" text-anchor="middle" dominant-baseline="central">${n}</text>` : "") : lines
         .map((l, k) => `<text x="${tx}" y="${ty + (k - (lines.length - 1) / 2) * lh}" class="yitem ${l.sug ? "sug" : ""} ${l.more ? "more" : ""}" text-anchor="middle" dominant-baseline="middle">${esc(l.t)}</text>`)
         .join("");
       out += `<g class="ymg ${m === cur ? "cur" : ""} ${m === sel ? "sel" : ""}" data-ymonth="${m}" role="button" tabindex="0" aria-label="${cap(MONTHS[m])}: ${n} opgaver">
         <path d="${seg(R0, R1, a0, a1)}" class="yseg ${m % 2 ? "alt" : ""}"/>
-        <text x="${lx}" y="${ly}" class="ymon" text-anchor="middle" dominant-baseline="middle">${MONTHS[m].slice(0, 3).toUpperCase()}</text>
+        <text x="${lx}" y="${ly}" class="ymon" text-anchor="middle" dominant-baseline="middle">${fon ? cap(MONTHS[m].slice(0, 3)) : MONTHS[m].slice(0, 3).toUpperCase()}</text>
         ${txt}
       </g>`;
     }
@@ -4762,7 +4793,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       const mid = (((a0 + a1) / 2) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
       if (mid > Math.PI / 2 && mid < (Math.PI * 3) / 2) out += `<path id="${id}r" d="M${x1} ${y1}A${r} ${r} 0 ${lg} 0 ${x0} ${y0}" fill="none"/>`;
       const tid = mid > Math.PI / 2 && mid < (Math.PI * 3) / 2 ? `${id}r` : id;
-      out += `<text class="yarct ${on ? "" : "off"}" dy="6"><textPath href="#${tid}" startOffset="50%" text-anchor="middle">${esc(t.name)}</textPath></text>`;
+      if (!fon) out += `<text class="yarct ${on ? "" : "off"}" dy="6"><textPath href="#${tid}" startOffset="50%" text-anchor="middle">${esc(t.name)}</textPath></text>`;
     });
     // nål for i dag
     const dim = new Date(now.getFullYear(), cur + 1, 0).getDate();
@@ -4822,7 +4853,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       <section class="col">
         <div class="card grow"><div class="chead"><h2>Fast rytme</h2></div>
           ${rows ? `<div class="ylist">${rows}</div>` : `<div class="empty">Ingen faste opgaver endnu.</div>`}
-          <div class="ylegend">○ / stiplet = forslag, ikke slået til endnu · Gråt = uden for sæson</div>
+          <div class="ylegend">${this._fon() ? "Tallet i hjulet er antal opgaver. Tryk på en måned for at se dem. " : ""}○ / stiplet = forslag, ikke slået til endnu · Gråt = uden for sæson</div>
         </div>
       </section>`;
   }
@@ -6123,7 +6154,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const w = this._st(this._config.weather);
     const t = w && w.attributes.temperature;
     return `<header class="fhead"><div><h1>${cap(DAY_LONG[now.getDay()])}</h1><span>${now.getDate()}. ${MONTHS[now.getMonth()]}, uge ${isoWeek(now)}</span></div>
-      ${w ? `<button class="fwx" data-openweather aria-label="Vejret: ${esc(WEATHER_TEXT[w.state] || w.state)}"><ha-icon icon="${WEATHER_ICON[w.state] || "mdi:weather-cloudy"}"></ha-icon><b>${t != null ? Math.round(t) : "–"}°</b></button>` : ""}</header>`;
+      ${w ? `<button class="fwx" data-openweather aria-label="Åbn vejret"><b>${t != null ? Math.round(t) : "–"}°</b><span>${esc(WEATHER_TEXT[w.state] || "Vejret")}</span></button>` : ""}</header>`;
   }
 
   _fonNext(me, now) {
@@ -6174,7 +6205,9 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const today = startOfDay(now), tom = addDays(today, 1);
     const nx = this._fonNext(me, now);
     const nxToday = nx && nx.start < tom;
-    const next = `<div class="card fnext" data-opencal role="button" tabindex="0"><span>${me ? "Næste for dig" : "Næste aftale"}</span>${nx ? `<b>${esc(this._plainTitle(nx))}${nxToday ? ` kl. ${hm(nx.start)}` : ""}</b><span id="fnrel">%REL%</span>` : `<b>Ingen aftaler</b><span>de næste 7 dage</span>`}</div>`;
+    const wx = (this._st(this._config.weather) || {}).state;
+    const art = skyArt(wx, this._dark());
+    const next = `<div class="fhero ${art ? "art" : ""}"><div class="card fnext" data-opencal role="button" tabindex="0"><span>${me ? "Næste for dig" : "Næste aftale"}</span>${nx ? `<b>${esc(this._plainTitle(nx))}${nxToday ? ` kl. ${hm(nx.start)}` : ""}</b><span id="fnrel">%REL%</span>` : `<b>Ingen aftaler</b><span>de næste 7 dage</span>`}</div>${art ? `<button class="fart" data-openweather aria-label="Vejret: ${esc(WEATHER_TEXT[wx] || wx)}">${art}</button>` : ""}</div>`;
     const eve = this._config.evening_from !== false && now.getHours() >= Number(this._config.evening_from ?? 19);
     const list = (rows, max) => rows.slice(0, max).map((r) => this._fonRow(r)).join("") + (rows.length > max ? `<button class="frow fmore" data-opencal><span class="fn">${rows.length - max} mere i kalenderen</span><ha-icon icon="mdi:chevron-right"></ha-icon></button>` : "");
     const rest = this._fonRows(today, now, nxToday ? nx : null);
@@ -6217,8 +6250,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       if (fut.length < 2 && a.tomorrow_valid) { fut = map(a.raw_tomorrow); pre = "i morgen billigst kl. "; }
       const best = fut.length ? fut.reduce((m, r) => (r.p < m.p ? r : m)) : null;
       const cur = Number(a.current_price ?? pst.state) + this._extra();
-      const ps = day.map((r) => r.p);
-      out.push(this._fonTile({ icon: "mdi:lightning-bolt", page: "energy", color: ps.length ? this._priceColor(cur, Math.min(...ps), Math.max(...ps)) : "", big: Number.isFinite(cur) ? `${this._kr(cur)} kr.` : "–", small: !best ? "elpris nu" : best.t <= now ? "billigst lige nu" : pre + hm(best.t) }));
+      out.push(this._fonTile({ icon: "mdi:lightning-bolt", page: "energy", big: Number.isFinite(cur) ? `${this._kr(cur)} kr.` : "–", small: !best ? "elpris nu" : best.t <= now ? "billigst lige nu" : pre + hm(best.t) }));
     }
     const d = this._fonDish();
     if (d) out.push(this._fonDishTile(d));
@@ -6268,7 +6300,8 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
   _fonHome(now) {
     const c = this._fonCards(now);
     this._fonSig = c.html;
-    return `${this._fonHead(now)}<main class="fmain">${this._msgText() ? this._renderMessage(true) : ""}${c.html.replace("%REL%", c.nx ? this._fonRel(c.nx.start, now) : "")}${this._fonTiles(now)}</main>`;
+    const grey = /cloudy|rain|pouring|snow|hail|fog|lightning/.test(String((this._st(this._config.weather) || {}).state).replace("partlycloudy", ""));
+    return `<i class="fsky ${grey ? "grey" : ""}" aria-hidden="true">${this._dark() && !grey ? skyStars(390, 300) : ""}</i>${this._fonHead(now)}<main class="fmain">${this._msgText() ? this._renderMessage(true) : ""}${c.html.replace("%REL%", c.nx ? this._fonRel(c.nx.start, now) : "")}${this._fonTiles(now)}</main>`;
   }
 
   // Hvert 15. sekund: ret "om 2 timer", og tegn kun om, når en aftale er slut, eller musikken har skiftet uden besked.
@@ -6706,7 +6739,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">Kalender</h1>`
       : pageP
       ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Hjem</button>
-         <div class="date"><span class="hello" style="color:${pageP.color}">Hej ${esc(pageP.name)}!</span><span>${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]} · uge ${isoWeek(now)}</span></div>`
+         <div class="date">${fon ? `<h1 class="ptitle">${esc(pageP.name)}</h1>` : `<span class="hello" style="color:${pageP.color}">Hej ${esc(pageP.name)}!</span>`}<span>${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]} · uge ${isoWeek(now)}</span></div>`
       : `<div id="clock" class="clock">${hm(now).replace(".", ":")}</div>
          <div class="date">${cap(DAY_LONG[now.getDay()])} ${now.getDate()}. ${MONTHS[now.getMonth()]}<span>uge ${isoWeek(now)} · ${now.getFullYear()}</span></div>`;
     const headerRight = is3d || (isHouse && this._h3Cfg()) ? `<div class="hright h3right">${is3d ? this._h3Weather() : `<button class="back h3open" data-page="house3d"><ha-icon icon="mdi:cube-outline"></ha-icon>Se huset i 3D</button>`}<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div></div>` : isSub ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : isCal ? `<div class="pills">${cal.pills}</div>` : pageP ? `<div class="hright">${this._renderCiHead(pageP.key)}<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div></div>` : `<div class="tquick">${this._carChip()}</div>`;
@@ -6770,13 +6803,13 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const samePage = this._renderedPage === (this._page || null);
     const winY = window.scrollY;
 
-    if (glas) {
+    if (glas && !fon) {
       const art = glasArt(this._mood(now), vid && !this._page);
       for (const [k, v] of [["--glb", art.gl], ["--sky", art.sky]]) if (v && this.style.getPropertyValue(k) !== v) this.style.setProperty(k, v);
     }
     const fonBar = fon ? (this._fonBarHtml = this._fonBar()) : "";
     this.shadowRoot.innerHTML = `
-      <style>${glas ? (vid ? GLAS_BASE : STYLE) + GLAS_STYLE + (fon ? FON_STYLE : "") : STYLE}</style>
+      <style>${fon ? fonStyle() : glas ? (vid ? GLAS_BASE : STYLE) + GLAS_STYLE : STYLE}</style>
       <div ${this._kbVisible ? `style="--kbh:${this._kbH || 330}px" ` : ""}class="wrap ${this._kbVisible ? "kbopen" : ""} ${dark ? "dark" : "light"} ${this._config.font === "classic" ? "classic" : ""} ${this._config.style === "flat" ? "" : "glow"} ${glas ? `glas ${this._mood(now).replace("morgen", "dag morgen")}${vid ? " vid" : ""}${fon ? " fon" + (fonBar ? " fmus" : "") : ""} p-${pageP ? "person" : this._page || "home"}` : ""} ${!isCal && !isSub && !pageP ? this._season(now) : ""}">
         ${fonOwn ? (!this._page ? this._fonHome(now) : this._page === "shop" ? this._fonShop() : this._fonMore()) : `<header class="${!isCal && !isSub && !pageP ? "top" : ""}"${pageP ? ` style="--pc:${pageP.color}"` : ""}>
           ${headerLeft}
@@ -8741,120 +8774,212 @@ const SAVER_STYLE = `
 `;
 
 // v1.79: telefon (op til 600 px). Lægges kun oven på de andre regler på smalle skærme, så vægskærmen ikke berøres.
+/* v1.81: telefonen har sin egen, rolige flade: ensfarvede kort, én accent, vægt 400/500 og størrelserne 12/14/16/20/24/28/48.
+   Grundstilen omsættes én gang, så alle undersider følger de samme trin. Andre skærme bruger den ikke. */
+const fonSize = (n) => (n < 13 ? 12 : n < 15 ? 14 : n < 19 ? 16 : n < 22.5 ? 20 : n < 27 ? 24 : n < 38 ? 28 : 48);
+let fonCss = "";
+const fonStyle = () => (fonCss = fonCss || (STYLE + GLAS_STYLE).replace(/([^{}]*)\{([^{}]*)\}/g, (all, sel, body) =>
+  `${sel}{${body
+    .replace(/(font(?:-size)?:[^;]*?)(\d+(?:\.\d+)?)px/g, (x, a, n) => (/\.(y(mon|item|arct|cm|cw|cntt|none)|wtl|whl)\b/.test(sel) ? x : `${a}${fonSize(Number(n))}px`))
+    .replace(/(font(?:-weight)?:\s*)[6-9]\d\d\b/g, "$1500")
+    .replace(/text-transform:uppercase/g, "text-transform:none")
+    .replace(/letter-spacing:[^;]+/g, "letter-spacing:0")}}`) + FON_STYLE);
 const FON_STYLE = `
-.wrap.fon { --fsb:max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px)); --fnavh:calc(74px + max(0px, var(--fsb) - 10px)); height:auto; min-height:100vh; min-height:100dvh; overflow:visible; gap:12px; isolation:isolate; background:none;
-  padding:calc(14px + var(--ftop, 0px)) 14px calc(var(--fnavh) + 18px); -webkit-tap-highlight-color:transparent; font-size:16px; }
-.wrap.fon.fmus { padding-bottom:calc(var(--fnavh) + 92px); }
-.wrap.fon::before { content:""; position:fixed; inset:0; z-index:-1; background:var(--sky, var(--solid)); background-size:100% 100%; }
-.wrap.fon.dag::before { background-color:#c3daec; } .wrap.fon.aften::before { background-color:#26304f; } .wrap.fon.nat::before { background-color:#0f2235; }
+.wrap.glas.fon { --hfont:var(--bfont); --in:0 0 #0000; --drop:0 0 #0000; --shadow:none; --gl:var(--card); --rim:var(--hair); --solid:var(--card); --card2:var(--card); --line:var(--hair); --softline:var(--hair); --r:16px; --ri:8px; }
+.wrap.glas.fon.dag { --page:#f4f5f6; --card:#fff; --soft:#f1f2f4; --text:#191a1c; --muted:#4d5055; --hair:rgba(25,26,28,.1); --val:#1f5f9e; --on:#fff; --accent:#a86a08; --accentbg:#f8efdc; --good:#1c7a45; --bad:#b42f2c; --sk1:#a9cdea; --sk2:#cfe2f0; }
+.wrap.glas.fon.dag.morgen { --sk1:#b9cde4; --sk2:#e9dfdc; }
+.wrap.glas.fon.aften, .wrap.glas.fon.nat { --page:#131416; --card:#1c1d20; --soft:#27282c; --text:#ededed; --muted:#a6a7ac; --hair:rgba(237,237,237,.11); --val:#8ab8e6; --on:#131416; --accent:#e3b35a; --accentbg:#2e2920; --good:#6cc795; --bad:#f0928a; --sk1:#1b2c47; --sk2:#1a2536; }
+.wrap.glas.fon.aften { --sk1:#2f3156; --sk2:#262a42; }
+.wrap.fon { --fsb:max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px)); --fnavh:calc(68px + var(--fsb)); height:auto; min-height:100vh; min-height:100dvh; overflow:visible; gap:12px; isolation:isolate; background:var(--page) !important;
+  padding:calc(12px + var(--ftop, 0px)) 16px calc(var(--fnavh) + 16px); -webkit-tap-highlight-color:transparent; font-size:16px; line-height:1.35; }
+.wrap.fon.fmus { padding-bottom:calc(var(--fnavh) + 80px); }
+.wrap.fon::before { content:""; position:fixed; inset:0; z-index:-2; background:var(--page); }
+.fsky { position:absolute; z-index:-1; top:0; left:0; right:0; height:calc(340px + var(--ftop, 0px)); overflow:hidden; pointer-events:none; background:linear-gradient(180deg, var(--sk1), var(--sk2) 55%, var(--page)); }
+.dag > .fsky.grey { --sk1:#b7c6d2; --sk2:#d5dde3; } .dark > .fsky.grey { --sk1:#232a34; --sk2:#1d2229; }
+.skystars { position:absolute; right:0; top:var(--ftop, 0px); }
 .fsafe { position:absolute; visibility:hidden; width:0; height:max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px)); }
+.wrap.fon :is(b, strong, h1, h2, h3) { font-weight:500; }
+.wrap.fon h2 { font-size:20px; line-height:1.25; letter-spacing:0; }
 .wrap.fon button { font-family:inherit; touch-action:manipulation; }
-.wrap.fon button:active { filter:brightness(.93); }
-.wrap.fon .back { min-height:44px; }
-.wrap.fon header.fhead { display:flex; flex-wrap:nowrap; align-items:center; justify-content:space-between; gap:12px; padding:4px 4px 0; background:none; border:0; box-shadow:none; min-height:56px; }
-.fhead h1 { margin:0; font:800 32px/1.05 var(--hfont); letter-spacing:-.01em; }
-.fhead span { color:var(--muted); font-size:15px; font-weight:500; }
-.fhead > b { font-size:18px; font-weight:700; }
-.fwx { display:flex; align-items:center; gap:8px; min-height:48px; padding:0 4px 0 12px; border:0; background:none; color:var(--text); --mdc-icon-size:30px; }
-.fwx b { font-size:25px; font-weight:800; }
-.wrap.fon main.fmain { display:flex; flex-direction:column; gap:12px; flex:none; }
+.wrap.fon button:active { filter:brightness(.94); }
+.wrap.fon :focus-visible { outline:2px solid var(--val); outline-offset:2px; }
+.wrap.fon .badge { width:24px; height:24px; flex:none; border-radius:50%; background:var(--pc); color:#fff; font-weight:500; font-size:12px; display:grid; place-items:center; padding:0; box-shadow:none; }
+/* flader */
+.wrap.glas.fon .card, .wrap.glas.fon .cweek, .wrap.glas.fon .hsec { border-radius:var(--r); padding:16px; }
+.wrap.fon main { gap:12px; } .wrap.fon main .col { gap:12px; } .wrap.fon .wweek { margin-top:0; }
+.wrap.fon .chead { margin-bottom:8px; gap:4px 12px; }
+.wrap.fon .chead .sub { font-size:14px; }
 .wrap.fon .fmain .card { margin:0; min-width:0; }
-.fnext { padding:13px 16px !important; display:flex; flex-direction:column; gap:3px; cursor:pointer; }
-.fnext span { color:var(--muted); font-size:15px; font-weight:500; }
-.fnext b { font-size:23px; line-height:1.15; font-weight:800; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-.flist { padding:12px 16px 4px !important; display:block !important; }
-.flist h2 { margin:0 0 2px; font:750 18px/1.25 var(--hfont); }
+.wrap.fon main.fmain { display:flex; flex-direction:column; gap:12px; flex:none; }
+/* toppen */
+.wrap.fon header.fhead { display:flex; flex-wrap:nowrap; align-items:center; justify-content:space-between; gap:12px; padding:0 4px; background:none; border:0; box-shadow:none; min-height:56px; }
+.fhead h1 { margin:0; font:500 28px/1.15 var(--bfont); }
+.fhead span { color:var(--muted); font-size:16px; }
+.fhead > b { font-size:16px; font-weight:400; color:var(--muted); }
+.fwx { display:flex; flex-direction:column; align-items:flex-end; justify-content:center; min-height:56px; min-width:56px; padding:0; border:0; background:none; color:var(--text); text-align:right; }
+.fwx b { font-size:28px; line-height:1.15; font-variant-numeric:tabular-nums; }
+.wrap.fon header:not(.fhead) { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; min-height:56px; }
+.wrap.fon header .clock.small { display:none; }
+.wrap.glas.fon .back { min-height:44px; padding:0 12px 0 4px; margin-left:-4px; border:0; background:none; border-radius:var(--ri); font-size:16px; color:var(--val); }
+.wrap.glas.fon .back.h3open { padding:0 8px; margin:0; }
+.wrap.fon .ptitle { margin:0; font-size:28px; line-height:1.15; }
+.wrap.fon.p-person header .date { flex:1; text-align:left; align-items:flex-start; font-size:14px; }
+.wrap.fon.p-person header .banner { flex:1 0 100%; margin:0; padding:0 4px; justify-content:flex-start; text-align:left; font-size:16px; line-height:1.35; color:var(--muted); --mdc-icon-size:20px; }
+.wrap.fon.p-person header { row-gap:12px; } .wrap.fon .week::first-letter { text-transform:uppercase; }
+/* næste aftale og vejret */
+.wrap.fon .fmain .card.msg { display:flex; align-items:center; gap:8px; min-height:44px; padding:0 4px; margin:-8px 0 -12px; background:none; border:0; --mdc-icon-size:20px; } .wrap.fon .fmain .card.msg ha-icon { color:var(--muted); }
+.fmain .card.msg .eyebrow { display:none; } .wrap.fon .fmain .msgtxt { font-size:16px; font-weight:400; line-height:1.25; }
+.fhero { position:relative; min-height:132px; display:flex; }
+.wrap.glas.fon .fnext { flex:1; min-width:0; padding:12px 4px 16px; background:none; border:0; border-radius:var(--ri); display:flex; flex-direction:column; justify-content:center; gap:4px; cursor:pointer; }
+.fhero.art .fnext { padding-right:148px !important; }
+.fnext span { color:var(--muted); font-size:16px; }
+.fnext b { font-size:24px; line-height:1.2; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+.fart { position:absolute; right:0; top:8px; width:140px; height:116px; padding:0; border:0; background:none; } .skyart { display:block; width:100%; height:100%; }
+/* lister */
+.wrap.glas.fon .flist { padding:12px 16px 4px; display:block; }
+.wrap.fon .flist h2 { margin:0; font-size:16px; }
 .wrap.fon .frow, .wrap.fon .fsrow, .wrap.fon .fswh { border-radius:0; }
-.frow { width:100%; min-height:46px; display:flex; align-items:center; gap:12px; padding:0; border:0; border-top:1px solid var(--hair); background:none; color:var(--text); font-size:16px; font-weight:500; text-align:left; cursor:pointer; --mdc-icon-size:22px; }
+.frow { width:100%; min-height:48px; display:flex; align-items:center; gap:12px; padding:0; border:0; border-top:1px solid var(--hair); background:none; color:var(--text); font-size:16px; text-align:left; cursor:pointer; --mdc-icon-size:24px; }
 .flist > .frow:first-child, h2 + .frow { border-top:0; }
-.ft { flex:0 0 48px; font-weight:700; font-variant-numeric:tabular-nums; }
+.ft { flex:0 0 48px; color:var(--muted); font-variant-numeric:tabular-nums; }
 .ft ha-icon { color:var(--muted); }
 .fn { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .fn small { color:var(--muted); font-size:14px; margin-left:8px; }
 .fw { display:flex; gap:4px; flex:none; }
-.wrap.fon .badge { width:26px; height:26px; flex:none; border-radius:50%; background:var(--pc); color:#fff; font-weight:750; font-size:13px; display:grid; place-items:center; padding:0; }
-.fmore { color:var(--muted); --mdc-icon-size:20px; }
+.fmore { color:var(--muted); }
 .fdim, .fgo { color:var(--muted); }
 .ftask { cursor:default; } .ftask.busy { opacity:.5; }
-.ftask .chbox { width:44px; height:44px; flex:0 0 44px; margin:0 12px 0 -8px; border:0; background:none !important; position:relative; --mdc-icon-size:18px; }
-.ftask .chbox::before { content:""; position:absolute; inset:8px; border-radius:50%; border:2px solid var(--muted); background:var(--soft); }
-.ftiles { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; }
-.wrap.fon .ftile { display:flex; flex-direction:row; align-items:center; gap:11px; min-height:74px; padding:10px 12px; text-align:left; color:var(--text); border-radius:20px; --mdc-icon-size:28px; font-size:16px; }
-.ftile > ha-icon { flex:none; } .ftile > .wimg, .ftile > .wlogo { flex:none; }
+.ftask .chbox { width:44px; height:44px; flex:0 0 44px; margin:0 12px 0 -8px; border:0; background:none !important; position:relative; --mdc-icon-size:16px; }
+.ftask .chbox::before { content:""; position:absolute; inset:8px; border-radius:50%; border:1.5px solid var(--muted); }
+/* felter */
+.ftiles { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
+.wrap.glas.fon .ftile { display:flex; flex-direction:row; align-items:center; gap:12px; min-height:72px; padding:12px; text-align:left; color:var(--text); --mdc-icon-size:24px; font-size:16px; }
+.ftile > ha-icon, .ftile > .wimg, .ftile > .wlogo { flex:none; } .wrap.fon .ftile > ha-icon { color:var(--muted); }
+.ftile > .wimg, .ftile > .wlogo { width:24px !important; height:24px !important; }
 .ftile > span:last-child { min-width:0; flex:1; }
-.ftile b { display:block; font-size:18px; line-height:1.2; font-weight:750; }
-.ftile small { display:block; font-size:14px; line-height:1.25; font-weight:500; color:var(--muted); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-.wrap.fon .ftile.on { background:linear-gradient(135deg, color-mix(in srgb, var(--accent) 38%, var(--solid)), color-mix(in srgb, var(--accent) 20%, var(--solid))); }
-.wrap.fon .ftile.on ha-icon { color:var(--text); }
-.wrap.fon .ftile.go { background:var(--text); color:var(--on); border-color:var(--text); box-shadow:var(--drop); }
-.wrap.fon .ftile.go small { color:inherit; opacity:.82; }
-.wrap.fon .ftile.go { gap:9px; padding:10px; --mdc-icon-size:25px; } .wrap.fon .ftile.go b { font-size:16.5px; }
-.wrap.fon .ftile.off { opacity:.72; }
-.fnav, .fmp { position:fixed; left:10px; right:10px; z-index:6; border:1.5px solid var(--rim); background:var(--solid); color:var(--text); box-shadow:0 6px 18px rgba(10,28,50,.22); }
-.wrap.fon::after { content:""; position:fixed; left:0; right:0; bottom:0; height:calc(var(--fnavh) + 26px); z-index:5; pointer-events:none; background:linear-gradient(180deg, transparent, var(--fbg) 45%); }
-.wrap.fon.fmus::after { height:calc(var(--fnavh) + 96px); background:linear-gradient(180deg, transparent, var(--fbg) 30%); }
-.wrap.fon.dag { --fbg:#a3bfe4; } .wrap.fon.aften { --fbg:#33305a; } .wrap.fon.nat { --fbg:#0f2440; }
-.wrap.fon header .clock.small { display:none; }
-.wrap.fon .fmain .card.msg { display:flex; align-items:center; gap:12px; min-height:48px; padding:8px 16px; background:var(--gl); border-color:var(--rim); } .fmain .card.msg .eyebrow { display:none; } .wrap.fon .fmain .msgtxt { font-size:16px; font-weight:600; line-height:1.25; }
-.fnav { bottom:max(8px, var(--fsb) - 2px); height:64px; border-radius:22px; display:grid; grid-template-columns:repeat(var(--n), 1fr); }
-.fnav button { border:0; background:none; color:var(--muted); font-size:12.5px; font-weight:650; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; padding:0; --mdc-icon-size:25px; min-width:0; }
-.fnav button.on { color:var(--val); }
-.fnico { position:relative; display:block; height:26px; }
-.fnico i { position:absolute; top:-5px; left:15px; min-width:19px; height:19px; padding:0 5px; border-radius:10px; background:#d43c3c; color:#fff; font:700 12px/19px var(--bfont); text-align:center; }
+.ftile b { display:block; font-size:16px; line-height:1.25; font-variant-numeric:tabular-nums; }
+.ftile small { font-size:14px; line-height:1.25; color:var(--muted); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.wrap.fon .ftile.on > ha-icon { color:var(--accent); }
+.wrap.glas.fon .ftile.go { background:var(--val); color:var(--on); border-color:transparent; }
+.wrap.fon .ftile.go > ha-icon, .wrap.fon .ftile.go small { color:inherit; }
+.wrap.fon .ftile.off { opacity:.7; }
+/* musik og menu: én samlet bund */
+.fnav, .fmp { position:fixed; left:0; right:0; z-index:6; border-top:1px solid var(--hair); background:var(--card); color:var(--text); }
+.fnav { bottom:0; height:var(--fnavh); padding-bottom:var(--fsb); box-sizing:border-box; display:grid; grid-template-columns:repeat(var(--n), 1fr); }
+.fnav button { border:0; background:none; color:var(--muted); font-size:12px; font-weight:400; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; padding:0; --mdc-icon-size:24px; min-width:0; }
+.fnav button.on { color:var(--val); font-weight:500; }
+.fnico { position:relative; display:block; height:24px; }
+.fnico i { position:absolute; top:-6px; left:14px; min-width:18px; height:18px; box-sizing:border-box; padding:0 4px; border-radius:9px; background:var(--val); color:var(--on); font:500 12px/18px var(--bfont); text-align:center; font-variant-numeric:tabular-nums; }
 .fnico i[hidden] { display:none; }
-.fmp { bottom:calc(max(8px, var(--fsb) - 2px) + 72px); height:64px; border-radius:22px; display:flex; align-items:center; gap:7px; padding:0 8px; }
-.fmp.on { background:#14263a; color:#fff; border-color:#14263a; }
-.wrap.fon.aften .fmp.on { background:#463c66; border-color:#6b5f8c; } .wrap.fon.nat .fmp.on { background:#24496a; border-color:#3a678f; }
-.fmopen { flex:1; min-width:0; height:56px; display:flex; align-items:center; gap:10px; border:0; background:none; color:inherit; text-align:left; padding:0; font-size:16px; }
+.fmp { bottom:var(--fnavh); height:64px; display:flex; align-items:center; gap:8px; padding:0 16px; box-sizing:border-box; }
+.fmopen { flex:1; min-width:0; height:56px; display:flex; align-items:center; gap:12px; border:0; background:none; color:inherit; text-align:left; padding:0; font-size:16px; }
 .fmopen > span:last-child { min-width:0; flex:1; }
 .fmopen b, .fmopen small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.3; }
-.fmopen b { font-weight:700; } .fmopen small { font-size:13.5px; font-weight:500; opacity:.8; }
-.fcv { width:46px; height:46px; flex:none; border-radius:13px; object-fit:cover; background:color-mix(in srgb, currentColor 14%, transparent); display:grid !important; place-items:center; --mdc-icon-size:24px; }
-.wrap.fon .fcv { color:inherit; } .fcv ha-icon { color:inherit; opacity:.85; }
-.fcv.big { width:80px; height:80px; border-radius:18px; --mdc-icon-size:36px; }
-.fmb { width:46px; height:46px; flex:none; border:0; border-radius:15px; background:rgba(255,255,255,.14); color:inherit; display:grid; place-items:center; padding:0; --mdc-icon-size:25px; }
-.fmp.on .fmplay { background:#fff; color:#14263a; } .fmp:not(.on) .fmplay { background:var(--text); color:var(--on); }
+.fmopen small { font-size:14px; color:var(--muted); }
+.fcv { width:44px; height:44px; flex:none; border-radius:var(--ri); object-fit:cover; background:var(--soft); display:grid !important; place-items:center; --mdc-icon-size:24px; }
+.wrap.fon .fcv { color:var(--muted); } .fcv ha-icon { color:inherit; }
+.fcv.big { width:80px; height:80px; border-radius:12px; }
+.fmb { width:44px; height:44px; flex:none; border:0; border-radius:50%; background:none; color:inherit; display:grid; place-items:center; padding:0; --mdc-icon-size:24px; }
+.fmp .fmplay { background:var(--text); color:var(--card); }
 .fmb.busy, .fctl.busy { opacity:.55; }
 .wrap.fon.ftyping .fnav { visibility:hidden; }
-.wrap.fon .overlay.fsheet { align-items:flex-end; background:rgba(8,20,35,.5); }
-.fsh { width:100%; max-height:88vh; max-height:88dvh; overflow-y:auto; overscroll-behavior:contain; background:var(--solid); color:var(--text); border-radius:28px 28px 0 0; padding:0 18px calc(18px + var(--fsb)); }
-.fgrip { display:block; width:100%; height:44px; margin-bottom:-10px; border:0; background:none; padding:0; } .fgrip i { display:block; width:46px; height:5px; border-radius:3px; background:var(--muted); opacity:.55; margin:0 auto; }
-.fsnow { display:flex; align-items:center; gap:14px; } .fsnow > div { min-width:0; } .fsnow b { display:block; font-size:22px; line-height:1.2; font-weight:800; overflow-wrap:anywhere; } .fsnow span:not(.fcv) { color:var(--muted); font-size:16px; }
-.fctls { display:flex; justify-content:center; align-items:center; gap:18px; margin:16px 0 4px; }
-.fctl { width:64px; height:56px; border-radius:18px; border:1px solid var(--hair); background:var(--soft); color:var(--text); display:grid; place-items:center; --mdc-icon-size:30px; }
-.wrap.fon.dag .fctl:not(.pri), .wrap.fon.dag .fchip:not(.on) { background:#fff; }
-.fctl.pri { width:86px; height:64px; background:var(--text); color:var(--on); border:0; --mdc-icon-size:36px; }
-.fsh h2 { margin:16px 0 9px; font:750 18px/1.2 var(--hfont); }
+/* musikark */
+.wrap.fon .overlay.fsheet { align-items:flex-end; background:rgba(12,13,15,.5); }
+.fsh { width:100%; max-height:88vh; max-height:88dvh; overflow-y:auto; overscroll-behavior:contain; background:var(--card); color:var(--text); border-radius:20px 20px 0 0; padding:0 16px calc(16px + var(--fsb)); }
+.fgrip { display:block; width:100%; height:44px; margin-bottom:-12px; border:0; background:none; padding:0; } .fgrip i { display:block; width:40px; height:4px; border-radius:2px; background:var(--muted); opacity:.5; margin:0 auto; }
+.fsnow { display:flex; align-items:center; gap:16px; } .fsnow > div { min-width:0; } .fsnow b { display:block; font-size:20px; line-height:1.25; overflow-wrap:anywhere; } .fsnow span:not(.fcv) { color:var(--muted); font-size:16px; }
+.fctls { display:flex; justify-content:center; align-items:center; gap:16px; margin:16px 0 4px; }
+.fctl { width:56px; height:56px; border-radius:50%; border:0; background:none; color:var(--text); display:grid; place-items:center; --mdc-icon-size:28px; }
+.fctl.pri { width:64px; height:64px; background:var(--text); color:var(--card); }
+.wrap.fon .fsh h2 { margin:20px 0 8px; font-size:16px; }
 .fchips { display:flex; flex-wrap:wrap; gap:8px; }
-.fchip { min-height:46px; padding:0 16px; border-radius:23px; border:1px solid var(--hair); background:var(--soft); color:var(--text); font-size:16px; font-weight:650; }
+.fchip { min-height:44px; padding:0 16px; border-radius:var(--ri); border:1px solid var(--hair); background:none; color:var(--text); font-size:16px; }
 .fchip.on { background:var(--val); border-color:var(--val); color:var(--on); } .fchip[disabled] { opacity:.45; }
-.fvol { margin-top:14px; } .fvol b { font-size:16px; } .fvol .volrow input { height:44px; margin:0; background:linear-gradient(90deg, var(--val) var(--v), var(--hair) var(--v)) center / 100% 8px no-repeat; } .fvol .volnum { min-width:30px; text-align:right; font-weight:700; color:var(--text); font-size:17px; }
-.wrap.fon .fsh .radiocard { background:none; border:0; box-shadow:none; padding:0; } .wrap.fon .fsh .radiocard .sub { display:none; } .wrap.fon .fsh .radios { display:flex; flex-wrap:wrap; gap:8px; } .wrap.fon .fsh .radio { min-height:46px; padding:0 14px; width:auto; }
-.fwide { width:100%; min-height:54px; margin-top:16px; border-radius:18px; border:1px solid var(--rim); background:var(--solid); color:var(--text); font-size:17px; font-weight:700; }
-.fsh .fwide { border-color:var(--hair); }
-.fpeople { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; }
-.wrap.fon .fpeople .card { display:flex; flex-direction:row; align-items:center; gap:12px; min-height:62px; padding:8px 14px; color:var(--text); font-size:18px; border-radius:20px; } .wrap.fon .fpeople .badge { width:36px; height:36px; font-size:17px; } .fpeople b { min-width:0; overflow:hidden; text-overflow:ellipsis; }
-.p-more .flist { padding-top:4px !important; } .p-more .flist .frow { min-height:56px; font-size:18px; font-weight:600; --mdc-icon-size:26px; }
+.fvol { margin-top:16px; } .fvol b { font-size:16px; } .fvol .volrow input { height:44px; margin:0; background:linear-gradient(90deg, var(--val) var(--v), var(--hair) var(--v)) center / 100% 8px no-repeat; } .fvol .volnum { min-width:32px; text-align:right; color:var(--text); font-size:16px; }
+.wrap.fon .fsh .radiocard { background:none; border:0; box-shadow:none; padding:0; } .wrap.fon .fsh .radiocard .sub { display:none; }
+.wrap.fon .radios { display:flex; flex-wrap:wrap; gap:8px; } .wrap.fon .radio { min-height:44px; padding:0 12px; width:auto; border-radius:var(--ri); background:none; --mdc-icon-size:20px; } .wrap.fon .radio:not(.on) ha-icon { color:var(--muted); }
+.wrap.fon .radio.on { background:var(--val); border-color:var(--val); color:var(--on); }
+.fwide { width:100%; min-height:52px; margin-top:16px; border-radius:var(--ri); border:1px solid var(--hair); background:var(--card); color:var(--text); font-size:16px; font-weight:500; }
+/* mere */
+.fpeople { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
+.wrap.glas.fon .fpeople .card { display:flex; flex-direction:row; align-items:center; gap:12px; min-height:60px; padding:8px 12px; color:var(--text); font-size:16px; } .wrap.fon .fpeople .badge { width:32px; height:32px; font-size:14px; } .fpeople b { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.wrap.glas.fon.p-more .flist { padding-top:4px; } .p-more .flist .frow { min-height:56px; }
+/* indkøb: større skrift, fordi den læses på gående fod */
 .fsadd { position:relative; display:flex; gap:8px; z-index:3; }
-.fsadd input { flex:1; min-width:0; height:54px; border-radius:18px; border:1.5px solid var(--rim); background:var(--solid); color:var(--text); font:500 18px var(--bfont); padding:0 16px; }
+.fsadd input { flex:1; min-width:0; height:52px; box-sizing:border-box; border-radius:var(--ri); border:1px solid var(--hair); background:var(--card); color:var(--text); font:400 16px var(--bfont); padding:0 16px; }
 .fsadd input:focus { outline:none; border-color:var(--val); }
-.fsadd > button { width:54px; height:54px; flex:none; border:0; border-radius:18px; background:var(--text); color:var(--on); display:grid; place-items:center; --mdc-icon-size:28px; }
-#fssug { position:absolute; top:60px; left:0; right:62px; border-radius:18px; background:var(--solid); border:1px solid var(--rim); box-shadow:0 10px 26px rgba(10,28,50,.28); overflow:hidden; } #fssug[hidden] { display:none; }
-#fssug button { display:block; width:100%; min-height:50px; padding:0 16px; border:0; border-top:1px solid var(--hair); background:none; color:var(--text); font-size:18px; text-align:left; } #fssug button:first-child { border-top:0; }
+.fsadd > button { width:52px; height:52px; flex:none; border:0; border-radius:var(--ri); background:var(--val); color:var(--on); display:grid; place-items:center; --mdc-icon-size:24px; }
+#fssug { position:absolute; top:56px; left:0; right:60px; border-radius:var(--ri); background:var(--card); border:1px solid var(--hair); box-shadow:0 8px 24px rgba(0,0,0,.14); overflow:hidden; } #fssug[hidden] { display:none; }
+#fssug button { display:block; width:100%; min-height:48px; padding:0 16px; border:0; border-top:1px solid var(--hair); background:none; color:var(--text); font-size:16px; text-align:left; } #fssug button:first-child { border-top:0; }
 #fsbody { display:flex; flex-direction:column; gap:12px; }
-.wrap.fon .fslist { display:block; padding:3px 16px; }
-.fsrow { width:100%; min-height:60px; display:flex; align-items:center; gap:15px; padding:6px 0; border:0; border-top:1px solid var(--hair); background:none; color:var(--text); font-size:20px; font-weight:650; line-height:1.2; text-align:left; }
+.wrap.glas.fon .fslist { display:block; padding:0 16px; }
+.fsrow { width:100%; min-height:60px; display:flex; align-items:center; gap:16px; padding:8px 0; border:0; border-top:1px solid var(--hair); background:none; color:var(--text); font-size:20px; line-height:1.2; text-align:left; }
 .fslist > :first-child { border-top:0; }
 .fsrow span { min-width:0; overflow-wrap:anywhere; }
-.fsrow i { width:32px; height:32px; flex:none; border-radius:50%; border:2px solid var(--muted); background:var(--soft); color:transparent; display:grid; place-items:center; --mdc-icon-size:20px; }
-.fsrow.x { font-weight:500; color:var(--muted); } .fsrow.x span { text-decoration:line-through; } .fsrow.x i { background:#2c9a5a; border-color:#2c9a5a; color:#fff; }
-.fsh2 { margin:6px 4px -4px; font:750 18px/1.2 var(--hfont); }
+.fsrow i { width:28px; height:28px; box-sizing:border-box; flex:none; border-radius:50%; border:1.5px solid var(--muted); color:transparent; display:grid; place-items:center; --mdc-icon-size:16px; }
+.fsrow.x { color:var(--muted); } .fsrow.x span { text-decoration:line-through; } .fsrow.x i { background:var(--good); border-color:var(--good); color:var(--card); }
+.wrap.fon .fsh2 { margin:8px 4px -4px; font-size:16px; }
 #fsbody .fwide { margin-top:0; }
-.wrap.fon .fsdone { display:flex; flex-direction:row; align-items:center; gap:12px; padding:18px 16px; font-size:19px; --mdc-icon-size:30px; } .fsdone ha-icon { color:var(--good); }
-.fswh { width:100%; min-height:52px; display:flex; align-items:center; justify-content:space-between; border:0; background:none; color:var(--text); padding:0; font-size:17px; font-weight:600; --mdc-icon-size:24px; }
-.fswish { display:flex; align-items:center; gap:8px; min-height:58px; border-top:1px solid var(--hair); font-size:17px; font-weight:600; } .fswish span { flex:1; min-width:0; overflow-wrap:anywhere; } .fswish small { display:block; font-size:14px; font-weight:500; color:var(--muted); }
-.fswish button { min-height:44px; padding:0 14px; border-radius:14px; border:1px solid var(--hair); background:var(--soft); color:var(--text); font-size:16px; font-weight:650; } .fswish button:first-of-type { background:var(--text); color:var(--on); }
-.fsoff { display:flex; align-items:center; gap:10px; padding:10px 14px; border-radius:16px; background:var(--solid); border:1px solid var(--accent); font-size:15px; font-weight:600; --mdc-icon-size:22px; }
+.wrap.glas.fon .fsdone { display:flex; flex-direction:row; align-items:center; gap:12px; padding:16px; font-size:16px; --mdc-icon-size:24px; } .fsdone ha-icon { color:var(--good); }
+.fswh { width:100%; min-height:52px; display:flex; align-items:center; justify-content:space-between; border:0; background:none; color:var(--text); padding:0; font-size:16px; --mdc-icon-size:24px; }
+.fswish { display:flex; align-items:center; gap:8px; min-height:60px; border-top:1px solid var(--hair); font-size:16px; } .fswish span { flex:1; min-width:0; overflow-wrap:anywhere; } .fswish small { display:block; font-size:14px; color:var(--muted); }
+.fswish button { min-height:44px; padding:0 12px; border-radius:var(--ri); border:1px solid var(--hair); background:none; color:var(--text); font-size:16px; } .fswish button:first-of-type { background:var(--val); border-color:var(--val); color:var(--on); }
+.fsoff { display:flex; align-items:center; gap:12px; padding:12px 16px; border-radius:var(--ri); background:var(--accentbg); font-size:14px; --mdc-icon-size:20px; }
+/* ---------- undersiderne: ingen kasser i kasser, kun hårstreger ---------- */
+.wrap.glas.fon :is(.mini, .soft, .hbtn, .ydone, .mtbtn, .mctl, .umore) { background:none; border:1px solid var(--hair); box-shadow:none; color:var(--text); }
+.wrap.glas.fon .hbtn { min-height:44px; border-radius:var(--ri); font-size:16px; padding:8px 12px; }
+.wrap.glas.fon .hbtn.go { background:var(--val); border-color:var(--val); color:var(--on); }
+.wrap.glas.fon :is(.mini, .soft, .ydone, .mtbtn) { border-radius:var(--ri); min-height:44px; font-size:14px; }
+.wrap.glas.fon .mini { padding:0 12px; }
+.wrap.glas.fon .bdark { background:var(--val); color:var(--on); border:0; border-radius:var(--ri); min-height:44px; box-shadow:none; } .wrap.glas.fon .modal { border-radius:20px; box-shadow:0 16px 48px rgba(0,0,0,.24); padding:16px; }
+/* kalender */
+.wrap.fon .pills { flex:1 0 100%; margin:0; justify-content:flex-start; gap:8px; }
+.wrap.glas.fon header .pill { min-height:44px; padding:0 12px; border-radius:var(--ri); border:1px solid var(--hair); box-shadow:none; font-size:14px; }
+.wrap.glas.fon header .pill.on { background:var(--val); border-color:var(--val); color:var(--on); }
+.wrap.glas.fon .cweek.now { border:1px solid var(--hair); }
+.wrap.fon .cday { padding:8px 0; } .wrap.fon .cday.today { background:none; border-radius:0; padding:8px 0; } .wrap.fon .cday.today .cdl { color:var(--val); }
+.wrap.fon :is(.cev, .uitem).special { background:none; padding-left:0; padding-right:0; margin-left:0; margin-right:0; } .wrap.fon .uitem.special { border-bottom-color:var(--hair); border-radius:0; }
+/* hjemmet */
+.wrap.fon .hgrid { gap:0; }
+.wrap.glas.fon .htile { background:none; border:0; border-top:1px solid var(--hair); border-radius:0; box-shadow:none; padding:16px 0; } .wrap.fon .hgrid > .htile:first-child { border-top:0; padding-top:4px; } .wrap.fon .hgrid > .htile:last-child { padding-bottom:0; }
+.wrap.glas.fon .hico, .wrap.glas.fon .chico { width:40px; height:40px; flex-basis:40px; border:0; border-radius:var(--ri); background:var(--soft); box-shadow:none; color:var(--muted); --mdc-icon-size:24px; }
+.wrap.glas.fon .htile.on .hico { background:var(--accentbg); color:var(--accent); }
+.wrap.fon .lcols { gap:8px; justify-content:space-between; } .wrap.fon .lcol { box-shadow:none; }
+.wrap.fon input[type=range]::-webkit-slider-thumb { box-shadow:0 1px 3px rgba(0,0,0,.25); }
+/* energi */
+.wrap.fon .pbig, .wrap.fon .bigv { color:var(--text) !important; } .wrap.fon .pbig { font-size:48px; line-height:1; } .wrap.fon .bigv { font-size:28px; line-height:1.15; } .wrap.fon :is(.pbig, .bigv) small { font-size:16px; margin-left:4px; }
+.wrap.fon .ptop { gap:12px; } .wrap.fon .pstats { width:100%; display:flex; flex-direction:column; gap:0; align-items:stretch; }
+.wrap.glas.fon .pstat { background:none; border:0; border-radius:0; padding:0; } .wrap.fon .pstats .pstat { display:flex; flex-direction:row; justify-content:space-between; align-items:baseline; gap:12px; padding:8px 0; border-top:1px solid var(--hair); margin:0; } .wrap.fon .pstat b { font-size:16px; font-variant-numeric:tabular-nums; } .wrap.fon .pstat span { font-size:14px; } .wrap.fon .pstat.good b { color:var(--val); }
+.wrap.fon .ustats { gap:8px 24px; }
+.wrap.fon .bar i { border-radius:2px 2px 0 0; opacity:1; background:color-mix(in srgb, var(--text) 24%, var(--card)); } .wrap.fon .bar.past i { opacity:.5; } .wrap.fon .bar.now i { background:var(--text); outline:0; } .wrap.fon .bar.best i { background:var(--val); }
+.wrap.glas.fon .chart.usechart .bar i, .wrap.glas.fon .chart.usechart.waterchart .bar i { background:color-mix(in srgb, var(--val) 60%, var(--card)); opacity:1; }
+.wrap.fon .batbar { height:8px; border-radius:4px; } .wrap.fon .batbar i { background:var(--good); border-radius:4px; } .wrap.fon .batbar b { width:2px; height:16px; top:-4px; }
+.wrap.fon .facts, .wrap.fon .wfacts { gap:0 16px; margin-top:12px; } .wrap.glas.fon :is(.fact, .wfact) { background:none; border:0; border-top:1px solid var(--hair); border-radius:0; padding:12px 0; gap:0 12px; align-items:center; } .wrap.fon :is(.fact, .wfact) ha-icon { --mdc-icon-size:24px; } .wrap.fon :is(.fact, .wfact) span { font-size:14px; } .wrap.fon :is(.fact, .wfact) b { font-size:16px; }
+/* musik */
+.wrap.glas.fon .spk { background:none; border:0; border-top:1px solid var(--hair); border-radius:0; padding:12px 0; box-shadow:none; } .wrap.fon .spkgrid { gap:0; } .wrap.fon .spkgrid > .spk:first-child { border-top:0; }
+.wrap.glas.fon .mctl { width:44px; height:44px; flex-basis:44px; border:0; border-radius:50%; --mdc-icon-size:24px; } .wrap.glas.fon .mctl.mplay { width:56px; height:56px; flex-basis:56px; background:var(--text); color:var(--card); --mdc-icon-size:28px; }
+.wrap.fon .plimg, .wrap.fon .cover { border-radius:var(--ri) !important; box-shadow:none; border:0; background:var(--soft); color:var(--muted); } .wrap.fon .plsrc { width:20px; height:20px; box-shadow:none; --mdc-icon-size:14px; }
+.wrap.glas.fon .mctl.mshuf { width:auto; border:1px solid var(--hair); border-radius:var(--ri); padding:0 12px; font-size:14px; --mdc-icon-size:20px; } .wrap.glas.fon .mctl.mshuf.on { background:var(--val); border-color:var(--val); color:var(--on); }
+.wrap.fon .chead:has(.mall) .sub { display:none; } .wrap.fon .pl.soundcloud .plimg.noimg { background:var(--soft); color:var(--muted); }
+.wrap.fon .msearch { border-radius:var(--ri); background:var(--soft); border:0; box-shadow:none; } .wrap.fon .mkind { border-radius:var(--ri); background:var(--soft); border:0; box-shadow:none; } .wrap.fon .mkind button { border-radius:4px; } .wrap.glas.fon .mkind button.on { background:var(--card); color:var(--text); box-shadow:none; }
+.wrap.glas.dark.fon .mkind button.on { background:#3a3b40; }
+/* vejret */
+.wrap.fon .wbtemp { font-size:48px; line-height:1; } .wrap.fon .wbicon { --mdc-icon-size:48px; color:var(--muted); } .wrap.fon .wicon { color:var(--muted); --mdc-icon-size:40px; } .wrap.fon .wbtxt { font-size:16px; }
+.wrap.glas.fon .wday { background:none; border:0; box-shadow:none; } .wrap.fon .wrow b { font-size:16px; } .wrap.fon .wrow { padding:8px 0; } .wrap.fon .wrow ha-icon, .wrap.fon .whi ha-icon { color:var(--muted); --mdc-icon-size:24px; }
+.wrap.fon .wrange { background:var(--soft); } .wrap.fon .wrange i { background:color-mix(in srgb, var(--val) 60%, var(--card)); } .wrap.fon .wpr { color:var(--val); font-size:14px; }
+.wrap.fon .wtl { font:500 12px var(--bfont); } .wrap.fon .whl { font:400 12px var(--bfont); } .wrap.fon .wline { stroke:var(--accent); stroke-width:2; } .wrap.fon .wdot { display:none; } .wrap.fon .wpbar, .wrap.fon .wlegend .lp { fill:var(--val); background:var(--val); opacity:.5; }
+.wrap.fon main.weathermain .wrow { display:grid; grid-template-columns:80px 24px 40px minmax(0,1fr) 36px 48px; gap:8px; } .wrap.fon .whours .chead .sub { white-space:normal; overflow:visible; }
+/* årshjul */
+.wrap.fon .ymon { font:500 34px var(--bfont); letter-spacing:0; } .yfn { font:400 40px var(--bfont); fill:var(--muted); pointer-events:none; } .wrap.fon .ymg.cur .yfn, .wrap.fon .ymg.sel .yfn { fill:var(--text); } .wrap.fon .ycm { font:500 56px var(--bfont); } .wrap.fon .ycw { font:400 36px var(--bfont); }
+.wrap.fon .yseg.alt { fill:var(--card); } .wrap.fon .ymg.cur .yseg { fill:var(--soft); } .wrap.fon .ymg.sel .yseg { fill:color-mix(in srgb, var(--val) 16%, var(--card)); stroke:var(--val); }
+.wrap.fon .yrow { font-weight:400; min-height:44px; } .wrap.fon .ylegend { font-size:14px; }
+/* personer */
+.wrap.glas.fon .tbox { border:0; background:none; border-radius:0; padding:0; margin-bottom:0; } .wrap.fon .tbhead { display:none; } .wrap.fon .tbox .myitem { background:none; border:0; border-radius:0; padding:8px 0; } .wrap.fon .tbox .myitem :first-child { color:var(--muted); }
+.wrap.glas.fon .col .card.msg { background:none; border:0; border-bottom:1px solid var(--hair); border-radius:0; padding:8px 0 12px; } .wrap.fon .col .card.msg ha-icon { color:var(--muted); --mdc-icon-size:24px; }
+.wrap.fon .uitem { padding-left:0; padding-right:0; } .wrap.fon .chday7 small { white-space:nowrap; } .wrap.fon .chrow { padding-left:0; padding-right:0; }
+.wrap.fon .rail { gap:16px; } .wrap.glas.fon .pbtn .circle { width:44px; height:44px; border-radius:50%; font-size:16px; font-weight:500; box-shadow:none; } .wrap.fon .pbtn.on .circle { outline:2px solid var(--text); outline-offset:2px; }
+.wrap.fon .chicon, .wrap.fon .chbox { box-shadow:none; }
+@media (prefers-contrast: more) { .wrap.glas.fon { --hair:var(--muted); } }
 `;
 
 // v1.58: skærmtastaturets eget udseende (ligger i sin egen shadow-DOM nederst på siden).
