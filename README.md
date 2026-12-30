@@ -7,6 +7,7 @@
 Custom Lovelace-kort (`custom:familie-tavle`) til Home Assistant: familiens forside med i dag pr. person, de næste 30 dage, vejr og besked til alle. Ingen eksterne afhængigheder.
 
 - `dist/familietavle.js` – selve kortet
+- `dist/familietavle-3d.js` – 3D-test med et opdigtet hus (hentes kun fra Skærm-menuen › Test 3D på skærmen). Kilde i `tools/3d`, bygges med `npm ci && npm run build`. Indeholder three.js (MIT).
 - `dashboard.example.yaml` – eksempel på konfiguration
 
 ## Kalenderregler
