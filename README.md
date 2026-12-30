@@ -162,6 +162,8 @@ curl -fsSL https://raw.githubusercontent.com/jesperbagger/familietavle/main/tool
 
 Scriptet spørger om HA-adressen og et langtidsholdbart adgangstoken (gemmes kun på serveren) og sender løbende denne og næste uges timer til HA som `sensor.skoleskema_<navn>`. I kortet: `school: {people: {<key>: sensor.skoleskema_<navn>}, hide: ["Pause"]}`. Personsiden viser de næste tre skoledage, og forsiden viser "Skole 8.00–13.30".
 
+Aula sender skemaet uændret i ferierne. Skriv derfor fridagene i `school.free`, så skjules skoletiderne: `free: ["2026-12-23/2027-01-03", "2027-06-05"]` (første og sidste fridag er med).
+
 ### Komme/gå
 Samme script sender også dagens komme/gå-status som `sensor.kommegaa_<navn>` (Kommet, Gået, Syg, Fri …, med tjek ind-/ud-tid og planlagt hentetid). Hvilke børn styres af `KOMMEGAA_BOERN` i `/etc/aula-skema/skema.env` (samme format som `SKEMA_BOERN`). Opdateres hvert 10. minut mellem 6 og 18, ellers hver time. I kortet: `kommegaa: {<key>: sensor.kommegaa_<navn>}`. Vises kun på barnets egen side, øverst i "Mine aftaler i dag".
 

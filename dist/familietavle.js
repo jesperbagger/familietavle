@@ -1251,6 +1251,8 @@ class Familietavle extends HTMLElement {
     if (!st) return [];
     const hide = ((this._config.school || {}).hide || []).map((x) => String(x).toLowerCase());
     const d = ymd(day);
+    // Aula sender skemaet uændret i ferierne. school.free: ["2026-12-23/2027-01-03", "2027-06-05"], begge dage med.
+    if (((this._config.school || {}).free || []).some((x) => { const [f, t] = String(x).split("/"); return d >= f.trim() && d <= (t || f).trim(); })) return [];
     const slots = [];
     for (const l of st.attributes.lessons || []) {
       if (l.d !== d || hide.includes(String(l.t).toLowerCase())) continue;
