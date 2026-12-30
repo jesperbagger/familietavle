@@ -8764,12 +8764,14 @@ const vidStyle = () => (vidCss = vidCss || (GLAS_BASE + GLAS_STYLE).replace(/(fo
 const VID_STYLE = `
 .wrap.glas.vid { --h2:36px; --h3:22px; --in:0 0 #0000; --drop:0 0 #0000; --shadow:none; --gl:var(--card); --rim:var(--hair); --solid:var(--card); --card2:var(--card); --r:16px; --ri:10px; }
 .wrap.glas.vid.dag { --page:#f4f5f6; --card:#fff; --soft:#f1f2f4; --text:#191a1c; --muted:#4d5055; --hair:rgba(25,26,28,.1); --val:#1f5f9e; --on:#fff; --accent:#a86a08; --accentbg:#f8efdc; --good:#1c7a45; --bad:#b42f2c; --sk1:#a9cdea; --sk2:#cfe2f0; --veil:rgba(255,255,255,.6); --b0:#c3c7cc; --blo:#4c9c70; --bhi:#c2574f; }
-.wrap.glas.vid.dag.morgen { --sk1:#b9cde4; --sk2:#e9dfdc; }
 .wrap.glas.vid.aften, .wrap.glas.vid.nat { --page:#131416; --card:#1c1d20; --soft:#27282c; --text:#ededed; --muted:#a6a7ac; --hair:rgba(237,237,237,.11); --val:#8ab8e6; --on:#131416; --accent:#e3b35a; --accentbg:#2e2920; --good:#6cc795; --bad:#f0928a; --sk1:#1b2c47; --sk2:#1a2536; --veil:rgba(28,29,32,.6); --b0:#5b5d64; --blo:#5fae84; --bhi:#c9675f; }
-.wrap.glas.vid.aften { --sk1:#2f3156; --sk2:#262a42; }
 .wrap.glas.vid.dag.grey { --sk1:#b7c6d2; --sk2:#d5dde3; } .wrap.glas.vid.dark.grey { --sk1:#232a34; --sk2:#1d2229; }
 .wrap.glas.vid { background:linear-gradient(180deg, var(--sk1), var(--page) 160px) var(--page); }
 .wrap.glas.vid.p-home { background:linear-gradient(180deg, var(--sk1), var(--sk2) 150px, var(--page) 330px) var(--page); }
+/* solopgang og solnedgang (75 minutter hver) farver hele siden; ved gråvejr bliver himlen grå */
+.wrap.glas.vid.morgen:not(.grey) { --card:#fffcf8; --soft:#f6f0ea; --hair:rgba(70,40,25,.12); --page:#f3dcd3; background:linear-gradient(180deg,#9db9e0 0,#d3c5dc 55px,#f6cdbd 110px,#fbdcb4 170px,#f7e3d2 420px,#f3dcd3 100%) var(--page); }
+.wrap.glas.vid.aften:not(.grey) { --card:#251f2b; --soft:#322a38; --hair:rgba(255,225,205,.13); --veil:rgba(37,31,43,.62); --page:#1c1827; background:linear-gradient(180deg,#232b54 0,#4b3a69 50px,#8a4766 100px,#b55a4a 150px,#74404f 300px,#33233a 620px,#1c1827 100%) var(--page); }
+.wrap.glas.vid.aften:not(.grey) header { --muted:#e8dbe0; }
 .wrap.vid :is(b, strong, h1, h2, h3) { font-weight:500; }
 /* flader */
 .wrap.glas.vid .card, .wrap.glas.vid .cweek, .wrap.glas.vid .hsec, .wrap.glas.vid .dock, .wrap.glas.vid .modal { border-radius:var(--r); }
