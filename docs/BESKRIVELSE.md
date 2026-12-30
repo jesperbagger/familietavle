@@ -109,6 +109,8 @@ Apparater og lys: vaskemaskine og opvasker med "vask billigt", støvsugerrobot (
 
 ![Hjemmet](billeder/06-hjemmet.jpg)
 
+**Se huset i 3D** (valgfri): huset udefra og hver etage for sig, med vejr, dagslys, tændte lamper, bil, hvem der er hjemme og alle enheder på deres plads. Tryk på et mærke for at styre enheden. Selve husmodellen er en privat fil i Home Assistant og ligger ikke i dette repo.
+
 ### Energi
 Timepris på strøm som søjlegraf fra grøn til rød, med tillæg og afgifter regnet med, og billigste periode fremhævet. Forbrug pr. time fra Eloverblik, fjernvarme, vand, biler og elbillader.
 
@@ -175,5 +177,5 @@ Tavlen kan køre i fuld skærm på en lille Linux-pc med touchskærm. Opsætning
 
 ## På vej
 
-- **3D-visning af et hus.** Der ligger en test med et opdigtet hus i skærm-menuen.
+- **Kørende biler i 3D-huset.** I dag står bilen i indkørslen, når den er hjemme, og er væk, når den er kørt.
 - Kort over plæneklipperens spor over haven.
