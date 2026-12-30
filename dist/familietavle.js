@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.76.0";
+const FT_VERSION = "1.77.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -301,7 +301,7 @@ class Familietavle extends HTMLElement {
     this._mVolTrack();
     this._muteTrack();
     const c = this._config;
-    const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : []), ...this._energyEntities(), ...this._musicEntities(), ...this._ciEntities(), ...this._chLists()];
+    const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : []), ...this._h3Entities(), ...this._energyEntities(), ...this._musicEntities(), ...this._ciEntities(), ...this._chLists()];
     const sig = watch.map((e) => {
       const s = hass.states[e];
       return s ? s.state + "|" + s.last_updated : "";
@@ -331,6 +331,7 @@ class Familietavle extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._h3Close();
     this._kbHide();
     this._mWatchOff();
     clearTimeout(this._lyT);
@@ -2400,6 +2401,259 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     }
     this._t3Busy = false;
     this._render();
+  }
+
+  /* ---------- v1.77: huset i 3D ---------- */
+  // Siden åbnes fra Hjemmet, når der findes en model3d: i dashboardets YAML. Selve husmodellen er en privat fil i Home Assistants
+  // medier og hentes med login. Viseren (familietavle-3d.js) lever uden for _render, så grafikken ikke startes forfra ved hver tegning.
+  _h3Cfg() {
+    const c = this._config && this._config.model3d;
+    return c && c.file ? c : null;
+  }
+
+  _h3Entities() {
+    const c = this._h3Cfg();
+    if (!c || this._page !== "house3d") return [];
+    const m = this._h3?.model?.meta;
+    return [...(m ? m.enheder.map((e) => e.id) : []), ...Object.values(c.people || {}), c.robot_room, this._h3Car()?.tracker, ...this._musicPlayers().map((p) => p.radio_entity), ...this._houseEntities()].filter(Boolean);
+  }
+
+  _h3Car() {
+    const c = this._cars()[0];
+    return c && c.tracker ? c : null;
+  }
+
+  async _h3Start(slot) {
+    const el = document.createElement("div");
+    el.style.cssText = "position:absolute;inset:0;overflow:hidden;border-radius:inherit";
+    const h = (this._h3 = { el, view: "ude", sel: null, api: null, model: null, err: "", busy: true });
+    slot.appendChild(el);
+    try {
+      const m = await import(`./familietavle-3d.js?v=${FT_VERSION}`);
+      if (this._h3 !== h) return;
+      const file = this._h3Cfg().file;
+      if (!this._h3Model || this._h3Model.file !== file) {
+        let url;
+        try {
+          url = (await this._hass.callWS({ type: "media_source/resolve_media", media_content_id: file })).url;
+        } catch (e) {
+          throw new Error(`Home Assistant kender ikke filen: ${e && e.message ? e.message : e}`);
+        }
+        const r = await fetch(url);
+        if (!r.ok) throw new Error(r.status === 404 ? "Filen med husmodellen findes ikke i Medier." : `Filen med husmodellen kunne ikke hentes (${r.status}).`);
+        this._h3Model = { file, model: await m.parseHouse(await r.arrayBuffer()) };
+      }
+      if (this._h3 !== h) return;
+      h.model = this._h3Model.model;
+      h.api = m.openHouse(el, {
+        model: h.model,
+        quality: this._h3Cfg().quality || (navigator.hardwareConcurrency > 4 ? "hoej" : "mellem"),
+        paused: () => !!this._svEl,
+        onDrag: (on) => { this._mDrag = on; if (on) this._armReturn(); },
+        onPick: (id) => this._h3Pick(id),
+        onFail: (t) => { if (this._h3 === h) this._h3Fail(t); },
+      });
+      this._h3Sync();
+      await h.api.setView(h.view);
+      if (this._h3 !== h) return;
+      h.busy = false;
+      this._render();
+    } catch (e) {
+      console.warn("Familietavle 3D:", e);
+      if (this._h3 === h) this._h3Fail(e && e.message ? e.message : String(e));
+    }
+  }
+
+  _h3Fail(text) {
+    const h = this._h3;
+    if (h.api) h.api.destroy();
+    h.api = null; h.busy = false; h.err = text;
+    this._mDrag = false;
+    if (this._page === "house3d") this._render();
+  }
+
+  _h3Close() {
+    const h = this._h3;
+    if (!h) return;
+    this._h3 = null;
+    if (h.api) { h.api.destroy(); this._mDrag = false; }
+    h.el.remove();
+  }
+
+  _h3Pick(id) {
+    const h = this._h3;
+    if (!h) return;
+    h.sel = id || null;
+    const e = id && h.model.meta.enheder.find((x) => x.id === id);
+    if (e && e.view !== h.view) return this._h3View(e.view, true);
+    this._render();
+  }
+
+  _h3View(v, keep) {
+    const h = this._h3;
+    if (!h || !h.api) return;
+    h.view = v;
+    if (!keep) h.sel = null;
+    this._render();
+    h.api.setView(v);
+  }
+
+  // Tilstanden for en enhed: on = i brug, na = kan ikke nås.
+  _h3Dev(e) {
+    const st = this._st(e.id), s = st ? st.state : "unavailable", d = e.id.split(".")[0];
+    const na = /^(unavailable|unknown)$/i.test(s);
+    if (d === "media_player") {
+      const p = this._musicPlayers().find((x) => x.entity === e.id || x.radio_entity === e.id);
+      if (p) {
+        const radio = this._st(p.radio_entity), r = this._mRadio(p), heos = radio && radio.state === "playing";
+        const on = s === "playing" || !!heos;
+        const txt = r && r.on ? this._mRadioTxt(r).filter((x) => x && x !== "Radio").join(" · ") : this._mStatus(s === "playing" || !heos ? st : radio);
+        return { on, na: na && !heos, name: p.name, text: txt, p };
+      }
+      const on = ["on", "playing", "paused", "idle", "buffering"].includes(s), a = st ? st.attributes : {};
+      return { on, na, name: e.navn, text: on ? [s === "paused" ? "Pause" : "Tændt", a.media_title || a.app_name || a.source].filter(Boolean).join(" · ") : na ? "Ikke tilgængelig" : "Slukket" };
+    }
+    if (d === "light" || d === "switch") {
+      const b = s === "on" && st.attributes.brightness ? Math.max(1, Math.round((st.attributes.brightness / 255) * 100)) : null;
+      return { on: s === "on", na, name: e.navn, text: na ? "Ikke tilgængelig" : s === "on" ? `Tændt${b ? ` · ${b} %` : ""}` : "Slukket" };
+    }
+    if (d === "vacuum") {
+      const room = this._st(this._h3Cfg().robot_room)?.state, out = !na && s !== "docked";
+      const T = { cleaning: "Støvsuger", returning: "Kører hjem", idle: "Holder stille", paused: "Pause", error: "Fejl", docked: "I dock" };
+      return { on: s === "cleaning" || s === "returning", na, name: e.navn, out, room: /^(unknown|unavailable)?$/.test(room || "") ? null : room, text: na ? "Ikke tilgængelig" : (T[s] || s) + (out && room && !/^(unknown|unavailable)$/.test(room) ? ` · ${room}` : "") };
+    }
+    const t = this._h3Tile(e.id);
+    if (t && t.type === "washer") { const left = parseInt(this._st(t.time_left)?.state, 10) || 0; return { on: !na, na: false, name: t.name || e.navn, text: na ? "Slukket" : left ? `Kører · ${left} min tilbage` : "Kører" }; }
+    if (t && t.type === "dishwasher") return { on: s === "run", na: false, name: t.name || e.navn, text: { run: "Kører", finished: "Færdig", delayedstart: "Udskudt start", ready: "Klar", pause: "Pause", actionrequired: "Kræver handling", error: "Fejl" }[s] || "Slukket" };
+    return { on: s === "on", na, name: e.navn, text: na ? "Ikke tilgængelig" : s };
+  }
+
+  // Felterne fra siden Hjemmet genbruges, så knapper og bekræftelser er de samme begge steder.
+  _h3Tile(id) {
+    for (const sec of (this._config.house && this._config.house.sections) || []) for (const t of sec.tiles || []) if ([t.entity, t.phase, t.state].includes(id)) return t;
+    return null;
+  }
+
+  _h3People() {
+    return Object.entries(this._h3Cfg().people || {}).map(([key, id]) => {
+      const p = this._person(key) || { key, name: key, color: "#5b6b7c" }, st = this._st(id), s = st?.state;
+      const home = s === "home", na = !s || s === "unknown" || s === "unavailable";
+      return { ...p, id, home, na, text: na ? "Ukendt" : home ? "Hjemme" : s === "not_home" ? "Ude" : s, since: st?.last_changed };
+    });
+  }
+
+  // Bilens position er ofte ukendt et øjeblik. Den bliver derfor stående, som den stod sidst, til den med sikkerhed er kørt.
+  _h3CarState() {
+    const c = this._h3Car();
+    if (!c) return null;
+    const s = this._st(c.tracker)?.state, known = s && !["unknown", "unavailable"].includes(s);
+    const key = "ft_h3car:" + c.tracker;
+    let home = known ? s === "home" : null;
+    try {
+      if (known) localStorage.setItem(key, home ? "1" : "0");
+      else home = localStorage.getItem(key) === "1";
+    } catch (e) {}
+    const soc = this._num(c.battery), ch = this._isCharging(c);
+    return { c, home: !!home, known: !!known, soc, charging: ch, name: c.name || this._h3Cfg().car_name || "Bilen", text: [home ? (known ? "Hjemme" : "Hjemme, sidst set") : "Ude", soc != null ? `${soc} %` : "", ch ? "lader" : ""].filter(Boolean).join(" · ") };
+  }
+
+  _h3Sync() {
+    const h = this._h3;
+    if (!h || !h.api) return;
+    const COL = { lyd: "#2f7fe0", tv: "#7a4fd0", lys: "#d9861a", maskine: "#1f8f63", robot: "#d2503c" };
+    const sun = this._st("sun.sun")?.attributes || {}, meta = h.model.meta, on = {}, color = {}, level = {}, marks = [];
+    let robot = null;
+    for (const e of meta.enheder) {
+      const d = this._h3Dev(e), a = this._st(e.id)?.attributes || {};
+      on[e.id] = d.on;
+      if (d.on && e.type === "lys") {
+        if (Array.isArray(a.rgb_color) && a.color_mode !== "color_temp") color[e.id] = "#" + a.rgb_color.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
+        if (a.brightness) level[e.id] = a.brightness / 255;
+      }
+      if (e.type === "robot") robot = { out: d.out, room: d.room };
+      marks.push({ id: e.id, type: e.type, color: COL[e.type], on: d.on, na: d.na, view: e.view, p: e.m || e.p, robot: e.type === "robot" });
+    }
+    this._h3People().filter((p) => p.home).forEach((p, i) => marks.push({ id: p.id, text: p.key, color: p.color, on: true, view: "ude", p: meta.personer, dx: i * 1.05 }));
+    const car = this._h3CarState();
+    if (car && car.home) marks.push({ id: "car", type: "bil", color: "#1f8f63", on: car.charging, view: "ude", p: meta.bil.maerke });
+    h.api.update({ el: sun.elevation ?? 30, az: sun.azimuth ?? 180, weather: this._st(this._config.weather)?.state || "", month: new Date().getMonth() + 1, on, color, level, marks, car: !!(car && car.home), robot, sel: h.sel });
+  }
+
+  _h3Weather() {
+    const st = this._st(this._config.weather);
+    if (!st) return "";
+    const t = st.attributes.temperature;
+    const W = { sunny: "Sol", "clear-night": "Klart", partlycloudy: "Let skyet", cloudy: "Overskyet", fog: "Tåge", rainy: "Regn", pouring: "Kraftig regn", snowy: "Sne", "snowy-rainy": "Slud", lightning: "Torden", "lightning-rainy": "Torden og regn", windy: "Blæst", "windy-variant": "Blæst og skyer", hail: "Hagl" };
+    return `<span class="h3wx">${esc([W[st.state] || "", t != null ? `${Math.round(t)}°` : ""].filter(Boolean).join(" · "))}</span>`;
+  }
+
+  _h3Detail() {
+    const h = this._h3, id = h.sel;
+    const person = this._h3People().find((p) => p.id === id);
+    if (person) return this._hTile({ icon: person.home ? "mdi:home-account" : "mdi:walk", name: person.name, status: person.text, sub: person.since && !person.na ? `Siden ${hm(new Date(person.since))} ${sameDay(new Date(person.since), new Date()) ? "i dag" : `${new Date(person.since).getDate()}. ${MONTH_SHORT[new Date(person.since).getMonth()]}`}` : "", on: person.home });
+    if (id === "car") {
+      const k = this._h3CarState(), r = this._num(k.c.range);
+      return this._hTile({ icon: k.charging ? "mdi:car-electric" : "mdi:car-side", name: k.name, status: k.text, sub: r != null ? `Rækkevidde ${Math.round(r)} km` : "", on: k.charging, actions: this._act("Åbn Energi", () => this._openPage("energy")) });
+    }
+    const e = h.model.meta.enheder.find((x) => x.id === id);
+    if (!e) return "";
+    const t = this._h3Tile(id);
+    if (t) return t.type === "washer" ? this._tileWasher(t) : t.type === "dishwasher" ? this._tileDishwasher(t) : this._tileEntity(t);
+    if (!id.startsWith("media_player.")) return this._tileEntity({ entity: id, name: e.navn });
+    const d = this._h3Dev(e), st = this._st(id), a = st ? st.attributes : {}, acts = [];
+    if (d.p) {
+      const r = this._mRadio(d.p), playing = st?.state === "playing";
+      if (r) acts.push(this._act(r.on ? "Stop radio" : "Start radio", () => this._mRadioToggle(r), null, "go"));
+      else if (playing || st?.state === "paused") acts.push(this._act(playing ? "Pause" : "Afspil", () => this._mSvc("media_player", playing ? "media_pause" : "media_play", { entity_id: (this._mGroup(d.p) || [id])[0] }), null, "go"));
+      acts.push(this._act("Åbn Musik", () => { this._mTarget = d.p.entity; this._openPage("music"); }));
+    } else if (["playing", "paused"].includes(st?.state)) acts.push(this._act(st.state === "playing" ? "Pause" : "Afspil", () => this._svc("media_player", st.state === "playing" ? "media_pause" : "media_play", { entity_id: id }), null, "go"));
+    const vol = d.p ? this._mVol(d.p) : a.volume_level, show = !d.na && vol != null && (d.p || d.on), v = Math.round((vol || 0) * 50) * 2;
+    return this._hTile({ icon: e.type === "tv" ? "mdi:television" : "mdi:speaker", name: d.name, status: d.text, sub: e.rum, on: d.on, off: d.na, actions: d.na ? "" : acts.join("") })
+      + (show ? `<div class="volrow h3vol"><ha-icon icon="mdi:volume-high"></ha-icon><input type="range" min="0" max="100" step="2" value="${v}" data-h3vol="${esc(id)}" aria-label="Lydstyrke ${esc(d.name)}" style="--v:${v}%"><span class="volnum">${v}</span></div>` : "");
+  }
+
+  _render3d() {
+    this._hActions = [];
+    const h = this._h3, names = h?.model?.meta.navne || { ude: "Udefra", f0: "Stueetage", f1: "1. sal" };
+    const view = h ? h.view : "ude", ready = h && h.api && h.model;
+    const seg = `<div class="h3seg" role="group" aria-label="Visning">${Object.entries(names).map(([k, n]) => `<button data-h3view="${k}" aria-pressed="${k === view}" class="${k === view ? "on" : ""}">${esc(n)}</button>`).join("")}</div>`;
+    const over = h && h.err ? `<div class="h3msg"><b>Huset kan ikke vises</b><span>${esc(h.err)}</span><button class="hbtn go" data-h3retry>Prøv igen</button></div>` : !h || h.busy ? `<div class="h3msg"><span>Henter huset …</span></div>` : "";
+    const ICON = { lyd: "mdi:speaker", tv: "mdi:television", lys: "mdi:lightbulb-outline", maskine: "mdi:washing-machine", robot: "mdi:robot-vacuum" };
+    const row = (id, icon, name, text, on, extra = "") => `<button class="h3row ${on ? "on" : ""}" data-h3sel="${esc(id)}">${icon}<span class="h3n"><b>${esc(name)}</b><small>${esc(text)}</small></span>${extra}<ha-icon class="h3go" icon="mdi:chevron-right"></ha-icon></button>`;
+    const people = this._h3People(), car = this._h3CarState();
+    let side = "";
+    if (ready && h.sel) {
+      side = `<div class="card h3card"><button class="h3all" data-h3sel=""><ha-icon icon="mdi:chevron-left"></ha-icon>Alle enheder</button><div class="h3detail">${this._h3Detail()}</div></div>`;
+    } else {
+      const devs = ready ? h.model.meta.enheder.filter((e) => e.view === view) : [];
+      side = `<div class="card h3card">${view === "ude" && (people.length || car) ? `<div class="chead"><h2>Hvem er hjemme</h2></div><div class="h3list">
+          ${people.map((p) => row(p.id, `<span class="h3p ${p.home ? "" : "away"}" style="--pc:${p.color}">${esc(p.key)}</span>`, p.name, p.text, false)).join("")}
+          ${car ? row("car", `<span class="h3i ${car.charging ? "on" : ""}"><ha-icon icon="${car.charging ? "mdi:car-electric" : "mdi:car-side"}"></ha-icon></span>`, car.name, car.text, false) : ""}</div>` : ""}
+        ${ready ? `<div class="chead ${view === "ude" ? "h3h2" : ""}"><h2>${esc(names[view])}</h2></div>` : ""}<div class="h3list">
+          ${devs.map((e) => { const d = this._h3Dev(e); return row(e.id, `<span class="h3i ${d.on ? "on" : ""} t-${e.type}"><ha-icon icon="${ICON[e.type] || "mdi:circle-outline"}"></ha-icon></span>`, d.name, d.text, d.on); }).join("") || `<div class="empty">${ready ? "Ingen enheder her." : ""}</div>`}</div></div>`;
+    }
+    return `${this._rb ? this._renderRb() : ""}<section class="h3scene"><div class="h3slot" data-h3slot></div>${seg}${over}</section><aside class="h3side">${side}</aside>`;
+  }
+
+  _bind3d() {
+    const root = this.shadowRoot, slot = root.querySelector("[data-h3slot]");
+    if (!this._h3) this._h3Start(slot);
+    else { slot.appendChild(this._h3.el); this._h3Sync(); }
+    root.querySelectorAll("[data-h3view]").forEach((b) => b.addEventListener("click", () => { const v = b.getAttribute("data-h3view"); if (this._h3?.api && v === this._h3.view && !this._h3.sel) this._h3.api.home(); else this._h3View(v); }));
+    root.querySelectorAll("[data-h3sel]").forEach((b) => b.addEventListener("click", () => this._h3Pick(b.getAttribute("data-h3sel"))));
+    const again = root.querySelector("[data-h3retry]");
+    if (again) again.addEventListener("click", () => { this._h3Close(); this._render(); });
+    root.querySelectorAll("[data-h3vol]").forEach((r) => {
+      const num = r.parentElement.querySelector(".volnum"), id = r.getAttribute("data-h3vol");
+      r.addEventListener("pointerdown", () => (this._mDrag = true));
+      r.addEventListener("pointercancel", () => (this._mDrag = false));
+      r.addEventListener("input", () => { num.textContent = r.value; r.style.setProperty("--v", r.value + "%"); });
+      r.addEventListener("change", () => {
+        this._mDrag = false;
+        if (this._musicPlayers().some((p) => p.entity === id)) this._muteSet([id], false);
+        this._svc("media_player", "volume_set", { entity_id: id, volume_level: Number(r.value) / 100 });
+      });
+    });
   }
 
   _armReturn() {
@@ -5736,10 +5990,11 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
 
     const wpx = (this._config.wish_prefix || "Ønske").toLowerCase();
     const shopCount = (this._shopItems || []).filter((i) => i.status === "needs_action" && !i.summary.toLowerCase().startsWith(wpx)).length;
+    const is3d = this._page === "house3d" && !!this._h3Cfg();
     const buttons = (this._config.buttons || [])
       .map((b, i) => {
         const badge = b.popup === "shopping" && shopCount ? `<span class="count">${shopCount}</span>` : "";
-        const on = b.popup === "shopping" ? this._shopOpen : !this._shopOpen && !!b.page && b.page === this._page;
+        const on = b.popup === "shopping" ? this._shopOpen : !this._shopOpen && !!b.page && b.page === (is3d ? "house" : this._page);
         return `<button class="dbtn ${on ? "on" : ""}" data-nav="${i}" ${on ? 'aria-current="page"' : ""}><span class="tico"><ha-icon icon="${esc(b.icon)}"></ha-icon>${badge}</span><span>${esc(b.label)}</span></button>`;
       })
       .join("") + `<button class="dbtn ${!this._shopOpen && this._page === "cal" ? "on" : ""}" data-opencal ${!this._shopOpen && this._page === "cal" ? 'aria-current="page"' : ""}><span class="tico"><ha-icon icon="mdi:calendar-month-outline"></ha-icon></span><span>Kalender</span></button>`;
@@ -5757,11 +6012,11 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const isMusic = this._page === "music";
     const isYear = this._page === "year";
     const isWeather = this._page === "weather";
-    const isSub = isHouse || isEnergy || isMusic || isYear || isWeather;
+    const isSub = is3d || isHouse || isEnergy || isMusic || isYear || isWeather;
     const cal = isCal ? this._renderCalendar(today) : null;
     const pageP = this._page && !isCal && !isSub ? this._person(this._page) : null;
     const headerLeft = isSub
-      ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">${esc(isWeather ? "Vejret" : isYear ? this._yCfg().title || "Årshjul" : isMusic ? this._config.music?.title || "Musik" : isEnergy ? this._config.energy?.title || "Energi" : this._config.house?.title || "Hjemmet")}</h1>`
+      ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">${esc(is3d ? this._h3Cfg().title || "Huset" : isWeather ? "Vejret" : isYear ? this._yCfg().title || "Årshjul" : isMusic ? this._config.music?.title || "Musik" : isEnergy ? this._config.energy?.title || "Energi" : this._config.house?.title || "Hjemmet")}</h1>`
       : isCal
       ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">Kalender</h1>`
       : pageP
@@ -5769,7 +6024,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
          <div class="date"><span class="hello" style="color:${pageP.color}">Hej ${esc(pageP.name)}!</span><span>${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]} · uge ${isoWeek(now)}</span></div>`
       : `<div id="clock" class="clock">${hm(now).replace(".", ":")}</div>
          <div class="date">${cap(DAY_LONG[now.getDay()])} ${now.getDate()}. ${MONTHS[now.getMonth()]}<span>uge ${isoWeek(now)} · ${now.getFullYear()}</span></div>`;
-    const headerRight = isSub ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : isCal ? `<div class="pills">${cal.pills}</div>` : pageP ? `<div class="hright">${this._renderCiHead(pageP.key)}<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div></div>` : `<div class="tquick">${this._carChip()}</div>`;
+    const headerRight = is3d || (isHouse && this._h3Cfg()) ? `<div class="hright h3right">${is3d ? this._h3Weather() : `<button class="back h3open" data-page="house3d"><ha-icon icon="mdi:cube-outline"></ha-icon>Se huset i 3D</button>`}<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div></div>` : isSub ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : isCal ? `<div class="pills">${cal.pills}</div>` : pageP ? `<div class="hright">${this._renderCiHead(pageP.key)}<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div></div>` : `<div class="tquick">${this._carChip()}</div>`;
 
     // v1.53: om aftenen (fra evening_from, standard kl. 19) viser forsidens I dag-kort morgendagen.
     const eveFrom = this._config.evening_from === false ? 99 : Number(this._config.evening_from ?? 19);
@@ -5842,8 +6097,8 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
           ${vid && !isCal && !isSub && !pageP ? `<div class="hw" data-openweather role="button" tabindex="0" aria-label="Åbn vejret">${this._renderWeather()}</div><div class="bannerrow">${this._countdowns(now)}${wasteB}</div>` : isCal || isSub ? "" : pageP ? (vid && banner.includes("bquote") ? "" : banner) : `<div class="bannerrow">${banner}${this._countdowns(now)}${wasteB}</div>`}
           ${headerRight}
         </header>
-        <main class="${isCal ? "calmain" : isHouse ? "housemain" : isEnergy ? "energymain" : isMusic ? "musicmain" : isYear ? "yearmain" : isWeather ? "weathermain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
-          ${isCal ? cal.grid : isHouse ? this._renderHouse() : isEnergy ? this._renderEnergy() : isMusic ? this._renderMusic() : isYear ? this._renderYear() : isWeather ? this._renderWeatherPage() : `${pageP ? mainPerson : mainHome}
+        <main class="${isCal ? "calmain" : isHouse ? "housemain" : is3d ? "h3main" : isEnergy ? "energymain" : isMusic ? "musicmain" : isYear ? "yearmain" : isWeather ? "weathermain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
+          ${isCal ? cal.grid : isHouse ? this._renderHouse() : is3d ? this._render3d() : isEnergy ? this._renderEnergy() : isMusic ? this._renderMusic() : isYear ? this._renderYear() : isWeather ? this._renderWeatherPage() : `${pageP ? mainPerson : mainHome}
           <nav class="rail">${rail}</nav>`}
         </main>
         <nav class="dock" aria-label="Sider">${buttons}</nav>
@@ -5940,7 +6195,9 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     this._fitHome();
     requestAnimationFrame(() => { this._fitTop(); this._fitHome(); });
     this.shadowRoot.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => this._openPage(b.getAttribute("data-page"))));
-    if (isHouse || isEnergy) this._bindHouse(); // v1.60: Energi bruger samme knapper (Monta start/stop)
+    if (is3d) this._bind3d();
+    else if (this._h3) this._h3Close();
+    if (isHouse || isEnergy || is3d) this._bindHouse(); // v1.60: Energi bruger samme knapper (Monta start/stop)
     if (isMusic) this._bindMusic();
     this.shadowRoot.querySelectorAll("[data-sk3d]").forEach((b) => b.addEventListener("click", () => { this._sk3Day = Number(b.getAttribute("data-sk3d")); this._render(); }));
     if (isYear) {
@@ -7564,6 +7821,32 @@ function glasArt(mood, home) {
 }
 
 const GLAS_STYLE = `
+/* ---------- v1.77: huset i 3D ---------- */
+main.h3main { grid-template-columns:minmax(0,1fr) 340px; }
+.h3scene { position:relative; min-height:0; border-radius:24px; border:1px solid var(--rim, var(--line)); background:var(--soft); }
+.h3slot { position:absolute; inset:0; border-radius:23px; overflow:hidden; contain:strict; }
+.h3seg { position:absolute; left:14px; top:14px; display:flex; gap:4px; padding:4px; border-radius:18px; background:rgba(16,28,42,.78); }
+.h3seg button { min-height:44px; padding:0 18px; border:0; border-radius:14px; background:none; color:#fff; font:600 16px var(--bfont); cursor:pointer; }
+.h3seg button.on { background:#fff; color:#14263a; } .h3seg button:focus-visible, .h3row:focus-visible, .h3all:focus-visible { outline:3px solid var(--val, #2f7fe0); outline-offset:2px; }
+.h3msg { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); display:flex; flex-direction:column; gap:10px; align-items:center; text-align:center; width:max-content; max-width:min(420px, calc(100% - 32px)); padding:18px 22px; border-radius:18px; background:rgba(16,28,42,.86); color:#fff; font-size:16px; } .h3msg b { font-size:20px; } .h3msg .hbtn { background:#fff; color:#14263a; min-height:48px; padding:0 22px; }
+.h3side { min-height:0; display:flex; flex-direction:column; } .h3card { flex:1; overflow-y:auto; scrollbar-width:thin; padding:14px; }
+.h3card .chead { margin:0 4px 6px; } .h3card .chead.h3h2 { margin-top:14px; } .h3card h2 { font-size:20px; }
+.h3list { display:flex; flex-direction:column; }
+.h3row { display:flex; align-items:center; gap:12px; min-height:50px; padding:4px; border:0; border-radius:14px; background:none; color:var(--text); font:inherit; text-align:left; cursor:pointer; }
+.h3row + .h3row { border-top:1px solid var(--hair, var(--line)); border-radius:0; }
+.h3n { flex:1; min-width:0; display:flex; flex-direction:column; line-height:1.25; } .h3n b { font-size:16px; font-weight:600; } .h3n small { font-size:14px; color:var(--muted); } .h3n b, .h3n small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.h3go { --mdc-icon-size:20px; color:var(--muted); flex:none; }
+.h3p, .h3i { width:36px; height:36px; flex:none; border-radius:50%; display:flex; align-items:center; justify-content:center; --mdc-icon-size:20px; }
+.h3p { background:var(--pc); color:#fff; font-weight:700; } .h3p.away { background:none; border:2px solid var(--pc); color:var(--text); }
+.h3i { background:var(--soft); color:var(--muted); } .h3i.on { background:#1f8f63; color:#fff; } .h3i.on.t-lyd { background:#2f7fe0; } .h3i.on.t-tv { background:#7a4fd0; } .h3i.on.t-lys { background:#c97712; } .h3i.on.t-robot { background:#d2503c; }
+.h3all { display:flex; align-items:center; gap:4px; min-height:44px; padding:0 12px 0 4px; margin-bottom:8px; border:0; background:none; color:var(--text); font:600 16px var(--bfont); cursor:pointer; align-self:flex-start; border-radius:12px; }
+.h3detail .htile { width:100%; } .h3vol { margin-top:14px; padding:0 4px; }
+.h3right { margin-left:auto; display:flex; align-items:center; gap:20px; } .h3right .clock.small { margin-left:0; } .h3wx { font-weight:600; font-size:18px; color:var(--muted); }
+.h3open { padding-left:14px; gap:8px; min-height:48px; }
+@media (max-width: 900px) {
+  main.h3main { grid-template-columns:minmax(0,1fr); } .h3scene { height:52vh; min-height:340px; } .h3card { overflow:visible; }
+  .h3seg { left:10px; right:10px; top:10px; } .h3seg button { flex:1; padding:0 6px; } .h3right { gap:12px; } .h3right .h3wx { display:none; }
+}
 /* ---------- v1.70: glas (standard). style: "glow" giver det gamle udseende, "flat" det helt enkle. ----------
    Alt er stillestående: ingen sløring (backdrop-filter), ingen animation. Baggrund (--sky) og kortenes skær (--glb) er
    små, færdigtegnede billeder fra glasArt, så en lille kiosk-pc ikke skal regne farveovergange ved hver tegning.

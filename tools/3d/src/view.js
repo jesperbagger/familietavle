@@ -1,0 +1,287 @@
+// Husets side på tavlen: viser den private husmodel med vejr, lys og enhedernes tilstand. Kender ingen navne eller entiteter selv.
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { readModel, makeStore } from "./model.js";
+import { makeWeather } from "./weather.js";
+import { seasonOf, skyOf } from "./sky.js";
+
+const PIN = 46, HIT = 30; // mærkernes højde og trykradius i pixels
+const white = new THREE.Color("#ffffff");
+const V3 = (a) => new THREE.Vector3(...a);
+
+function paint(w, h, draw) {
+  const c = document.createElement("canvas"); c.width = w; c.height = h; draw(c.getContext("2d"), w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const glowTex = () => paint(128, 128, (g) => { const r = g.createRadialGradient(64, 64, 0, 64, 64, 64); for (const [p, a] of [[0, 1], [0.12, 0.72], [0.35, 0.28], [0.7, 0.06], [1, 0]]) r.addColorStop(p, `rgba(255,255,255,${a})`); g.fillStyle = r; g.fillRect(0, 0, 128, 128); });
+// Lyskegle på en væg: smal ved lampen og bredere længere væk. Lampen er i bunden af billedet.
+const coneTex = () => paint(96, 128, (g, w, h) => {
+  const d = g.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const t = (h - 1 - y) / (h - 1), u = Math.abs(x / (w - 1) * 2 - 1), b = 0.1 + 0.75 * Math.sqrt(t), i = (y * w + x) * 4;
+    d.data[i] = d.data[i + 1] = d.data[i + 2] = 255; d.data[i + 3] = 255 * Math.exp(-1.7 * (u / b) ** 2) * (1 - t) ** 0.95 * Math.min(1, (1 - u) * 5);
+  }
+  g.putImageData(d, 0, 0);
+});
+const curtainTex = () => paint(128, 128, (g, w, h) => { for (let x = 4; x < w; x += 9) for (let y = 3 + (x % 7); y < h; y += 8) { const r = g.createRadialGradient(x, y, 0, x, y, 5); r.addColorStop(0, "rgba(255,255,255,1)"); r.addColorStop(0.3, "rgba(255,255,255,.35)"); r.addColorStop(1, "rgba(255,255,255,0)"); g.fillStyle = r; g.fillRect(x - 5, y - 5, 10, 10); } });
+const screenTex = () => paint(64, 36, (g, w, h) => { const r = g.createLinearGradient(0, 0, w, h); r.addColorStop(0, "#9fd0ff"); r.addColorStop(0.5, "#5d8fe0"); r.addColorStop(1, "#c59be8"); g.fillStyle = r; g.fillRect(0, 0, w, h); });
+
+/* ---- mærker ---- */
+const ICON = {
+  lyd: (g) => { g.beginPath(); g.roundRect(-9, -14, 18, 28, 4); g.fill(); g.globalCompositeOperation = "destination-out"; g.beginPath(); g.arc(0, 5, 5.5, 0, 7); g.arc(0, -7, 2.6, 0, 7); g.fill(); },
+  tv: (g) => { g.beginPath(); g.roundRect(-15, -11, 30, 19, 3); g.fill(); g.fillRect(-7, 10, 14, 3); g.globalCompositeOperation = "destination-out"; g.fillRect(-12, -8, 24, 13); },
+  lys: (g) => { g.beginPath(); g.arc(0, -4, 10, 0, 7); g.fill(); g.fillRect(-5, 4, 10, 5); g.beginPath(); g.roundRect(-4, 10.5, 8, 4, 2); g.fill(); },
+  maskine: (g) => { g.beginPath(); g.roundRect(-12, -14, 24, 28, 3.5); g.fill(); g.globalCompositeOperation = "destination-out"; g.beginPath(); g.arc(0, 3, 7.5, 0, 7); g.fill(); g.fillRect(-9, -11, 7, 3); g.globalCompositeOperation = "source-over"; g.beginPath(); g.arc(0, 3, 4, 0, 7); g.fill(); },
+  robot: (g) => { g.beginPath(); g.arc(0, 0, 13.5, 0, 7); g.fill(); g.globalCompositeOperation = "destination-out"; g.beginPath(); g.arc(0, -3, 5, 0, 7); g.fill(); g.fillRect(-7, 6, 14, 2.6); g.globalCompositeOperation = "source-over"; g.beginPath(); g.arc(0, -3, 2.6, 0, 7); g.fill(); },
+  bil: (g) => { g.beginPath(); g.moveTo(-15, 5); g.lineTo(-15, -1); g.quadraticCurveTo(-14, -3, -11, -3.5); g.lineTo(-7, -9.5); g.quadraticCurveTo(-6, -11, -4, -11); g.lineTo(6, -11); g.quadraticCurveTo(8, -11, 9.5, -9); g.lineTo(13, -3.5); g.quadraticCurveTo(15.5, -3, 15.5, 0); g.lineTo(15.5, 5); g.closePath(); g.fill(); for (const x of [-8.5, 8.5]) { g.beginPath(); g.arc(x, 6, 4.4, 0, 7); g.fill(); } },
+};
+function pinTex({ type, text, color, on, na, sel }) {
+  const S = 2.5;
+  return paint(56 * S, 66 * S, (g) => {
+    g.scale(S, S); g.translate(28, 27);
+    const fill = on ? color : "#ffffff", ink = on ? "#ffffff" : na ? "#a7afb8" : "#4a5663";
+    g.shadowColor = "rgba(10,20,35,.45)"; g.shadowBlur = 5 * S; g.shadowOffsetY = 1.5 * S;
+    g.fillStyle = sel ? "#132130" : fill; g.globalAlpha = na && !sel ? 0.85 : 1;
+    g.beginPath(); g.arc(0, 0, 22, Math.PI * 0.72, Math.PI * 2.28); g.lineTo(0, 34); g.closePath(); g.fill();
+    g.shadowColor = "transparent"; g.globalAlpha = 1;
+    g.beginPath(); g.arc(0, 0, sel ? 18.5 : 22, 0, 7); g.fillStyle = fill; g.fill();
+    if (text) { g.fillStyle = "#fff"; g.font = "700 24px Inter, system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(text, 0, 1.5); return; }
+    // ikonet tegnes for sig, så udskæringer ikke går igennem mærket
+    const c = document.createElement("canvas"); c.width = c.height = 40 * S; const k = c.getContext("2d"); k.scale(S, S); k.translate(20, 20); k.scale(0.86, 0.86); k.fillStyle = ink; (ICON[type] || ICON.maskine)(k);
+    g.drawImage(c, -20, -20, 40, 40);
+  });
+}
+
+// fladen fra modellens liste: [midte, halv bredde, halv højde]
+function quad([c, x, y], mat) {
+  const C = V3(c), X = V3(x), Y = V3(y), g = new THREE.BufferGeometry(), p = [];
+  for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) p.push(...C.clone().addScaledVector(X, a).addScaledVector(Y, b).toArray());
+  g.setAttribute("position", new THREE.Float32BufferAttribute(p, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2)); g.setIndex([0, 1, 2, 0, 2, 3]);
+  const m = new THREE.Mesh(g, mat); m.renderOrder = 2; return m;
+}
+const adds = (map, color = "#ffd9a0") => new THREE.MeshBasicMaterial({ map, color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+
+export const parseHouse = readModel;
+
+// opt: { model, quality: "hoej" | "mellem", onPick(id), onDrag(bool), onFail(tekst) }
+export function openHouse(box, opt) {
+  const { model } = opt, { meta } = model, high = opt.quality === "hoej";
+  const canvas = document.createElement("canvas");
+  canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none";
+  box.appendChild(canvas);
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: high, alpha: true, powerPreference: "high-performance" });
+  renderer.shadowMap.enabled = true; renderer.shadowMap.autoUpdate = false;
+  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(38, 1, 0.1, 400), store = makeStore(model);
+  scene.fog = new THREE.Fog("#ffffff", 200, 900);
+  const hemi = new THREE.HemisphereLight(), sun = new THREE.DirectionalLight();
+  sun.castShadow = true; sun.shadow.mapSize.setScalar(high ? 2048 : 1024);
+  scene.add(hemi, sun, sun.target);
+  const ctl = new OrbitControls(cam, canvas);
+  ctl.maxPolarAngle = 1.47; ctl.screenSpacePanning = false; ctl.rotateSpeed = 0.8;
+  const tex = { glow: glowTex(), cone: coneTex(), curtain: curtainTex(), screen: screenTex() }, pins = {}, groups = {}, extra = {}, disp = [];
+  let S = { el: 30, az: 180, weather: "", month: 6, on: {}, color: {}, marks: [], car: false, robot: null, sel: null };
+  let view = null, dead = false, dirty = true, raf = 0, prev = 0, clock = 0, sky = null, wx = null, near = [], wxView = "", robotAt = null, shadowKey = "", token = 0, W = 1, H = 1;
+
+  /* ---- visninger ---- */
+  const viewOf = (g) => g.split(".")[0];
+  function ensure(v) {
+    if (groups[v]) return;
+    groups[v] = new THREE.Group(); groups[v].visible = false;
+    for (const n of store.names) if (viewOf(n) === v) { const g = store.group(n); groups[n] = g; groups[v].add(g); }
+    extras(v); scene.add(groups[v]);
+  }
+  function extras(v) {
+    const put = (o, id, k = {}) => { o.visible = false; groups[v].add(o); (extra[v] ??= []).push({ o, id, ...k }); return o; };
+    for (const s of meta.skaerme.filter((s) => s.view === v)) put(quad(s.q, new THREE.MeshBasicMaterial({ map: tex.screen, side: THREE.DoubleSide, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })), s.id);
+    for (const l of meta.lamper.filter((l) => l.view === v)) {
+      if (l.p) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glow, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false })); s.position.set(...l.p); s.scale.setScalar(l.r); put(s, l.id, { tint: 1, k: 1 }); }
+      if (l.baand) put(quad(l.baand, adds(tex.curtain)), l.id, { tint: 1, k: 1 });
+      if (l.gulv) put(quad([[l.gulv[0], 0.03, l.gulv[1]], [l.gulv[2], 0, 0], [0, 0, l.gulv[2]]], adds(tex.glow)), l.id, { tint: 1, k: 0.45, dark: 1 });
+    }
+    if (v !== "ude") return;
+    for (const q of meta.vinduer) put(quad(q.q, new THREE.MeshBasicMaterial({ color: "#ffc877", transparent: true, side: THREE.DoubleSide, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })), q.id, { tint: 1, k: 0.85, dark: 1 });
+    const L = meta.vaeglamper, cone = adds(tex.cone, "#ffc987"), pool = adds(tex.glow, "#ffc987");
+    for (const l of L.l) {
+      const [x, y, z] = l.p, [nx, nz] = l.n, o = 0.05, c = [x + nx * o, y, z + nz * o], t = [-nz, 0, nx], up = l.op || 0.7, dn = y - l.g, wide = (h) => 0.55 + h * 0.42;
+      for (const [h, s] of [[up, 1], [dn, -1]]) put(quad([[c[0], y + s * (h / 2 + 0.02), c[2]], t.map((q) => q * wide(h)), [0, s * h / 2, 0]], cone), L.id, { k: 1, dark: 1 });
+      put(quad([[x + nx * 0.75, l.g + 0.07, z + nz * 0.75], [t[0] * 1.35, 0, t[2] * 1.35], [nx * 0.8, 0, nz * 0.8]], pool), L.id, { k: 0.6, dark: 1 });
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(meta.kaede.p.flat(), 3));
+    put(new THREE.Points(g, new THREE.PointsMaterial({ map: tex.glow, color: "#ffd48a", size: 0.34, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false })), meta.kaede.id, { k: 1, dark: 0.4 });
+    const b = groups[meta.bil.gruppe]; b.position.set(...meta.bil.p); b.rotation.z = meta.bil.haeld;
+  }
+
+  function setView(v) {
+    const same = v === view;
+    ensure(v);
+    for (const k of Object.keys(meta.views)) if (groups[k]) groups[k].visible = k === v;
+    view = v;
+    const q = meta.views[v];
+    cam.fov = q.fov; ctl.minDistance = q.min; ctl.maxDistance = q.max; ctl.enablePan = v !== "ude";
+    home(); apply(true);
+    if (same) return Promise.resolve();
+    // tegn først, når billederne til fladerne er læst, og grafikchippen er klar
+    const t = ++token; canvas.style.visibility = "hidden";
+    return store.ready().then(() => (renderer.compileAsync ? renderer.compileAsync(scene, cam).catch(() => {}) : 0)).then(() => { if (dead || t !== token) return; canvas.style.visibility = ""; dirty = true; });
+  }
+  function home() {
+    const q = meta.views[view], [p, t] = q.cam, aim = W < H * 1.25 ? Math.max(1, (view === "ude" ? 1.35 : 1.05) * H / W) : 1;
+    ctl.target.set(...t); cam.position.set(...p).sub(ctl.target).multiplyScalar(aim).add(ctl.target);
+    ctl.maxDistance = Math.max(q.max, cam.position.distanceTo(ctl.target)); project(); ctl.update();
+  }
+  function project() { cam.aspect = W / H; cam.updateProjectionMatrix(); }
+
+  /* ---- tilstand ---- */
+  function update(s) { S = { ...S, ...s }; if (view) apply(false); }
+  function apply(force) {
+    const inside = view !== "ude", q = meta.views[view];
+    sky = skyOf({ el: S.el, az: S.az, state: S.weather, nord: meta.nord || 0 });
+    const bg = `linear-gradient(${sky.top}, ${sky.low})`; if (box.style.background !== bg) box.style.background = bg;
+    hemi.color.set(sky.hemiColor); hemi.groundColor.set(sky.hemiLow);
+    // Indenfor er lyset roligere: rummene skal kunne ses på alle tider af døgnet.
+    hemi.intensity = inside ? 1.75 + 0.5 * sky.day : sky.hemi; if (inside) { hemi.color.lerp(white, 0.55); hemi.groundColor.lerp(white, 0.35); }
+    sun.intensity = inside ? 0.5 + 1.3 * sky.day * (1 - sky.cover * 0.5) : sky.sun; sun.color.set(inside && sky.night > 0.5 ? "#c4d3f2" : sky.sunColor);
+    const d = inside ? [-0.3, 0.72, 0.62] : sky.dir, m = V3(q.midt), key = view + d.map((v) => v.toFixed(2)).join();
+    sun.target.position.copy(m); sun.position.copy(m).addScaledVector(V3(d).normalize(), 42);
+    if (key !== shadowKey) {
+      const c = sun.shadow.camera, [a, b] = q.sk;
+      Object.assign(c, { left: -a, right: a, top: b, bottom: -b, near: 1, far: 90 }); c.updateProjectionMatrix(); sun.shadow.normalBias = inside ? 0.03 : 0.06;
+      shadowKey = key; shade();
+    }
+    scene.fog.color.set(sky.low); [scene.fog.near, scene.fog.far] = inside ? [200, 900] : sky.fog ? [16, 78] : sky.fall ? [45, 260] : [120, 700];
+    const [leaf, grass] = seasonOf(S.month), M = store.mats, frost = sky.fall === "snow" && !inside ? 1 : 0;
+    if (M.blad) M.blad.color.set(leaf); if (M.graes) M.graes.color.set(grass);
+    for (const [k, v] of [["graes", 0.34], ["tagb", 0.26], ["tag", 0.2], ["sten", 0.2], ["flis", 0.2], ["blad", 0.14], ["asfalt", 0.08]]) if (M[k]) M[k].emissive.setScalar(frost * v * (0.25 + 0.75 * sky.day)); // let drys af sne, mens det sner
+    /* lamper, skærme, vinduer */
+    for (const x of extra[view] || []) {
+      const on = !!S.on[x.id]; x.o.visible = on; if (!on) continue;
+      if (x.k) { const f = x.k * (x.dark ? 1 - x.dark * 0.9 * sky.day : 1); x.o.material.opacity = f * (x.tint ? 0.55 + 0.45 * (S.level?.[x.id] ?? 1) : 1); x.o.material.transparent = true; }
+      if (x.tint) x.o.material.color.set(S.color[x.id] || "#ffd9a0");
+    }
+    if (groups.ude) { const b = groups[meta.bil.gruppe]; if (b.visible !== !!S.car) { b.visible = !!S.car; shade(); } }
+    robot(force); marks(); weather(inside); dirty = true;
+  }
+  const shade = () => { renderer.shadowMap.needsUpdate = true; dirty = true; };
+
+  function robot(force) {
+    const R = meta.robot, g = groups[R.gruppe]; if (!g) return;
+    const r = S.robot || {}, p = r.out && R.rum[r.room] ? R.rum[r.room] : R.dok, to = [p[0] - R.dok[0], p[1] - R.dok[1]];
+    if (robotAt && robotAt.to[0] === to[0] && robotAt.to[1] === to[1] && !force) return;
+    robotAt = { to, from: [g.position.x, g.position.z], t: force ? 1 : 0 };
+    if (force) { g.position.set(to[0], 0, to[1]); if (view === "f0") shade(); }
+  }
+
+  function marks() {
+    for (const m of near) scene.remove(m.o);
+    near = [];
+    for (const m of S.marks) {
+      if (m.view !== view || m.hide) continue;
+      const k = [m.type, m.text, m.color, m.on, m.na, S.sel === m.id].join("|");
+      const mat = (pins[k] ??= new THREE.SpriteMaterial({ map: pinTex({ ...m, sel: S.sel === m.id }), depthTest: false, depthWrite: false, sizeAttenuation: false, transparent: true, fog: false }));
+      const o = new THREE.Sprite(mat); o.center.set(0.5 - (m.dx || 0), 0.06); o.renderOrder = S.sel === m.id ? 12 : 10;
+      const p = V3(m.p); if (m.robot && groups[meta.robot.gruppe]) p.add(groups[meta.robot.gruppe].position);
+      o.position.copy(p); scene.add(o); near.push({ o, m });
+    }
+    scalePins();
+  }
+  function scalePins() { const h = PIN * 1.2 / H * 2 * Math.tan(cam.fov * Math.PI / 360); for (const { o } of near) o.scale.set(h * 56 / 66, h, 1); }
+
+  function weather(inside) {
+    if (sky.fall && wxView !== view) {
+      drop(); const q = meta.views[view], [x0, x1, z0, z1] = q.fod, B = inside ? { x0: x0 - 7, x1: x1 + 7, z0: z0 - 7, z1: z1 + 7 } : { x0: -13, x1: 31, z0: -1.8, z1: 15.6 };
+      wx = makeWeather(B, inside ? { x0, x1, z0, z1 } : { x0: 0, x1: 0, z0: 0, z1: 0 }, 2200, 2000); scene.add(wx.rain, wx.snow); wxView = view; size();
+      wx.u.inside.value = inside ? 1 : 0;
+    }
+    if (!wx) return;
+    wx.rain.visible = sky.fall === "rain"; wx.snow.visible = sky.fall === "snow"; wx.u.dim.value = 0.5 + 0.5 * sky.day;
+    wx.rain.geometry.setDrawRange(0, sky.heavy ? 4400 : 2400);
+  }
+  function drop() { if (!wx) return; for (const o of [wx.rain, wx.snow]) { scene.remove(o); o.geometry.dispose(); o.material.dispose(); } wx = null; wxView = ""; }
+
+  // Mærker, der dækker hinanden på skærmen, skubbes glidende fra hinanden til siden.
+  const pv = new THREE.Vector3();
+  function spread() {
+    const P = near.map((n) => { pv.copy(n.o.position).project(cam); n.x = (pv.x + 1) / 2 * W + (n.m.dx || 0) * PIN; n.y = (1 - pv.y) / 2 * H; n.s = 0; return n; }).sort((a, b) => a.x - b.x);
+    for (let k = 0; k < 3; k++) for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {
+      const a = P[i], b = P[j], dx = b.x + b.s - a.x - a.s, dy = Math.abs(a.y - b.y); if (dx > 42 || dy > 40) continue;
+      const q = (42 - dx) / 2 * Math.min(1, (40 - dy) / 14); a.s -= q; b.s += q;
+    }
+    for (const n of P) n.o.center.x = 0.5 - (n.x + n.s - (n.x - (n.m.dx || 0) * PIN)) / (PIN * 1.2 * 56 / 66);
+  }
+
+  /* ---- vægge, der står i vejen for kameraet ---- */
+  function cull() {
+    const c = cam.position; let ch = false;
+    for (const [n, r] of Object.entries(meta.skjul)) {
+      if (viewOf(n) !== view || !groups[n]) continue;
+      let v = true;
+      if (r.h) v = r.h[0] * c.x + r.h[1] * c.y + r.h[2] * c.z > r.h[3];
+      else if (r.near) v = Math.hypot(c.x - r.near[0], c.y - r.near[1], c.z - r.near[2]) < r.near[3];
+      else if (r.top) { const [x0, x1, z0, z1, k] = r.top; v = c.y > k * Math.hypot(Math.max(x0 - c.x, c.x - x1, 0), Math.max(z0 - c.z, c.z - z1, 0)); }
+      if (groups[n].visible !== v) { groups[n].visible = v; ch = true; }
+    }
+    if (ch) renderer.shadowMap.needsUpdate = true;
+  }
+
+  function size() {
+    const r = box.getBoundingClientRect(); if (r.width < 2 || r.height < 2) return;
+    const w = Math.round(r.width), h = Math.round(r.height), pr = high ? Math.min(devicePixelRatio || 1, 2) : Math.min(devicePixelRatio || 1, 1);
+    if (w !== W || h !== H || renderer.getPixelRatio() !== pr) { const first = W === 1; W = w; H = h; renderer.setPixelRatio(pr); renderer.setSize(w, h, false); if (view && first) home(); else project(); scalePins(); }
+    if (wx) wx.u.px.value = pr * h / 900;
+    dirty = true;
+  }
+
+  function loop(now) {
+    if (dead) return;
+    raf = requestAnimationFrame(loop);
+    const dt = Math.min(now - prev, 100) / 1000; prev = now;
+    if (!view || !canvas.isConnected || document.hidden || opt.paused?.()) return;
+    const falling = wx && (wx.rain.visible || wx.snow.visible);
+    if (falling) { clock += dt; wx.u.t.value = clock; }
+    if (robotAt && robotAt.t < 1 && view === "f0") {
+      robotAt.t = Math.min(1, robotAt.t + dt / 2.5); const t = robotAt.t * robotAt.t * (3 - 2 * robotAt.t), g = groups[meta.robot.gruppe], f = robotAt.from, e = robotAt.to;
+      g.position.set(f[0] + (e[0] - f[0]) * t, 0, f[1] + (e[1] - f[1]) * t); for (const { o, m } of near) if (m.robot) o.position.copy(V3(m.p)).add(g.position); shade();
+    }
+    if (!falling && !dirty) return;
+    dirty = false; cull(); spread();
+    renderer.render(scene, cam); api.frames++;
+  }
+
+  /* ---- fingre ---- */
+  let down = null;
+  const fingers = new Set();
+  ctl.addEventListener("change", () => {
+    if (view !== "ude") { const [x0, x1, z0, z1] = meta.views[view].fod, t = ctl.target, x = Math.max(x0, Math.min(x1, t.x)), z = Math.max(z0, Math.min(z1, t.z)); if (x !== t.x || z !== t.z) { cam.position.x += x - t.x; cam.position.z += z - t.z; t.x = x; t.z = z; } }
+    dirty = true;
+  });
+  const on = (t, e, f) => { t.addEventListener(e, f); disp.push(() => t.removeEventListener(e, f)); };
+  on(canvas, "pointerdown", (e) => { fingers.add(e.pointerId); down = fingers.size === 1 ? { x: e.clientX, y: e.clientY, t: performance.now() } : null; opt.onDrag?.(true); });
+  const up = (e) => {
+    if (!fingers.delete(e.pointerId)) return;
+    if (!fingers.size) opt.onDrag?.(false);
+    if (e.type === "pointerup" && down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 10 && performance.now() - down.t < 700) { const id = hit(e.clientX, e.clientY); if (id !== S.sel) opt.onPick?.(id); }
+    down = null;
+  };
+  on(window, "pointerup", up); on(window, "pointercancel", up);
+  on(canvas, "webglcontextlost", (e) => { e.preventDefault(); if (!dead) opt.onFail?.("Skærmens grafik løb tør for hukommelse eller genstartede."); });
+  function spots() {
+    const r = canvas.getBoundingClientRect(), v = new THREE.Vector3();
+    return near.map(({ o, m, s = 0 }) => { v.copy(o.position).project(cam); return { id: m.id, x: r.left + (v.x + 1) / 2 * r.width + (m.dx || 0) * PIN + s, y: r.top + (1 - v.y) / 2 * r.height - PIN * 0.72 }; });
+  }
+  function hit(x, y) { let b = null, d = HIT; for (const s of spots()) { const q = Math.hypot(s.x - x, s.y - y); if (q < d) { d = q; b = s.id; } } return b; }
+
+  const ro = new ResizeObserver(size); ro.observe(box); disp.push(() => ro.disconnect());
+  const api = {
+    frames: 0, setView, update, home, spots, get view() { return view; }, get size() { return [W, H]; }, info: () => renderer.info.render,
+    look: (p, t) => { cam.position.set(...p); ctl.target.set(...t); ctl.update(); dirty = true; },
+    destroy() {
+      if (dead) return;
+      dead = true; cancelAnimationFrame(raf); disp.forEach((f) => f()); ctl.dispose(); drop();
+      scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); for (const m of [].concat(o.material || [])) { if (m.map) { m.map.image?.close?.(); m.map.dispose(); } m.dispose(); } });
+      for (const m of [...Object.values(pins), ...Object.values(store.mats)]) { m.map?.dispose(); m.dispose(); } for (const t of Object.values(tex)) t.dispose();
+      sun.shadow.dispose(); renderer.dispose(); renderer.forceContextLoss(); canvas.remove();
+    },
+  };
+  size(); raf = requestAnimationFrame(loop);
+  return api;
+}

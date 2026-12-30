@@ -39,6 +39,10 @@ views:
           players:
             - { entity: media_player.kokken_ma, name: Køkken, radio_entity: media_player.kokken_heos }
             - { entity: media_player.stue_ma, name: Stue }
+        model3d:              # valgfri: knappen "Se huset i 3D" på siden Hjemmet
+          file: media-source://media_source/local/husmodel.png   # privat fil i Home Assistants medier
+          people: { A: person.anna, B: person.bo }
+          robot_room: sensor.robot_nuvaerende_rum
         house:                # siden bag knappen med page: house
           title: Hjemmet
           sections:
