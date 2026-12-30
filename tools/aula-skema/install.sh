@@ -39,15 +39,15 @@ if [ ! -f "$ENVF" ] || [ "${AULA_SKEMA_RECONFIGURE:-}" = 1 ]; then
   echo "==> Indstillinger (gemmes kun på denne server, i $ENVF)"
   read -r -p "Home Assistant-adresse (fx https://xxxx.ui.nabu.casa): " HA_URL </dev/tty
   read -r -s -p "Langtidsholdbart adgangstoken fra HA (vises ikke, når du indsætter): " HA_TOKEN </dev/tty; echo
-  read -r -p "Børn til skema, fx sigurd=5064449 (tom = alle børn i Aula): " SKEMA_BOERN </dev/tty
-  read -r -p "Børn til komme/gå, fx gry=111,sigurd=222 (tom = samme som skema): " KOMMEGAA_BOERN </dev/tty
+  read -r -p "Børn til skema, fx oskar=1234567 (tom = alle børn i Aula): " SKEMA_BOERN </dev/tty
+  read -r -p "Børn til komme/gå, fx ella=111,oskar=222 (tom = samme som skema): " KOMMEGAA_BOERN </dev/tty
   install -d -m 755 /etc/aula-skema
   umask 077
   printf 'HA_URL=%s\nHA_TOKEN=%s\nSKEMA_BOERN=%s\nKOMMEGAA_BOERN=%s\nAULA_MCP_URL=%s\n' "${HA_URL%/}" "$HA_TOKEN" "$SKEMA_BOERN" "$KOMMEGAA_BOERN" "$AULA_MCP_URL" > "$ENVF"
 else
   echo "==> Beholder indstillingerne i $ENVF (sæt AULA_SKEMA_RECONFIGURE=1 for at ændre dem)"
   if ! grep -q '^KOMMEGAA_BOERN=' "$ENVF"; then
-    read -r -p "Børn til komme/gå, fx gry=111,sigurd=222 (tom = samme som skema): " KOMMEGAA_BOERN </dev/tty
+    read -r -p "Børn til komme/gå, fx ella=111,oskar=222 (tom = samme som skema): " KOMMEGAA_BOERN </dev/tty
     printf 'KOMMEGAA_BOERN=%s\n' "$KOMMEGAA_BOERN" >> "$ENVF"
   fi
 fi

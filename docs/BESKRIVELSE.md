@@ -1,10 +1,10 @@
 # Familietavlen – en familietavle i Home Assistant
 
-Familietavlen er en vægskærm i Home Assistant, der samler familiens dag på ét sted: kalender, opgaver, vejr, skole, energi, musik og hjemmets apparater. Den er bygget som ét eget Lovelace-kort på fire dage (7.–11. dec 2026, v1.0 til v1.55) og er inspireret af Stig Færchs offentlige [infoskærm-guide](https://github.com/stigfaerch/infoskaerm-guide).
+Familietavlen er en vægskærm i Home Assistant, der samler familiens dag på ét sted: kalender, opgaver, vejr, skole, energi, musik og hjemmets apparater. Den er bygget som ét eget Lovelace-kort og er inspireret af Stig Færchs offentlige [infoskærm-guide](https://github.com/stigfaerch/infoskaerm-guide).
 
 ![Forsiden om dagen](billeder/01-forside.jpg)
 
-> Alle navne og data i beskrivelsen og på billederne er fiktive. Billederne er taget fra en testside med testdata.
+> Beskrivelsen passer til v1.75 (december 2026). Alle navne og data i beskrivelsen og på billederne er fiktive. Billederne er taget fra en testside med testdata.
 
 ## Indhold
 - [Overblik](#overblik)
@@ -12,9 +12,10 @@ Familietavlen er en vægskærm i Home Assistant, der samler familiens dag på é
 - [Forsiden](#forsiden)
 - [Siderne](#siderne)
 - [Design og temaer](#design-og-temaer)
+- [Vægskærmen](#vægskærmen)
 - [Automationer og scripts](#automationer-og-scripts)
 - [Sikkerhed, drift og lærdomme](#sikkerhed-drift-og-lærdomme)
-- [Senere](#senere)
+- [På vej](#på-vej)
 
 ## Overblik
 
@@ -22,8 +23,8 @@ Familien i eksemplet:
 
 | Person | Rolle | Farve | Kalender |
 | --- | --- | --- | --- |
-| Mads | Far | Blå | Præfiks "MA" i den fælles kalender |
-| Line | Mor | Rød | Præfiks "LI" i den fælles kalender, vagter genkendes på titel |
+| Mads | Far | Blå | Præfiks "Mads" i den fælles kalender |
+| Line | Mor | Rød | Præfiks "Line" i den fælles kalender, vagter genkendes på titel |
 | Oskar (8 år) | Barn, 2. klasse | Grøn | Egen Google-kalender + præfiks |
 | Ella (5 år) | Barn, børnehave | Lilla | Egen Google-kalender + præfiks |
 
@@ -38,7 +39,7 @@ Principper:
 
 Tavlen kører på Home Assistant OS på en lille mini-pc (Intel i5, 8 GB RAM) med Nabu Casa til fjernadgang. Selve tavlen er ét custom-kort (`custom:familie-tavle`) skrevet i ren JavaScript med shadow DOM og uden build-trin.
 
-- **Distribution:** Kortet ligger i dette repo og installeres via HACS som "Dashboard"-type. Al personlig config ligger kun i HA-dashboardet (se [dashboard.example.yaml](../dashboard.example.yaml)).
+- **Distribution:** Kortet ligger i dette repo og installeres gennem Marketplace i Home Assistant (tidligere HACS). Al personlig config ligger kun i HA-dashboardet (se [dashboard.example.yaml](../dashboard.example.yaml)).
 - **Dashboard:** Et separat dashboard i kiosk-tilstand med ét panel-view, der kun indeholder kortet. Undersider er sider inde i kortet, ikke HA-views.
 - **Udvikling:** Hver version testes på en lokal testside med en simuleret `hass` og tages i skærmbilleder med Playwright, før den pushes.
 - **AI som udvikler:** Claude har skrevet koden og lavet HA-ændringerne via en MCP-server. Hver ændring i HA og hver installation kræver et udtrykkeligt ja fra en voksen.
@@ -48,14 +49,14 @@ Integrationer, tavlen henter data fra:
 | Område | Integration |
 | --- | --- |
 | Kalendere | Google Calendar (fuld integration, eget Google Cloud-projekt) |
-| Opgaver og point | Donetick (selvhostet app) + HACS-integration |
+| Opgaver og point | Donetick (selvhostet app) + integration fra Marketplace |
 | Skole | Aula via et lille script på en ekstern server, der skubber skema og komme/gå til HA |
 | Vejr | Met.no (time- og dagsprognose) |
 | Elpris og forbrug | Energi Data Service + Eloverblik |
 | Fjernvarme | Dansk Fjernvarme (eForsyning) |
-| Vand | Novafos water / Watts On (HACS) |
+| Vand | Novafos water / Watts On |
 | Biler | Officiel Škoda-integration + VW Group EU Data Act |
-| Elbillader | Zaptec (kun data) |
+| Elbillader | Zaptec (kun data), Monta (start og stop) |
 | Musik | Music Assistant (Spotify + SoundCloud) på Denon HEOS-højttalere |
 | Hvidevarer | Home Connect (opvasker), Electrolux (vaskemaskine) |
 | Robotter | Roborock (støvsuger), Landroid (plæneklipper) |
@@ -66,24 +67,25 @@ Integrationer, tavlen henter data fra:
 
 Forsiden svarer på "hvad sker der i dag, og hvem skal hvad?" uden et eneste tryk.
 
-- **Topbjælke:** stort ur, dato og ugenummer og dagens citat i børnehøjde. Til højre ligger chips med nedtællinger (jul, nytår, egne som vinterferie) og affaldschips, når en spand skal ud i morgen eller i overmorgen.
-- **I dag:** besked til alle (alle kan rette den med et tryk) og en række pr. person med dagens aftaler. Børnene har point og komme/gå-tider fra Aula ved navnet. Efter kl. 19 skifter boksen til **I morgen** med affald, der skal ud, og vejret næste morgen.
-- **Arbejde:** vagter de næste 7 dage, genkendt på titlen "Dagvagt" eller "Nattevagt".
-- **Næste 30 dage:** kommende aftaler grupperet pr. uge, med en farvet prik pr. person. Fødselsdage vises med alder.
-- **Vejr:** nu-temperatur og tre dage frem. Et tryk åbner vejrsiden.
+- **Toppen:** stort ur, dato, ugenummer og vejret nu. Til højre ligger chips med nedtællinger (jul, nytår, egne som vinterferie) og affaldschips, når en spand skal ud i morgen eller i overmorgen.
+- **I dag:** besked til alle (alle kan rette den med et tryk), dagens citat i børnehøjde og en række pr. person, der har aftaler. Børnene har point og komme/gå-tider fra Aula ved navnet. Efter kl. 19 skifter boksen til **I morgen** med affald, der skal ud, og vejret næste morgen.
+- **Arbejde:** vagter de næste 7 dage, genkendt på titlen, fx "Dagvagt" eller "Nattevagt".
+- **Næste 14 dage** (antallet vælges med `days_ahead`): kommende aftaler grupperet pr. uge, med en farvet prik pr. person. Fødselsdage vises med alder.
+- **Elpris:** prisen nu, dagens kurve og det billigste tidspunkt resten af dagen.
+- **Vejr:** et tryk på vejret åbner vejrsiden.
 - **Fælles opgaver:** dagens og de næste 7 dages opgaver fra Donetick. En rund ✓-boks lader en vælge, hvem der klarede opgaven, med "Er du sikker?" bagefter. Boksen fyldes så med personens farve. "Tag den" melder sig på en opgave.
 - **Personknapper** i højre side åbner hver persons side. **Bundbjælken** åbner Hjemmet, Energi, Musik, Årshjul, Indkøb og Kalender.
 
-I december får forsiden et jule- og nytårstema. Lyst tema bruges om dagen og mørkt om aftenen efter solen.
+Himlen bag kortene skifter efter solen: morgen, dag, solnedgang og nat. I december får forsiden et jule- og nytårstema.
 
-![Forsiden om aftenen med juletema og I morgen-visning](billeder/02-forside-aften.jpg)
+![Forsiden ved solnedgang](billeder/02-forside-aften.jpg)
 
 ## Siderne
 
-Alle sider åbnes inde i kortet og vender selv tilbage til forsiden efter 2 minutter uden tryk.
+Alle sider åbnes inde i kortet og vender selv tilbage til forsiden efter 3 minutter uden tryk (`return_after_minutes`). Bundbjælken er på alle sider.
 
 ### Personsider
-Hver person har en side i sin farve. Venstre kolonne har vejret, skoleskemaet for 3 skoledage (fra Aula, på mobil én dag ad gangen) og belønninger. I midten står personens egne næste 30 dage med en i dag-boks og "Godt at vide" med 3 nye fakta om dagen. Til højre ligger Mine opgaver, Mine pligter og Fælles opgaver med en prikrække for de sidste 7 dage.
+Hver person har en side i sin farve. Venstre kolonne har vejret, skoleskemaet for 3 skoledage (fra Aula, på mobil én dag ad gangen) og belønninger. I midten står personens egne kommende dage med en i dag-boks og "Godt at vide" med 3 nye fakta om dagen. Til højre ligger Mine opgaver, Mine pligter og Fælles opgaver med en prikrække for de sidste 7 dage.
 
 ![Personside](billeder/04-personside-oskar.jpg)
 
@@ -108,12 +110,12 @@ Apparater og lys: vaskemaskine og opvasker med "vask billigt", støvsugerrobot (
 ![Hjemmet](billeder/06-hjemmet.jpg)
 
 ### Energi
-Timepris på strøm som søjlegraf fra grøn til rød, med tillæg og afgifter regnet med, og billigste periode fremhævet. Forbrug pr. time fra Eloverblik, fjernvarme, biler og elbillader.
+Timepris på strøm som søjlegraf fra grøn til rød, med tillæg og afgifter regnet med, og billigste periode fremhævet. Forbrug pr. time fra Eloverblik, fjernvarme, vand, biler og elbillader.
 
 ![Energi](billeder/07-energi.jpg)
 
 ### Musik
-Spiller nu, højttalere med egen lydstyrke, en samlet skyder for en gruppe og "Spil med her". Playlister fra Spotify og SoundCloud (senest spillet, favoritter, søgning) og radio. Party-tilstand viser to QR-koder: gæste-Wi-Fi og en til at vælge musik.
+Spiller nu, højttalere med egen lydstyrke, en samlet skyder for en gruppe og "Spil med her". Playlister fra Spotify og SoundCloud (senest spillet, favoritter, søgning) og radio. Køen kan ses og ændres, og et tryk på "Spil nu" spørger først. Party-siden viser sangteksten og en QR-kode, så gæster kan vælge musik fra deres egen telefon.
 
 ![Musik](billeder/08-musik.jpg)
 
@@ -129,13 +131,25 @@ Indkøbsliste med et katalog på 357 varer i 15 kategorier og søgning. "Vi mang
 
 ## Design og temaer
 
-- **Lyst og mørkt:** lyst om dagen, mørkt om aftenen styret af solen (`sun.sun`).
-- **Skrift:** Atkinson Hyperlegible Next, fordi I og l ikke ligner hinanden. Tal står i en anden skrift uden nul med streg.
+- **Glas:** halvgennemsigtige kort over en himmel, der følger solen (`sun.sun`). Himmel og skær tegnes én gang som små billeder. Der er ingen sløring eller animation, så det også kører på en svag skærm-pc.
+- **Fem skriftstørrelser** på brede skærme: 88, 40, 24, 18 og 15 px.
+- **Skrift:** Atkinson Hyperlegible Next, fordi I og l ikke ligner hinanden. Tal står i Inter.
 - **Personfarver** går igen i prikker, knapper, ✓-bokse og personsider.
 - **Sæson:** juletema 1.–27. december og nytårstema 28. december–1. januar med nedtælling. Sneen er statisk og dæmpet.
+- **Ældre udseender:** `style: "glow"` og `style: "flat"`.
 - **Mobil:** under 600 px bliver alt én kolonne.
 
 <img src="billeder/11-mobil-forside.jpg" alt="Forsiden på mobil" width="320">
+
+## Vægskærmen
+
+Tavlen kan køre i fuld skærm på en lille Linux-pc med touchskærm. Opsætningen er beskrevet i [vejledningen til skærm-pc'en](../tools/compute-stick/README.md).
+
+- **Pauseskærm:** sort med ur, dato, temperatur og den musik, der spiller. Den kan dæmpes om natten.
+- **Skærm-menu:** hold på uret i 3 sekunder. Herfra kan kiosken lukkes, startes og genstartes.
+- **Skærmtastatur** med æ, ø og å, bygget ind i kortet.
+
+![Pauseskærm](billeder/13-pauseskaerm.jpg)
 
 ## Automationer og scripts
 
@@ -159,9 +173,7 @@ Indkøbsliste med et katalog på 357 varer i 15 kategorier og søgning. "Vi mang
 - **Integrationer ændrer sig.** En opdatering af Music Assistant gav højttalerne nye ID'er og fjernede grupperingen. Tavlen grupperer nu via HEOS.
 - **Donetick tillader kun én ansvarlig** pr. opgave, så fælles voksenopgaver vises som to personer via config.
 
-## Senere
+## På vej
 
+- **3D-visning af et hus.** Der ligger en test med et opdigtet hus i skærm-menuen.
 - Kort over plæneklipperens spor over haven.
-- 3D-visning af huset under Hjemmet.
-- Kiosk-genstart og natdæmpning, når vægskærmen er købt.
-- "Tag den" som reservation, der udløber efter 24 timer.
