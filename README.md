@@ -170,3 +170,7 @@ Opgaver fra Donetick har en "Klaret"-knap i månedslisterne, når de forfalder i
 
 ## Affald
 `waste:` med `days_before` og `types` (name, icon, color, dates som "ÅÅÅÅ-MM-DD"). Tømninger vises i kalendersiden og øverst på forsiden fra `days_before` dage før. `image:` (fx en data-URL) bruges i stedet for ikonet, hvis den er sat.
+
+## Licens
+
+[MIT](LICENSE). `dist/familietavle-3d.js` indeholder three.js, som også er MIT-licenseret.
