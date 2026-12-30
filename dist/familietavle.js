@@ -1092,6 +1092,11 @@ class Familietavle extends HTMLElement {
     return !["flat", "glow"].includes(this._config.style);
   }
 
+  // v1.82: de rolige flader (telefon og den store vægskærm) deler farver og enkle søjler.
+  _calm() {
+    return this._fon() || (this._glas() && this._vid());
+  }
+
   _vid() {
     return matchMedia("(min-width: 1400px) and (orientation: landscape)").matches;
   }
@@ -1591,7 +1596,7 @@ class Familietavle extends HTMLElement {
     return html;
   }
 
-  _renderWeather() {
+  _renderWeather(sky) {
     const s = this._hass && this._hass.states[this._config.weather];
     if (!s) return `<div class="empty">Vejret er ikke tilgængeligt.</div>`;
     const a = s.attributes;
@@ -1604,8 +1609,9 @@ class Familietavle extends HTMLElement {
     }
     const days = (this._forecast || []).slice(1, 4);
     const today = (this._forecast || [])[0];
+    const art = sky ? skyArt(s.state, this._dark()) : "";
     return `<div class="wrow"><div class="wnow">
-        <ha-icon class="wicon" icon="${WEATHER_ICON[s.state] || "mdi:weather-cloudy"}"></ha-icon>
+        ${art ? `<span class="wart">${art}</span>` : `<ha-icon class="wicon" icon="${WEATHER_ICON[s.state] || "mdi:weather-cloudy"}"></ha-icon>`}
         <div class="wtemp">${a.temperature != null ? Math.round(a.temperature) : "–"}°</div>
         <div class="wdesc">
           <div class="wtxt">${esc(WEATHER_TEXT[s.state] || s.state)}</div>
@@ -2834,7 +2840,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         if (!evs.length) continue;
         const isToday = sameDay(day, today);
         days += `<div class="cday ${isToday ? "today" : ""}">
-          <div class="cdl">${DAY_SHORT[day.getDay()]} ${day.getDate()}.${isToday ? `<small>${this._fon() ? "I dag" : "I DAG"}</small>` : ""}</div>
+          <div class="cdl">${DAY_SHORT[day.getDay()]} ${day.getDate()}.${isToday ? `<small>${this._calm() ? "I dag" : "I DAG"}</small>` : ""}</div>
           <div class="cevs">${evs
             .map((e) => {
               if (e.kind === "waste") return `<div class="cev waste"><span class="ct">Tømning</span><span class="cn">${this._wasteIcon(e, 18)}${esc(e.title)}</span><span class="cb"></span></div>`;
@@ -3035,6 +3041,12 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     return `hsl(${Math.round(125 * (1 - t))} 62% 46%)`;
   }
 
+  // v1.82: på vægskærmen er kun de billigste og de dyreste timer farvede.
+  _priceBand(p, lo, hi) {
+    const t = hi > lo ? (p - lo) / (hi - lo) : 0.5;
+    return t < 0.24 ? " lo" : t > 0.76 ? " hi" : "";
+  }
+
   // Vandrette linjer ved hver hele krone (uden tal).
   _kLines(hi) {
     if (!(hi > 1)) return "";
@@ -3055,7 +3067,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const prices = rows.map((r) => r.p);
     const lo = Math.min(...prices), hi = Math.max(...prices);
     const cur = Number(a.current_price ?? st.state) + this._extra();
-    const fon = this._fon();
+    const fon = this._fon(), calm = this._calm();
     const fut = rows.filter((r, i) => i >= nowIdx);
     const cheapest = fut.length ? fut.reduce((m, r) => (r.p < m.p ? r : m)) : null;
     const dayLbl = (d) => (sameDay(d, now) ? "" : "i morgen ");
@@ -3067,7 +3079,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         const sel = this._pSel === r.t.getTime();
         const edge = i < 3 ? "l" : i > rows.length - 4 ? "r" : "";
         const tag = sel ? `<span class="seltag ${edge}">kl. ${pad(r.t.getHours())}${r.t.getMinutes() ? `.${pad(r.t.getMinutes())}` : ""} · <b>${this._kr(r.p)} kr.</b></span>` : i === nowIdx ? '<span class="nowtag">Nu</span>' : "";
-        return `<div class="bar ${i < nowIdx ? "past" : ""} ${i === nowIdx ? "now" : ""} ${sel ? "sel" : ""}${fon && r === cheapest ? " best" : ""}" data-pbar="${r.t.getTime()}" role="button" tabindex="0" aria-label="${DAY_LONG[r.t.getDay()]} kl. ${hm(r.t)}: ${this._kr(r.p)} kr." title="${hm(r.t)} ${this._kr(r.p)} kr."><i style="height:${h}%${fon ? "" : `;background:${this._priceColor(r.p, lo, hi)}`}"></i>${tag}${lbl}</div>`;
+        return `<div class="bar ${i < nowIdx ? "past" : ""} ${i === nowIdx ? "now" : ""} ${sel ? "sel" : ""}${fon ? (r === cheapest ? " best" : "") : calm ? this._priceBand(r.p, lo, hi) : ""}" data-pbar="${r.t.getTime()}" role="button" tabindex="0" aria-label="${DAY_LONG[r.t.getDay()]} kl. ${hm(r.t)}: ${this._kr(r.p)} kr." title="${hm(r.t)} ${this._kr(r.p)} kr."><i style="height:${h}%${calm ? "" : `;background:${this._priceColor(r.p, lo, hi)}`}"></i>${tag}${lbl}</div>`;
       })
       .join("");
     const mm = (m) => (m && m.price != null ? `${this._kr(Number(m.price) + this._extra())} <small>kl. ${pad(new Date(m.hour).getHours())}</small>` : "–");
@@ -3077,7 +3089,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     return `<div class="card grow pricecard">
       <div class="chead"><h2>Elpris</h2><span class="sub">kr./kWh inkl. tariffer og afgifter${this._extra() ? " samt tillæg" : ""}</span></div>
       <div class="ptop">
-        <div class="prnow"><span class="eyebrow">Pris nu</span><div class="pbig" style="color:${this._priceColor(cur, lo, hi)}">${this._kr(cur)}<small>kr.</small></div></div>
+        <div class="prnow"><span class="eyebrow">Pris nu</span><div class="pbig"${calm ? "" : ` style="color:${this._priceColor(cur, lo, hi)}"`}>${this._kr(cur)}<small>kr.</small></div></div>
         <div class="pstats">
           <div class="pstat"><span>I dag lav / høj</span><b>${mm(a.today_min)} / ${mm(a.today_max)}</b></div>
           ${tomorrow}
@@ -3103,10 +3115,11 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const cur = Number(a.current_price ?? st.state) + this._extra();
     const fut = rows.filter((r, i) => i >= nowIdx);
     const cheap = fut.length ? fut.reduce((m, r) => (r.p < m.p ? r : m)) : null;
-    const bars = rows.map((r, i) => `<div class="bar ${i < nowIdx ? "past" : ""} ${i === nowIdx ? "now" : ""}"><i style="height:${Math.max(4, (r.p / hi) * 100)}%;background:${this._priceColor(r.p, lo, hi)}"></i></div>`).join("");
+    const calm = this._calm();
+    const bars = rows.map((r, i) => `<div class="bar ${i < nowIdx ? "past" : ""} ${i === nowIdx ? "now" : ""}${calm ? this._priceBand(r.p, lo, hi) : ""}"><i style="height:${Math.max(4, (r.p / hi) * 100)}%${calm ? "" : `;background:${this._priceColor(r.p, lo, hi)}`}"></i></div>`).join("");
     return `<button class="card mini-price" data-page="energy">
       <div class="chead"><h2>Elpris</h2></div>
-      <div class="mp-row"><div class="pbig sm" style="color:${this._priceColor(cur, lo, hi)}">${this._kr(cur)}<small>kr./kWh</small></div>
+      <div class="mp-row"><div class="pbig sm"${calm ? "" : ` style="color:${this._priceColor(cur, lo, hi)}"`}>${this._kr(cur)}<small>kr./kWh</small></div>
       ${cheap ? `<div class="mp-cheap">Billigst resten af dagen<b>kl. ${hm(cheap.t)} · ${this._kr(cheap.p)} kr.</b></div>` : ""}</div>
       <div class="chart minichart">${this._kLines(hi)}${bars}</div>
     </button>`;
@@ -4776,7 +4789,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         .join("");
       out += `<g class="ymg ${m === cur ? "cur" : ""} ${m === sel ? "sel" : ""}" data-ymonth="${m}" role="button" tabindex="0" aria-label="${cap(MONTHS[m])}: ${n} opgaver">
         <path d="${seg(R0, R1, a0, a1)}" class="yseg ${m % 2 ? "alt" : ""}"/>
-        <text x="${lx}" y="${ly}" class="ymon" text-anchor="middle" dominant-baseline="middle">${fon ? cap(MONTHS[m].slice(0, 3)) : MONTHS[m].slice(0, 3).toUpperCase()}</text>
+        <text x="${lx}" y="${ly}" class="ymon" text-anchor="middle" dominant-baseline="middle">${this._calm() ? cap(MONTHS[m].slice(0, 3)) : MONTHS[m].slice(0, 3).toUpperCase()}</text>
         ${txt}
       </g>`;
     }
@@ -6304,10 +6317,14 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     return this._fonTile({ icon, cls: s === "run" || s === "finished" ? "on" : ["unavailable", "unknown"].includes(s) ? "off" : "", big, small, attr: `data-more="${esc(t.state)}"` });
   }
 
+  _greySky() {
+    return /cloudy|rain|pouring|snow|hail|fog|lightning/.test(String((this._st(this._config.weather) || {}).state).replace("partlycloudy", ""));
+  }
+
   _fonHome(now) {
     this._fonMax = 0;
     const main = this._fonMain(now);
-    const grey = /cloudy|rain|pouring|snow|hail|fog|lightning/.test(String((this._st(this._config.weather) || {}).state).replace("partlycloudy", ""));
+    const grey = this._greySky();
     return `<i class="fsky ${grey ? "grey" : ""}" aria-hidden="true">${this._dark() && !grey ? skyStars(390, 300) : ""}</i>${this._fonHead(now)}${main}`;
   }
 
@@ -6771,7 +6788,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">Kalender</h1>`
       : pageP
       ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Hjem</button>
-         <div class="date">${fon ? `<h1 class="ptitle">${esc(pageP.name)}</h1>` : `<span class="hello" style="color:${pageP.color}">Hej ${esc(pageP.name)}!</span>`}<span>${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]} · uge ${isoWeek(now)}</span></div>`
+         <div class="date">${fon ? `<h1 class="ptitle">${esc(pageP.name)}</h1>` : `<span class="hello" style="color:${pageP.color}">${vid ? esc(pageP.name) : `Hej ${esc(pageP.name)}!`}</span>`}<span>${DAY_LONG[now.getDay()]} ${now.getDate()}. ${MONTHS[now.getMonth()]} · uge ${isoWeek(now)}</span></div>`
       : `<div id="clock" class="clock">${hm(now).replace(".", ":")}</div>
          <div class="date">${cap(DAY_LONG[now.getDay()])} ${now.getDate()}. ${MONTHS[now.getMonth()]}<span>uge ${isoWeek(now)} · ${now.getFullYear()}</span></div>`;
     const headerRight = is3d || (isHouse && this._h3Cfg()) ? `<div class="hright h3right">${is3d ? this._h3Weather() : `<button class="back h3open" data-page="house3d"><ha-icon icon="mdi:cube-outline"></ha-icon>Se huset i 3D</button>`}<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div></div>` : isSub ? `<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div>` : isCal ? `<div class="pills">${cal.pills}</div>` : pageP ? `<div class="hright">${this._renderCiHead(pageP.key)}<div id="clock" class="clock small">${hm(now).replace(".", ":")}</div></div>` : `<div class="tquick">${this._carChip()}</div>`;
@@ -6835,17 +6852,18 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const samePage = this._renderedPage === (this._page || null);
     const winY = window.scrollY;
 
-    if (glas && !fon) {
-      const art = glasArt(this._mood(now), vid && !this._page);
+    if (glas && !fon && !vid) {
+      const art = glasArt(this._mood(now), false);
       for (const [k, v] of [["--glb", art.gl], ["--sky", art.sky]]) if (v && this.style.getPropertyValue(k) !== v) this.style.setProperty(k, v);
     }
+    const grey = vid && this._greySky();
     const fonBar = fon ? (this._fonBarHtml = this._fonBar()) : "";
     this.shadowRoot.innerHTML = `
-      <style>${fon ? fonStyle() : glas ? (vid ? GLAS_BASE : STYLE) + GLAS_STYLE : STYLE}</style>
-      <div ${this._kbVisible ? `style="--kbh:${this._kbH || 330}px" ` : ""}class="wrap ${this._kbVisible ? "kbopen" : ""} ${dark ? "dark" : "light"} ${this._config.font === "classic" ? "classic" : ""} ${this._config.style === "flat" ? "" : "glow"} ${glas ? `glas ${this._mood(now).replace("morgen", "dag morgen")}${vid ? " vid" : ""}${fon ? " fon" + (fonBar ? " fmus" : "") : ""} p-${pageP ? "person" : this._page || "home"}` : ""} ${!isCal && !isSub && !pageP ? this._season(now) : ""}">
+      <style>${fon ? fonStyle() : vid ? vidStyle() : glas ? STYLE + GLAS_STYLE : STYLE}</style>
+      <div ${this._kbVisible ? `style="--kbh:${this._kbH || 330}px" ` : ""}class="wrap ${this._kbVisible ? "kbopen" : ""} ${dark ? "dark" : "light"} ${this._config.font === "classic" ? "classic" : ""} ${this._config.style === "flat" ? "" : "glow"} ${glas ? `glas ${this._mood(now).replace("morgen", "dag morgen")}${vid ? ` vid${grey ? " grey" : ""}` : ""}${fon ? " fon" + (fonBar ? " fmus" : "") : ""} p-${pageP ? "person" : this._page || "home"}` : ""} ${!isCal && !isSub && !pageP ? this._season(now) : ""}">
         ${fonOwn ? (!this._page ? this._fonHome(now) : this._page === "shop" ? this._fonShop() : this._fonMore()) : `<header class="${!isCal && !isSub && !pageP ? "top" : ""}"${pageP ? ` style="--pc:${pageP.color}"` : ""}>
-          ${headerLeft}
-          ${vid && !isCal && !isSub && !pageP ? `<div class="hw" data-openweather role="button" tabindex="0" aria-label="Åbn vejret">${this._renderWeather()}</div><div class="bannerrow">${this._countdowns(now)}${wasteB}</div>` : isCal || isSub ? "" : pageP ? (vid && banner.includes("bquote") ? "" : banner) : `<div class="bannerrow">${banner}${this._countdowns(now)}${wasteB}</div>`}
+          ${vid && dark && !grey && !isCal && !isSub && !pageP ? skyStars(1500, 44) : ""}${headerLeft}
+          ${vid && !isCal && !isSub && !pageP ? `<div class="hw" data-openweather role="button" tabindex="0" aria-label="Åbn vejret">${this._renderWeather(glas)}</div><div class="bannerrow">${this._countdowns(now)}${wasteB}</div>` : isCal || isSub ? "" : pageP ? (vid && banner.includes("bquote") ? "" : banner) : `<div class="bannerrow">${banner}${this._countdowns(now)}${wasteB}</div>`}
           ${headerRight}
         </header>
         <main class="${isCal ? "calmain" : isHouse ? "housemain" : is3d ? "h3main" : isEnergy ? "energymain" : isMusic ? "musicmain" : isYear ? "yearmain" : isWeather ? "weathermain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
@@ -8622,11 +8640,6 @@ main.h3main { grid-template-columns:minmax(0,1fr) 340px; }
   --gl:var(--glb, linear-gradient(135deg,rgba(190,225,255,.21) 0,rgba(170,210,250,.08) 34%,rgba(170,210,250,.04) 62%,rgba(180,215,250,.12) 100%)); --rim:rgba(185,220,250,.34);
   --in:inset 0 1.5px 0 rgba(215,235,255,.42),inset 1.5px 0 0 rgba(200,228,255,.2); --drop:0 6px 16px rgba(0,0,0,.24);
   background:var(--sky, linear-gradient(180deg,#12304a 0,#0f2235 40%,#081320 100%)); }
-/* himlen på forsiden: bakkerne er én lille SVG på 180 px; farverne bagved (--sky) er det færdige billede fra glasArt */
-.wrap.glas.vid.p-home.dag { background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1536 180' preserveAspectRatio='none'><linearGradient id='f' x2='0' y1='160' y2='180' gradientUnits='userSpaceOnUse'><stop stop-color='%23eef4f8'/><stop offset='1' stop-color='%23eef4f8' stop-opacity='0'/></linearGradient><path d='M0 128C130 104 250 112 380 126S640 146 800 122 1080 92 1240 108s210 24 296 12V160H0Z' fill='%23b9cfe2'/><path d='M0 158C180 138 330 160 520 156S820 134 1010 150s350 20 526-8V160H0Z' fill='%23cfdfec'/><path d='M0 150C260 136 480 158 760 148s520-10 776 4V180H0Z' fill='url(%23f)'/></svg>") center top/100% 180px no-repeat,var(--sky, var(--solid)); }
-.wrap.glas.vid.p-home.morgen { background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1536 180' preserveAspectRatio='none'><linearGradient id='f' x2='0' y1='160' y2='180' gradientUnits='userSpaceOnUse'><stop stop-color='%23f7ebe6'/><stop offset='1' stop-color='%23f7ebe6' stop-opacity='0'/></linearGradient><path d='M0 128C130 104 250 112 380 126S640 146 800 122 1080 92 1240 108s210 24 296 12V160H0Z' fill='%23d9b9cf'/><path d='M0 158C180 138 330 160 520 156S820 134 1010 150s350 20 526-8V160H0Z' fill='%23ecc9c8'/><path d='M0 150C260 136 480 158 760 148s520-10 776 4V180H0Z' fill='url(%23f)'/></svg>") center top/100% 180px no-repeat,var(--sky, var(--solid)); }
-.wrap.glas.vid.p-home.aften { background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1536 180' preserveAspectRatio='none'><linearGradient id='f' x2='0' y1='160' y2='180' gradientUnits='userSpaceOnUse'><stop stop-color='%2326304f'/><stop offset='1' stop-color='%2326304f' stop-opacity='0'/></linearGradient><path d='M0 128C130 104 250 112 380 126S640 146 800 122 1080 92 1240 108s210 24 296 12V160H0Z' fill='%235b4a6e'/><path d='M0 158C180 138 330 160 520 156S820 134 1010 150s350 20 526-8V160H0Z' fill='%233a3a60'/><path d='M0 150C260 136 480 158 760 148s520-10 776 4V180H0Z' fill='url(%23f)'/></svg>") center top/100% 180px no-repeat,var(--sky, var(--solid)); }
-.wrap.glas.vid.p-home.nat { background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1536 180' preserveAspectRatio='none'><linearGradient id='f' x2='0' y1='160' y2='180' gradientUnits='userSpaceOnUse'><stop stop-color='%230f2235'/><stop offset='1' stop-color='%230f2235' stop-opacity='0'/></linearGradient><path d='M0 128C130 104 250 112 380 126S640 146 800 122 1080 92 1240 108s210 24 296 12V160H0Z' fill='%2316304a'/><path d='M0 158C180 138 330 160 520 156S820 134 1010 150s350 20 526-8V160H0Z' fill='%2311263c'/><path d='M0 150C260 136 480 158 760 148s520-10 776 4V180H0Z' fill='url(%23f)'/></svg>") center top/100% 180px no-repeat,var(--sky, var(--solid)); }
 
 /* glasflader */
 .wrap.glas .card, .wrap.glas .cweek, .wrap.glas .hsec { background:var(--gl); border:1px solid var(--rim); border-radius:24px; box-shadow:var(--in),var(--drop); }
@@ -8776,6 +8789,48 @@ const GLAS_BASE = STYLE.replace(/([^{}]*)\{([^{}]*)\}/g, (all, sel, body) =>
     : `${sel}{${body
         .replace(/(font(?:-size)?:[^;]*?)(\d+(?:\.\d+)?)px/g, (x, a, n) => `${a}${glasSize(Number(n))}px`)
         .replace(/text-transform:uppercase/g, "text-transform:none")}}`);
+
+/* v1.82: den store vægskærm følger telefonens rolige stil: himmel kun øverst, ensfarvede kort, vægt 400/500 og én accent.
+   Ingen gennemsigtige kort, skygger, sløring eller animation, så en lille kiosk-pc har mindst muligt at tegne. */
+let vidCss = "";
+const vidStyle = () => (vidCss = vidCss || (GLAS_BASE + GLAS_STYLE).replace(/(font(?:-weight)?:\s*)[6-9]\d\d\b/g, "$1500") + VID_STYLE);
+const VID_STYLE = `
+.wrap.glas.vid { --h2:36px; --h3:22px; --in:0 0 #0000; --drop:0 0 #0000; --shadow:none; --gl:var(--card); --rim:var(--hair); --solid:var(--card); --card2:var(--card); --r:16px; --ri:10px; }
+.wrap.glas.vid.dag { --page:#f4f5f6; --card:#fff; --soft:#f1f2f4; --text:#191a1c; --muted:#4d5055; --hair:rgba(25,26,28,.1); --val:#1f5f9e; --on:#fff; --accent:#a86a08; --accentbg:#f8efdc; --good:#1c7a45; --bad:#b42f2c; --sk1:#a9cdea; --sk2:#cfe2f0; --veil:rgba(255,255,255,.6); --b0:#c3c7cc; --blo:#4c9c70; --bhi:#c2574f; }
+.wrap.glas.vid.aften, .wrap.glas.vid.nat { --page:#131416; --card:#1c1d20; --soft:#27282c; --text:#ededed; --muted:#a6a7ac; --hair:rgba(237,237,237,.11); --val:#8ab8e6; --on:#131416; --accent:#e3b35a; --accentbg:#2e2920; --good:#6cc795; --bad:#f0928a; --sk1:#1b2c47; --sk2:#1a2536; --veil:rgba(28,29,32,.6); --b0:#5b5d64; --blo:#5fae84; --bhi:#c9675f; }
+.wrap.glas.vid.dag.grey { --sk1:#b7c6d2; --sk2:#d5dde3; } .wrap.glas.vid.dark.grey { --sk1:#232a34; --sk2:#1d2229; }
+.wrap.glas.vid { background:linear-gradient(180deg, var(--sk1), var(--page) 160px) var(--page); }
+.wrap.glas.vid.p-home { background:linear-gradient(180deg, var(--sk1), var(--sk2) 150px, var(--page) 330px) var(--page); }
+/* solopgang og solnedgang (75 minutter hver) farver hele siden; ved gråvejr bliver himlen grå */
+.wrap.glas.vid.morgen:not(.grey) { --card:#fffcf8; --soft:#f6f0ea; --hair:rgba(70,40,25,.12); --page:#f3dcd3; background:linear-gradient(180deg,#9db9e0 0,#d3c5dc 55px,#f6cdbd 110px,#fbdcb4 170px,#f7e3d2 420px,#f3dcd3 100%) var(--page); }
+.wrap.glas.vid.aften:not(.grey) { --card:#251f2b; --soft:#322a38; --hair:rgba(255,225,205,.13); --veil:rgba(37,31,43,.62); --page:#1c1827; background:linear-gradient(180deg,#232b54 0,#4b3a69 50px,#8a4766 100px,#b55a4a 150px,#74404f 300px,#33233a 620px,#1c1827 100%) var(--page); }
+.wrap.glas.vid.aften:not(.grey) header { --muted:#e8dbe0; }
+.wrap.vid :is(b, strong, h1, h2, h3) { font-weight:500; }
+/* flader */
+.wrap.glas.vid .card, .wrap.glas.vid .cweek, .wrap.glas.vid .hsec, .wrap.glas.vid .dock, .wrap.glas.vid .modal { border-radius:var(--r); }
+.wrap.glas.vid .cweek.now { border:2px solid var(--val); }
+.wrap.glas.vid .tile, .wrap.glas.vid .spk, .wrap.glas.vid .estat, .wrap.glas.vid .htile { background:var(--soft); border-color:transparent; border-radius:12px; box-shadow:none; }
+.wrap.glas.vid .hico, .wrap.glas.vid .chico { background:none; border:0; box-shadow:none; }
+.wrap.glas.vid .back, .wrap.glas.vid header .pill:not(.on), .wrap.glas.vid header.top .qchip-top, .wrap.glas.vid header.top .wchip { background:var(--veil); border:0; border-radius:12px; }
+.wrap.glas.vid .hbtn { border-radius:var(--ri); } .wrap.glas.vid .hbtn.go { background:var(--val); border-color:var(--val); color:var(--on); }
+.wrap.glas.vid .circle { border-radius:16px; box-shadow:none; }
+.wrap.glas.vid .dbtn { border-radius:12px; } .wrap.glas.vid .dbtn.on, .wrap.glas.vid .dbtn.on:hover { background:var(--soft); color:var(--val); } .wrap.glas.vid .dbtn.on ha-icon { color:var(--val); }
+/* toppen */
+.wrap.vid header.top .clock { font-weight:500; letter-spacing:-.02em; }
+.wrap.vid header.top > *:not(.skystars) { position:relative; }
+.wrap.vid .skystars { position:absolute; left:0; top:-12px; width:100%; height:44px; pointer-events:none; }
+.wrap.vid .wart { flex:none; width:92px; height:78px; margin:-8px 0; } .skyart { display:block; width:100%; height:100%; }
+.wrap.glas.vid .hello { color:var(--text) !important; }
+/* i dag */
+.wrap.glas.vid.p-home .card.msg { background:none; border:0; padding:4px 0 8px; min-height:44px; } .wrap.glas.vid .msg ha-icon { color:var(--muted); }
+.wrap.vid .prow .pitems { display:flex; flex-direction:column; align-items:flex-start; gap:2px; }
+.wrap.glas.vid .card h2 { color:var(--text) !important; }
+.wrap.glas.vid.p-person .card.msg { background:var(--soft); border-color:transparent; }
+.wrap.vid .pitems > *, .wrap.vid .pitems b, .wrap.vid .utitle, .wrap.vid .chname, .wrap.vid .chname b { font-weight:400; }
+/* elpris */
+.wrap.glas.vid :is(.pchart, .minichart) .bar i { background:var(--b0); } .wrap.glas.vid :is(.pchart, .minichart) .bar.lo i { background:var(--blo); } .wrap.glas.vid :is(.pchart, .minichart) .bar.hi i { background:var(--bhi); }
+.wrap.glas.vid .chart.usechart .bar i, .wrap.glas.vid .chart.usechart.waterchart .bar i { background:color-mix(in srgb, var(--val) 60%, var(--card)); opacity:1; }
+`;
 
 // v1.66: pauseskærmens eget udseende (ligger i sin egen shadow-DOM over hele siden).
 const SAVER_STYLE = `
