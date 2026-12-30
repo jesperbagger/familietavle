@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.78.0";
+const FT_VERSION = "1.79.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -301,11 +301,11 @@ class Familietavle extends HTMLElement {
     this._mVolTrack();
     this._muteTrack();
     const c = this._config;
-    const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : []), ...this._h3Entities(), ...this._energyEntities(), ...this._musicEntities(), ...this._ciEntities(), ...this._chLists()];
+    const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : []), ...this._h3Entities(), ...this._energyEntities(), ...this._musicEntities(), ...this._ciEntities(), ...this._chLists(), ...(this._fon() ? this._fonEntities() : [])];
     const sig = watch.map((e) => {
       const s = hass.states[e];
       return s ? s.state + "|" + s.last_updated : "";
-    }).join("#");
+    }).join("#") + (this._fon() ? "#" + hass.connected + this._fonBar() + (this._fmOpen ? this._fonSheet() : "") : "");
     if (first) {
       this._initialPage();
       this._load();
@@ -328,6 +328,17 @@ class Familietavle extends HTMLElement {
     if (this._hass && !this._unsubWeather) this._subscribeWeather();
     if (this._hass && !this._unsubShop) this._subscribeShopping();
     this._saverBind();
+    // Telefonen har ligget i lommen: hent nye aftaler, og begynd på forsiden efter en halv time (men ikke midt i indkøb).
+    this._visFn = () => {
+      if (document.hidden) return void (this._hidAt = Date.now());
+      const away = Date.now() - (this._hidAt || Date.now());
+      if (!this._hass || !this._fon()) return;
+      this._fsFlush();
+      if (away > 120000) this._load();
+      if (away > 1800000 && this._page && this._page !== "shop") this._openPage(null);
+      else this._fonTick(new Date());
+    };
+    document.addEventListener("visibilitychange", this._visFn);
   }
 
   disconnectedCallback() {
@@ -336,6 +347,7 @@ class Familietavle extends HTMLElement {
     this._mWatchOff();
     clearTimeout(this._lyT);
     this._saverUnbind();
+    document.removeEventListener("visibilitychange", this._visFn);
     clearInterval(this._clock);
     clearInterval(this._sec);
     clearInterval(this._refresh);
@@ -485,6 +497,7 @@ class Familietavle extends HTMLElement {
       this._unsubShop = this._hass.connection.subscribeMessage(
         (msg) => {
           this._shopItems = msg.items || [];
+          if (this._fon()) this._fsFlush();
           this._render();
         },
         { type: "todo/item/subscribe", entity_id: t }
@@ -976,6 +989,7 @@ class Familietavle extends HTMLElement {
     const sig = `${now.getHours() >= Number(this._config.evening_from ?? 19)}|${this._season(now)}|${this._glas() ? this._mood(now) : ""}`;
     if (this._tickSig && this._tickSig !== sig) this._render();
     this._tickSig = sig;
+    if (this._fon()) this._fonTick(now);
   }
 
   _secTick() {
@@ -1833,6 +1847,7 @@ class Familietavle extends HTMLElement {
     const changed = this._page !== key;
     this._page = key;
     this._calWeek = null;
+    this._fmOpen = false;
     if (key === "weather") this._subscribeHourly();
     this._armReturn();
     const draw = () => {
@@ -2739,6 +2754,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
 
   _armReturn() {
     clearTimeout(this._returnTimer);
+    if (this._fon()) return;
     if (this._mParty) return; // v1.71: Party bliver stående, til nogen lukker den
     const min = this._config.return_after_minutes;
     const home = this._homePage || null;
@@ -2878,6 +2894,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const people = this._config.people;
     const hash = decodeURIComponent((location.hash || "").replace("#", "")).toLowerCase();
     const byHash = hash && people.find((p) => p.name.toLowerCase() === hash || p.key.toLowerCase() === hash);
+    if (this._fon()) return void (this._meKey = byHash ? byHash.key : null);
     if (byHash) return this._openPage(byHash.key, true);
     const uname = (this._hass.user && this._hass.user.name || "").toLowerCase();
     const byUser = uname && people.find((p) => (p.user || "").toLowerCase() === uname);
@@ -6048,9 +6065,574 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     }));
   }
 
+  /* ---------- v1.79: telefon ---------- */
+  // Smalle skærme får egen forside, fast menu og musiklinje nederst og en indkøbsliste til butikken. Resten af siderne er
+  // de samme som på tavlen. Sættes phone: false i opsætningen, bruges det gamle layout.
+  _fon() {
+    return this._config.phone !== false && this._glas() && matchMedia("(max-width: 600px)").matches;
+  }
+
+  // Hvem holder telefonen? #navn i adressen, people[].user, eller den person i Home Assistant, som brugeren er koblet til.
+  _me() {
+    const u = (this._hass && this._hass.user) || {};
+    const people = this._config.people;
+    const byHash = this._meKey && this._person(this._meKey);
+    if (byHash) return byHash;
+    const un = String(u.name || "").toLowerCase();
+    const byUser = un && people.find((p) => String(p.user || "").toLowerCase() === un);
+    if (byUser) return byUser;
+    if (!u.id) return null;
+    const st = Object.values(this._hass.states).find((s) => s.entity_id.startsWith("person.") && s.attributes.user_id === u.id);
+    const first = String((st && st.attributes.friendly_name) || "").trim().toLowerCase().split(/\s+/)[0];
+    return (first && people.find((p) => p.name.toLowerCase() === first)) || null;
+  }
+
+  _fonDish() {
+    for (const sec of (this._config.house && this._config.house.sections) || []) for (const t of sec.tiles || []) if (t.type === "dishwasher") return t;
+    return null;
+  }
+
+  _fonEntities() {
+    const d = this._fonDish();
+    return d ? [d.state, d.status].filter(Boolean) : [];
+  }
+
+  /* --- forsiden --- */
+  _fonHead(now) {
+    const w = this._st(this._config.weather);
+    const t = w && w.attributes.temperature;
+    return `<header class="fhead"><div><h1>${cap(DAY_LONG[now.getDay()])}</h1><span>${now.getDate()}. ${MONTHS[now.getMonth()]}, uge ${isoWeek(now)}</span></div>
+      ${w ? `<button class="fwx" data-openweather aria-label="Vejret: ${esc(WEATHER_TEXT[w.state] || w.state)}"><ha-icon icon="${WEATHER_ICON[w.state] || "mdi:weather-cloudy"}"></ha-icon><b>${t != null ? Math.round(t) : "–"}°</b></button>` : ""}</header>`;
+  }
+
+  _fonNext(me, now) {
+    const lim = addDays(startOfDay(now), 8);
+    return this._events
+      .filter((e) => (e.kind === "event" || e.kind === "work") && !e.allDay && e.start > now && e.start < lim && (!me || e.people.includes(me.key) || (!e.people.length && !e.info)))
+      .sort((a, b) => a.start - b.start)[0] || null;
+  }
+
+  _fonRel(d, now) {
+    const n = Math.round((startOfDay(d) - startOfDay(now)) / 86400000);
+    if (n > 0) return `${n === 1 ? "i morgen" : DAY_LONG[d.getDay()]} kl. ${hm(d)}`;
+    const min = Math.max(1, Math.ceil((d - now) / 60000));
+    const h = Math.floor(min / 60), m = min % 60;
+    if (!h) return `om ${m} min`;
+    return `om ${h} ${h === 1 ? "time" : "timer"}${m ? ` og ${m} min` : ""}`;
+  }
+
+  _fonRows(day, now, skip) {
+    const isToday = sameDay(day, now);
+    const rows = this._onDay(day)
+      .filter((e) => e !== skip && ["event", "work", "holiday", "birthday"].includes(e.kind) && (!isToday || e.end > now))
+      .map((e) => {
+        const full = e.allDay || (e.start <= day && e.end >= addDays(day, 1));
+        const on = !full && (isToday ? e.start <= now : e.start < day);
+        const icon = e.kind === "birthday" ? "mdi:cake-variant" : e.kind === "holiday" ? "mdi:flag-variant" : full ? "mdi:calendar-blank-outline" : "";
+        return { at: full ? 0 : on ? 1 : +e.start, t: full ? "" : on ? "Nu" : hm(e.start), icon, title: this._plainTitle(e), sub: on ? `til ${hm(e.end)}` : "", who: this._badges(e) };
+      });
+    for (const p of this._config.people) {
+      const b = this._schoolBlocks(p.key, day);
+      if (!b.length) continue;
+      const at = (x) => { const [h, m] = String(x).split(":").map(Number); return new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m || 0); };
+      const s = at(b[0].s), e = at(b[b.length - 1].e);
+      const who = this._badges({ people: [p.key] });
+      if (!isToday) rows.push({ at: +s, t: hm(s), title: "Skole", sub: `til ${hm(e)}`, who });
+      else if (e > now) rows.push({ at: +e, t: hm(e), title: `${p.name} får fri`, sub: "", who });
+    }
+    return rows.sort((a, b) => a.at - b.at);
+  }
+
+  _fonRow(r) {
+    return `<div class="frow" data-opencal role="button" tabindex="0"><span class="ft">${r.icon ? `<ha-icon icon="${r.icon}"></ha-icon>` : r.t}</span><span class="fn">${esc(r.title)}${r.sub ? `<small>${r.sub}</small>` : ""}</span><span class="fw">${r.who}</span></div>`;
+  }
+
+  // %REL% er teksten "om 2 timer", som ændrer sig hvert minut uden at resten af forsiden skal tegnes om.
+  _fonCards(now) {
+    const me = this._me();
+    const today = startOfDay(now), tom = addDays(today, 1);
+    const nx = this._fonNext(me, now);
+    const nxToday = nx && nx.start < tom;
+    const next = `<div class="card fnext" data-opencal role="button" tabindex="0"><span>${me ? "Næste for dig" : "Næste aftale"}</span>${nx ? `<b>${esc(this._plainTitle(nx))}${nxToday ? ` kl. ${hm(nx.start)}` : ""}</b><span id="fnrel">%REL%</span>` : `<b>Ingen aftaler</b><span>de næste 7 dage</span>`}</div>`;
+    const eve = this._config.evening_from !== false && now.getHours() >= Number(this._config.evening_from ?? 19);
+    const list = (rows, max) => rows.slice(0, max).map((r) => this._fonRow(r)).join("") + (rows.length > max ? `<button class="frow fmore" data-opencal><span class="fn">${rows.length - max} mere i kalenderen</span><ha-icon icon="mdi:chevron-right"></ha-icon></button>` : "");
+    const rest = this._fonRows(today, now, nxToday ? nx : null);
+    // Dagens opgaver: mine og dem, ingen har taget.
+    const c = this._chCfg();
+    const done = c ? new Set(this._chDoneToday().map((d) => String(d.id))) : null;
+    const mine = (t) => !me || t.who.includes(me.key);
+    const tasks = c ? this._chTasks().filter((t) => t.due && t.due < tom && !done.has(String(t.id)) && (mine(t) || !t.who.length)).sort((a, b) => mine(b) - mine(a) || a.due - b.due) : [];
+    const tRow = (t) => {
+      const late = this._chLate(t);
+      return `<div class="frow ftask ${this._chBusy === t.id ? "busy" : ""}">${this._chBox(t.id)}<span class="fn">${esc(t.name)}${late > 0 ? `<small>${late} ${late === 1 ? "dag" : "dage"} over</small>` : ""}</span><span class="fw">${this._badges({ people: t.who })}</span></div>`;
+    };
+    const tMore = tasks.length > 2 ? (me ? `<button class="frow fmore" data-person="${esc(me.key)}"><span class="fn">${tasks.length - 2} ${tasks.length === 3 ? "opgave" : "opgaver"} mere</span><ha-icon icon="mdi:chevron-right"></ha-icon></button>` : `<div class="frow fmore"><span class="fn">${tasks.length - 2} ${tasks.length === 3 ? "opgave" : "opgaver"} mere</span></div>`) : "";
+    const tHtml = tasks.slice(0, 2).map(tRow).join("") + tMore;
+    const both = eve || !rest.length;
+    const morgen = both ? this._fonRows(tom, now, nx && !nxToday ? nx : null) : [];
+    const cToday = rest.length || tHtml ? `<div class="card flist"><h2>${rest.length ? "Resten af dagen" : "Opgaver i dag"}</h2>${list(rest, 4)}${tHtml}</div>` : "";
+    const cTom = both ? `<div class="card flist"><h2>I morgen</h2>${morgen.length ? list(morgen, rest.length || tHtml ? 3 : 5) : `<div class="frow"><span class="fn fdim">Ingen aftaler</span></div>`}</div>` : "";
+    return { nx, html: next + cToday + cTom };
+  }
+
+  _fonTile(o) {
+    const at = o.act != null ? `data-hact="${o.act}"` : o.page ? `data-page="${o.page}"` : o.attr || "";
+    const tag = at ? "button" : "div";
+    return `<${tag} class="card ftile ${o.cls || ""}" ${at}>${o.img || `<ha-icon icon="${o.icon}"${o.color ? ` style="color:${o.color}"` : ""}></ha-icon>`}<span><b>${o.big}</b><small>${o.small}</small></span></${tag}>`;
+  }
+
+  _fonTiles(now) {
+    this._hActions = [];
+    const out = [];
+    const today = startOfDay(now);
+    // Elpris nu og den billigste time i resten af døgnet (i døgnets sidste time: i morgen).
+    const pst = this._st((this._config.energy || {}).price);
+    if (pst) {
+      const a = pst.attributes;
+      const map = (x) => (x || []).map((r) => ({ t: new Date(r.hour), p: Number(r.price) + this._extra() })).filter((r) => Number.isFinite(r.p));
+      const day = map(a.raw_today);
+      const step = day.length > 1 ? day[1].t - day[0].t : 3600000;
+      let fut = day.filter((r) => +r.t + step > +now), pre = "billigst kl. ";
+      if (fut.length < 2 && a.tomorrow_valid) { fut = map(a.raw_tomorrow); pre = "i morgen billigst kl. "; }
+      const best = fut.length ? fut.reduce((m, r) => (r.p < m.p ? r : m)) : null;
+      const cur = Number(a.current_price ?? pst.state) + this._extra();
+      const ps = day.map((r) => r.p);
+      out.push(this._fonTile({ icon: "mdi:lightning-bolt", page: "energy", color: ps.length ? this._priceColor(cur, Math.min(...ps), Math.max(...ps)) : "", big: Number.isFinite(cur) ? `${this._kr(cur)} kr.` : "–", small: !best ? "elpris nu" : best.t <= now ? "billigst lige nu" : pre + hm(best.t) }));
+    }
+    const d = this._fonDish();
+    if (d) out.push(this._fonDishTile(d));
+    // Min egen bil: owner i opsætningen, ellers samme nummer i rækken som personen.
+    const cars = this._cars();
+    if (cars.length) {
+      const me = this._me();
+      const car = (me && (cars.find((x) => x.owner === me.key) || cars[this._config.people.indexOf(me)])) || cars[0];
+      const soc = this._num(car.battery), km = this._num(car.range), ch = this._isCharging(car);
+      out.push(this._fonTile({ icon: ch ? "mdi:car-electric" : "mdi:car-side", page: "energy", cls: ch ? "on" : "", big: soc == null ? "–" : `${Math.round(soc)} %`, small: `${esc(car.name || "Bil")}${soc == null ? ", ingen data" : ch ? ", lader" : km != null ? `, ${Math.round(km)} km` : ""}` }));
+    }
+    const nd = this._config.waste ? Number(this._config.waste.days_before ?? 2) : -1;
+    let w = null;
+    for (let i = 0; i <= nd && !w; i++) {
+      const l = this._wasteOn(addDays(today, i));
+      if (l.length) w = { i, l };
+    }
+    if (w) out.push(this._fonTile({ attr: "data-opencal", img: this._wasteIcon(w.l[0], 30), big: w.i === 0 ? "I dag" : w.i === 1 ? "I morgen" : cap(DAY_LONG[addDays(today, w.i).getDay()]), small: w.l.map((x) => esc(x.title)).join(", ") }));
+    const f = (this._forecast || []).find((x) => sameDay(new Date(x.datetime), addDays(today, 1)));
+    if (f && out.length % 2) out.push(this._fonTile({ attr: "data-openweather", icon: WEATHER_ICON[f.condition] || "mdi:weather-cloudy", big: `${Math.round(f.temperature)}°`, small: "i morgen" }));
+    return out.length ? `<div class="ftiles">${out.join("")}</div>` : "";
+  }
+
+  _fonDishTile(t) {
+    const s = this._st(t.state)?.state || "unavailable";
+    const st = this._st(t.status);
+    const txt = st && Date.now() - Date.parse(st.last_changed) < 24 * 3600000 ? st.state : "";
+    const tid = (re) => { const m = re.exec(txt); return m ? `${Number(m[1])}.${m[2]}` : ""; };
+    const icon = t.icon || "mdi:dishwasher";
+    const add = (run, confirm) => this._hActions.push({ run, confirm }) - 1;
+    if (s === "delayedstart") {
+      const at = tid(/starter\s+(?:kl\.?\s*)?(\d{1,2})[:.](\d{2})/i);
+      return this._fonTile({ icon: "mdi:dishwasher-alert", cls: "on", big: at ? `Kl. ${at}` : "Planlagt", small: "opvask starter",
+        act: t.cancel_button ? add(() => this._runEntity(t.cancel_button), t.cancel_confirm || "Annullér den udskudte start på opvaskeren?") : null });
+    }
+    if (t.plan_script && (s === "ready" || s === "inactive")) {
+      if (Date.now() - (this._fdAt || 0) < 30000) return this._fonTile({ icon, cls: "on", big: "Planlægger", small: "finder den billigste tid" });
+      const run = () => { this._fdAt = Date.now(); setTimeout(() => this._render(), 30500); this._runEntity(t.plan_script); this._render(); };
+      return this._fonTile({ icon, cls: "go", big: esc(t.plan_label || "Opvask billigt"), small: "planlæg nu", act: add(run, t.plan_confirm || "Start opvasken, når strømmen er billigst?") });
+    }
+    const end = tid(/færdig\s+(?:ca\.?\s*)?(?:kl\.?\s*)?(\d{1,2})[:.](\d{2})/i);
+    const M = { run: ["Kører", end ? `opvask, færdig ca. ${end}` : "opvask"], finished: ["Færdig", "opvasken er klar"], pause: ["Pause", "opvask"], actionrequired: ["Tjek den", "opvaskeren skal have hjælp"], error: ["Fejl", "opvaskeren"], aborting: ["Stopper", "opvask"], inactive: ["Slukket", "opvaskeren"], ready: ["Klar", "opvaskeren"] };
+    const [big, small] = M[s] || ["Ingen kontakt", "opvaskeren er slukket"];
+    return this._fonTile({ icon, cls: s === "run" || s === "finished" ? "on" : ["unavailable", "unknown"].includes(s) ? "off" : "", big, small, attr: `data-more="${esc(t.state)}"` });
+  }
+
+  _fonHome(now) {
+    const c = this._fonCards(now);
+    this._fonSig = c.html;
+    return `${this._fonHead(now)}<main class="fmain">${this._msgText() ? this._renderMessage(true) : ""}${c.html.replace("%REL%", c.nx ? this._fonRel(c.nx.start, now) : "")}${this._fonTiles(now)}</main>`;
+  }
+
+  // Hvert 15. sekund: ret "om 2 timer", og tegn kun om, når en aftale er slut, eller musikken har skiftet uden besked.
+  _fonTick(now) {
+    if (!this._hass || this._mDrag) return;
+    if (this._fonBar() !== this._fonBarHtml) return this._render();
+    if (this._page) return;
+    const c = this._fonCards(now);
+    if (c.html !== this._fonSig) return this._render();
+    const el = this.shadowRoot.getElementById("fnrel");
+    const v = c.nx ? this._fonRel(c.nx.start, now) : "";
+    if (el && el.textContent !== v) el.textContent = v;
+  }
+
+  /* --- fast menu og Mere --- */
+  _fonNav(count) {
+    const pg = this._page;
+    const it = [["home", "mdi:home-outline", "Forside"], ["cal", "mdi:calendar-month-outline", "Kalender"]];
+    if (this._config.shopping) it.push(["shop", "mdi:basket-outline", "Indkøb"]);
+    if (this._config.house) it.push(["house", "mdi:lightbulb-outline", "Hjemmet"]);
+    it.push(["more", "mdi:dots-horizontal", "Mere"]);
+    const cur = !pg ? "home" : pg === "house3d" ? "house" : it.some((x) => x[0] === pg) ? pg : "more";
+    return `<nav class="fnav" aria-label="Sider" style="--n:${it.length}">${it.map(([k, ic, l]) => `<button class="${k === cur ? "on" : ""}" data-fnav="${k}" ${k === cur ? 'aria-current="page"' : ""}><span class="fnico"><ha-icon icon="${ic}"></ha-icon>${k === "shop" ? `<i id="fsbadge" ${count ? "" : "hidden"}>${count}</i>` : ""}</span>${l}</button>`).join("")}</nav>`;
+  }
+
+  _fonMore() {
+    const row = (attr, icon, label) => `<button class="frow" ${attr}><ha-icon icon="${esc(icon)}"></ha-icon><span class="fn">${esc(label)}</span><ha-icon class="fgo" icon="mdi:chevron-right"></ha-icon></button>`;
+    const rows = (this._config.buttons || []).map((b, i) => (b.popup === "shopping" || b.page === "house" ? "" : row(`data-nav="${i}"`, b.icon, b.label)));
+    rows.push(row("data-openweather", "mdi:weather-partly-cloudy", "Vejret"));
+    if (this._h3Cfg()) rows.push(row(`data-page="house3d"`, "mdi:cube-outline", "Huset i 3D"));
+    if (this._st(this._config.message)) rows.push(row("data-msgedit", "mdi:pencil-outline", this._msgText() ? "Ret beskeden til alle" : "Skriv en besked til alle"));
+    return `<header class="fhead"><div><h1>Mere</h1></div></header><main class="fmain">
+      <div class="fpeople">${this._config.people.map((p) => `<button class="card" data-person="${esc(p.key)}" style="--pc:${p.color}"><span class="badge">${esc(p.key)}</span><b>${esc(p.name)}</b></button>`).join("")}</div>
+      <div class="card flist">${rows.join("")}</div></main>`;
+  }
+
+  /* --- musiklinjen --- */
+  // Følger den højttaler, der spiller. Er alt stille, bliver den senest valgte stående.
+  _fonMusic() {
+    const ps = this._musicPlayers().filter((p) => !this._mDown(p));
+    if (!ps.length) return null;
+    const plays = (p) => { const l = this._mGroup(p)[0]; const s = this._st(l); return (s && s.state === "playing" && !this._isInput(s)) || !!(this._mRadio(p) || {}).on; };
+    let t = this._musicTarget();
+    if (this._page !== "music" && !(t && ps.includes(t) && plays(t))) {
+      const keep = this._mRadOff; // _mRadio rydder den huskede station, når den spørges om en anden gruppe
+      const p = ps.find(plays) || (ps.includes(t) ? t : ps[0]);
+      this._mRadOff = keep;
+      if (p !== t) { t = p; this._mTarget = p.entity; }
+    }
+    const ids = this._mGroup(t);
+    const rad = this._mRadio(t);
+    const st = this._st(ids[0]) || this._st(t.entity);
+    const a = (st && st.attributes) || {};
+    const input = !rad && this._isInput(st);
+    const on = rad ? rad.on : !!st && st.state === "playing";
+    const names = ids.map((id) => ps.find((p) => p.entity === id)).filter(Boolean).map((p) => this._mName(p));
+    const room = names.length > 1 ? `${names[0]} + ${names.length - 1}` : names[0] || this._mName(t);
+    let title = "", artist = "", img = "";
+    if (rad) {
+      [title, artist] = this._mRadioTxt(rad);
+      const h = this._mHeos(rad.lead)?.attributes || {};
+      if (rad.on) img = h.entity_picture_local || h.entity_picture || "";
+    } else if (input) title = on ? this._mStatus(st) : "";
+    else if (st && ["playing", "paused"].includes(st.state)) { title = a.media_title || a.media_artist || ""; artist = a.media_title ? a.media_artist || "" : ""; img = a.entity_picture_local || a.entity_picture || ""; }
+    return { t, ids, rad, st, input, on, room, title, artist, img, vol: Math.max(...this._pvNow(ids)) };
+  }
+
+  _fonBar() {
+    if (this._page === "shop") return "";
+    const m = this._fonMusic();
+    if (!m) return "";
+    const b = (attr, icon, label, cls) => `<button class="fmb ${cls || ""}" ${attr} aria-label="${label}"><ha-icon icon="${icon}"></ha-icon></button>`;
+    const play = m.input && m.on ? "" : b("data-fmplay", m.on ? "mdi:pause" : "mdi:play", m.on ? "Pause" : `Fortsæt i ${esc(m.room)}`, "fmplay");
+    return `<section class="fmp ${m.on ? "on" : ""}" aria-label="Musik"><button class="fmopen" data-fmopen aria-label="Åbn musikstyring">${this._mImg(m.on ? m.img : "", "fcv")}<span><b>${esc(m.on ? m.title || "Musik" : `Fortsæt i ${m.room}`)}</b><small>${m.on ? `${esc(m.room)}, lyd <span class="fmv">${m.vol}</span>` : esc(m.title || "Ingen musik lige nu")}</small></span></button>
+      ${m.on ? b(`data-fmvol="-2"`, "mdi:volume-minus", "Skru ned") : ""}${play}${m.on ? b(`data-fmvol="2"`, "mdi:volume-plus", "Skru op") : ""}</section>`;
+  }
+
+  _fonSheet() {
+    const m = this._fonMusic();
+    if (!m) return "";
+    const lead = m.ids[0];
+    const ps = this._musicPlayers();
+    const chips = ps.map((p) => {
+      const inG = m.ids.includes(p.entity), dead = this._mDown(p);
+      const attr = m.on ? (p.entity === lead ? 'aria-disabled="true"' : `data-mgroup="${esc(p.entity)}"`) : `data-mtarget="${esc(p.entity)}"`;
+      return `<button class="fchip ${inG ? "on" : ""}" ${attr} aria-pressed="${inG}" ${dead ? "disabled" : ""}>${esc(this._mName(p))}</button>`;
+    }).join("");
+    const vols = ps.filter((p) => m.ids.includes(p.entity) && !this._mDown(p)).map((p) => {
+      const v = Math.round(this._mVol(p) * 100);
+      return `<div class="fvol"><b>${esc(this._mName(p))}</b><div class="volrow"><ha-icon icon="mdi:volume-${!v ? "off" : v < 35 ? "low" : v < 70 ? "medium" : "high"}"></ha-icon><input type="range" min="0" max="100" step="2" value="${v}" data-mvol="${esc(p.entity)}" aria-label="Lydstyrke ${esc(this._mName(p))}" style="--v:${v}%"><span class="volnum">${v}</span></div></div>`;
+    }).join("");
+    const btn = (attr, ic, l, c) => `<button class="fctl ${c || ""}" ${attr} aria-label="${l}"><ha-icon icon="${ic}"></ha-icon></button>`;
+    const skip = !m.rad && !m.input;
+    return `<div class="overlay fsheet" data-fmclose><div class="fsh" role="dialog" aria-modal="true" aria-label="Musik">
+      <button class="fgrip" data-fmclosebtn aria-label="Luk"><i></i></button>
+      <div class="fsnow">${this._mImg(m.img, "fcv big")}<div><b>${esc(m.title || "Ingen musik lige nu")}</b><span>${esc(m.artist || m.room)}</span></div></div>
+      ${m.input && m.on ? "" : `<div class="fctls">${skip ? btn(`data-mctl="media_previous_track"`, "mdi:skip-previous", "Forrige") : ""}${btn("data-fmplay", m.on ? "mdi:pause" : "mdi:play", m.on ? "Pause" : "Afspil", "pri")}${skip ? btn(`data-mctl="media_next_track"`, "mdi:skip-next", "Næste") : ""}</div>`}
+      <h2>${m.on ? "Spiller i" : "Spil i"}</h2><div class="fchips">${chips}</div>
+      ${vols}
+      ${this._renderRadio(m.t)}
+      <button class="fwide" data-page="music">Playlister og søgning</button>
+    </div></div>`;
+  }
+
+  _fonPlay() {
+    const m = this._fonMusic();
+    if (!m) return;
+    if (m.rad) return this._mRadioToggle(m.rad);
+    const lead = this._musicPlayers().find((p) => p.entity === m.ids[0]) || m.t;
+    const go = () => this._mSvc("media_player", "media_play", { entity_id: lead.entity });
+    if (m.on) return this._mSvc("media_player", "media_pause", { entity_id: lead.entity });
+    go();
+    this._mWatch(lead, go);
+    // Er køen tom, sker der ingenting. Det skal man have at vide.
+    clearTimeout(this._fpT);
+    this._fpT = setTimeout(() => { const n = this._fonMusic(); if (n && !n.on && this._st(lead.entity)?.state === "idle" && !this._mWatchT) this._toast("Der er ikke noget at fortsætte. Vælg en playliste eller radio."); }, 26000);
+  }
+
+  _fonBind() {
+    const root = this.shadowRoot;
+    const all = (s, fn) => root.querySelectorAll(s).forEach(fn);
+    all("[data-fnav]", (b) => b.addEventListener("click", () => {
+      const k = b.getAttribute("data-fnav"), to = k === "home" ? null : k;
+      if ((this._page || null) === to) return window.scrollTo({ top: 0, behavior: "smooth" });
+      if (k === "cal") this._calFilter = "all";
+      this._openPage(to);
+    }));
+    all("[data-fmopen]", (b) => b.addEventListener("click", () => {
+      if (this._page === "music") return window.scrollTo({ top: 0, behavior: "smooth" });
+      this._fmOpen = true;
+      this._render();
+    }));
+    all("[data-fmplay]", (b) => b.addEventListener("click", () => { b.classList.add("busy"); setTimeout(() => b.classList.remove("busy"), 4000); this._fonPlay(); }));
+    all("[data-fmvol]", (b) => b.addEventListener("click", () => {
+      const m = this._fonMusic();
+      if (!m) return;
+      this._pvStep(m.ids, Number(b.getAttribute("data-fmvol")));
+      const v = Math.max(...this._pvNow(m.ids));
+      all(".fmv", (x) => (x.textContent = v));
+      clearTimeout(this._fvT);
+      this._fvT = setTimeout(() => this._fon() && this._fonBar() !== this._fonBarHtml && !this._mDrag && this._render(), 3100);
+    }));
+    const ov = root.querySelector("[data-fmclose]");
+    if (ov) {
+      const close = () => { this._fmOpen = false; this._mDrag = false; this._render(); };
+      ov.addEventListener("click", (e) => e.target === ov && close());
+      ov.querySelector("[data-fmclosebtn]").addEventListener("click", close);
+    }
+    if (this._page === "shop") this._fsBind();
+    // HA's egen top kan mangle (kiosk). Så skal siden selv holde afstand til urets og kameraets plads.
+    const wrap = root.querySelector(".wrap"), pr = root.querySelector(".fsafe");
+    if (wrap && pr) {
+      const gap = Math.max(0, pr.offsetHeight - Math.max(0, this.getBoundingClientRect().top + window.scrollY));
+      wrap.style.setProperty("--ftop", gap + "px");
+    }
+  }
+
+  /* --- Indkøb i butikken --- */
+  // Afkrydsninger lægges først i en kø på telefonen, så de også holder, når der ikke er dækning.
+  _fsQ() {
+    if (this._fsq) return this._fsq;
+    this._fsq = {};
+    try {
+      for (const [u, v] of Object.entries(JSON.parse(localStorage.getItem("ft_shopq") || "{}"))) if (Date.now() - v[1] < 12 * 3600000) this._fsq[u] = { w: v[0], at: v[1] };
+    } catch (e) {}
+    return this._fsq;
+  }
+
+  _fsSave() {
+    const o = {};
+    for (const [u, v] of Object.entries(this._fsQ())) if (!v.ok) o[u] = [v.w, v.at];
+    try { localStorage.setItem("ft_shopq", JSON.stringify(o)); } catch (e) {}
+  }
+
+  _fsItems() {
+    const q = this._fsQ(), items = this._shopItems || [];
+    if (!this._shopItems || !Object.keys(q).length) return items;
+    for (const u of Object.keys(q)) {
+      const i = items.find((x) => x.uid === u);
+      if (!i || (!q[u].busy && i.status === q[u].w) || (q[u].ok && Date.now() - q[u].ok > 10000)) delete q[u];
+    }
+    this._fsSave();
+    return items.map((i) => (q[i.uid] ? { ...i, status: q[i.uid].w } : i));
+  }
+
+  _fsWish(i) {
+    const wp = (this._config.wish_prefix || "Ønske").toLowerCase(), s = i.summary.toLowerCase();
+    return s.startsWith(wp + ":") || s.startsWith(wp + " (");
+  }
+
+  _fsCount() {
+    return this._fsItems().filter((i) => i.status === "needs_action" && !this._fsWish(i)).length;
+  }
+
+  _fsTick(uid) {
+    const i = this._fsItems().find((x) => x.uid === uid);
+    if (!i) return;
+    // Rækken bliver stående, til man holder en lille pause, så den næste vare ikke flytter sig under fingeren.
+    this._fsHold = this._fsHold || new Map();
+    if (!this._fsHold.has(uid)) this._fsHold.set(uid, i.status);
+    clearTimeout(this._fsHT);
+    this._fsHT = setTimeout(() => { this._fsHold.clear(); this._fsDraw(); }, 1500);
+    this._fsQ()[uid] = { w: i.status === "completed" ? "needs_action" : "completed", at: Date.now() };
+    this._fsSave();
+    this._fsFlush();
+    this._fsDraw();
+  }
+
+  async _fsFlush() {
+    clearTimeout(this._fsT);
+    const q = this._fsQ();
+    const open = Object.entries(q).filter(([, v]) => !v.ok && !(v.busy && Date.now() - v.busy < 20000));
+    const up = this._hass && this._hass.connected !== false;
+    if (up)
+      await Promise.all(open.map(async ([u, v]) => {
+        v.busy = Date.now();
+        try {
+          await this._hass.callService("todo", "update_item", { item: u, status: v.w }, { entity_id: this._config.shopping }, false);
+          v.ok = Date.now();
+        } catch (e) {
+          v.n = (v.n || 0) + 1;
+          // Med forbindelse og flere afvisninger i træk er det Home Assistant, der siger nej.
+          if (this._hass.connected !== false && v.n >= 5 && q[u] === v) { delete q[u]; this._toast("En afkrydsning kunne ikke gemmes."); }
+          console.warn("Familietavle: indkøb", e);
+        }
+        v.busy = 0;
+      }));
+    this._fsSave();
+    if (Object.values(q).some((v) => !v.ok)) this._fsT = setTimeout(() => this._fsFlush(), 4000);
+    this._fsDraw();
+  }
+
+  _fsRank(name) {
+    const n = name.toLowerCase();
+    if (!this._fsCat) {
+      this._fsCat = [];
+      for (const c of this._config.shopping_categories || []) for (const g of c.groups || [{ items: c.items || [] }]) for (const it of g.items || []) this._fsCat.push(it.toLowerCase());
+    }
+    const x = this._fsCat.indexOf(n);
+    if (x >= 0) return x;
+    let best = -1;
+    const words = ` ${n.replace(/[^\p{L}\p{N}]+/gu, " ")} `;
+    this._fsCat.forEach((c, k) => { if (words.includes(` ${c} `) && (best < 0 || c.length > this._fsCat[best].length)) best = k; });
+    return best < 0 ? 1e6 : best;
+  }
+
+  _fsBody() {
+    if (!this._shopItems) return `<div class="card flist"><div class="frow"><span class="fn fdim">${this._st(this._config.shopping) ? "Henter listen" : "Indkøbslisten er ikke tilgængelig"}</span></div></div>`;
+    const items = this._fsItems();
+    const hold = this._fsHold || new Map();
+    const at = (i) => hold.get(i.uid) || i.status;
+    const sort = (l) => l.map((i, k) => [this._fsRank(i.summary), k, i]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
+    const row = (i) => `<button class="fsrow ${i.status === "completed" ? "x" : ""}" data-fsu="${esc(i.uid)}" role="checkbox" aria-checked="${i.status === "completed"}"><i><ha-icon icon="mdi:check-bold"></ha-icon></i><span>${esc(i.summary)}</span></button>`;
+    const open = sort(items.filter((i) => at(i) === "needs_action" && !this._fsWish(i)));
+    const done = sort(items.filter((i) => at(i) === "completed"));
+    const wishes = items.filter((i) => i.status === "needs_action" && this._fsWish(i));
+    const wait = Object.values(this._fsQ()).filter((v) => !v.ok).length;
+    const off = (this._hass && this._hass.connected === false) || Object.values(this._fsQ()).some((v) => !v.ok && v.n);
+    const wish = (i) => {
+      const txt = i.summary.replace(/^[^:]*:\s*/, ""), who = (i.summary.match(/\(([^)]+)\)/) || [])[1];
+      return `<div class="fswish"><span>${esc(txt)}${who ? `<small>${esc(who)}</small>` : ""}</span><button data-fswok="${esc(i.uid)}" data-txt="${esc(txt)}">Køb</button><button data-fswno="${esc(i.uid)}">Nej tak</button></div>`;
+    };
+    return `${off ? `<div class="fsoff"><ha-icon icon="mdi:cloud-off-outline"></ha-icon>Ingen forbindelse. ${wait ? `${wait} ${wait === 1 ? "afkrydsning" : "afkrydsninger"} gemt på telefonen` : "Du kan stadig krydse af"}</div>` : ""}
+      ${open.length ? `<div class="card fslist">${open.map(row).join("")}</div>` : `<div class="card fsdone"><ha-icon icon="mdi:check-circle-outline"></ha-icon><b>${done.length ? "Alt fundet" : "Intet mangler"}</b></div>`}
+      ${done.length ? `<h2 class="fsh2">I kurven</h2><div class="card fslist">${done.map(row).join("")}</div><button class="fwide" data-fsclear>Færdig med at handle</button>` : ""}
+      ${wishes.length ? `<div class="card fslist"><button class="fswh" data-fsw aria-expanded="${!!this._fsW}"><span>${wishes.length} ${wishes.length === 1 ? "ønske" : "ønsker"}</span><ha-icon icon="mdi:chevron-${this._fsW ? "up" : "down"}"></ha-icon></button>${this._fsW ? wishes.map(wish).join("") : ""}</div>` : ""}`;
+  }
+
+  _fsHeadTxt() {
+    const n = this._fsCount();
+    return !this._shopItems ? "" : n ? `${n} mangler` : this._shopItems.length ? "Alt fundet" : "";
+  }
+
+  _fonShop() {
+    return `<header class="fhead"><div><h1>Indkøb</h1></div><b id="fscount">${this._fsHeadTxt()}</b></header><main class="fmain">
+      <form class="fsadd" autocomplete="off"><input id="shopinput" type="text" placeholder="Tilføj en vare" aria-label="Tilføj en vare" enterkeyhint="done" autocapitalize="sentences"><button type="submit" aria-label="Tilføj"><ha-icon icon="mdi:plus"></ha-icon></button><div id="fssug" hidden></div></form>
+      <div id="fsbody">${this._fsBody()}</div></main>`;
+  }
+
+  // Tegner kun selve listen, så tastaturet bliver stående, mens man skriver.
+  _fsDraw() {
+    const root = this.shadowRoot, b = root && root.getElementById("fsbody");
+    if (b) {
+      const h = this._fsBody();
+      if (h !== this._fsHtml) b.innerHTML = this._fsHtml = h;
+      root.getElementById("fscount").textContent = this._fsHeadTxt();
+    }
+    const n = root && root.getElementById("fsbadge");
+    if (n) { const c = this._fsCount(); n.hidden = !c; n.textContent = c; }
+  }
+
+  _fsTyping() {
+    const a = this.shadowRoot && this.shadowRoot.activeElement;
+    return !!a && a.id === "shopinput" && this._page === "shop" && this._renderedPage === "shop" && !this._confirm && this._fon() && !!this.shadowRoot.getElementById("fsbody");
+  }
+
+  async _fsAdd() {
+    const inp = this.shadowRoot.getElementById("shopinput");
+    const list = this._splitDraft(inp.value);
+    if (!list.length || this._fsAdding) return;
+    this._fsAdding = true;
+    const left = [];
+    for (const v of list) {
+      const same = this._fsItems().find((i) => i.summary.toLowerCase() === v.toLowerCase());
+      if (same) { if (same.status === "completed") this._fsTick(same.uid); continue; }
+      try {
+        if (this._hass.connected === false) throw new Error("ingen forbindelse");
+        await this._hass.callService("todo", "add_item", { item: cap(v) }, { entity_id: this._config.shopping }, false);
+      } catch (e) { left.push(v); }
+    }
+    this._fsAdding = false;
+    this._shopDraft = left.join(", ");
+    const now = this.shadowRoot.getElementById("shopinput");
+    if (now) now.value = this._shopDraft;
+    this._fsSug();
+    if (left.length) this._toast("Ingen forbindelse. Varen er ikke tilføjet endnu, prøv igen om lidt.");
+  }
+
+  _fsSug() {
+    const box = this.shadowRoot.getElementById("fssug"), inp = this.shadowRoot.getElementById("shopinput");
+    if (!box || !inp) return;
+    const tok = inp.value.split(",").pop().trim().toLowerCase();
+    const hit = [];
+    if (tok.length >= 2)
+      for (const c of this._config.shopping_categories || []) for (const g of c.groups || [{ items: c.items || [] }]) for (const it of g.items || []) if (it.toLowerCase().includes(tok) && it.toLowerCase() !== tok && !hit.includes(it)) hit.push(it);
+    hit.sort((a, b) => a.toLowerCase().indexOf(tok) - b.toLowerCase().indexOf(tok) || a.length - b.length);
+    box.innerHTML = hit.slice(0, 4).map((x) => `<button type="button" data-fss="${esc(x)}">${esc(x)}</button>`).join("");
+    box.hidden = !hit.length;
+  }
+
+  _fsBind() {
+    const root = this.shadowRoot;
+    const inp = root.getElementById("shopinput"), form = root.querySelector(".fsadd"), body = root.getElementById("fsbody");
+    this._fsHtml = null;
+    inp.value = this._shopDraft || "";
+    inp.addEventListener("input", () => { this._shopDraft = inp.value; this._fsSug(); });
+    inp.addEventListener("focus", () => root.querySelector(".wrap").classList.add("ftyping"));
+    inp.addEventListener("blur", () => {
+      setTimeout(() => {
+        const a = this.shadowRoot.activeElement;
+        if (a && a.id === "shopinput") return;
+        const w = this.shadowRoot.querySelector(".wrap");
+        if (w) w.classList.remove("ftyping");
+        const s = this.shadowRoot.getElementById("fssug");
+        if (s) s.hidden = true;
+        if (this._fsPend) { this._fsPend = false; this._render(); }
+      }, 200);
+    });
+    // Knapperne må ikke tage fokus fra feltet, for så lukker tastaturet mellem hver vare.
+    form.addEventListener("mousedown", (e) => { if (e.target !== inp) e.preventDefault(); });
+    form.addEventListener("submit", (e) => { e.preventDefault(); this._fsAdd(); });
+    root.getElementById("fssug").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-fss]");
+      if (!b) return;
+      const p = inp.value.split(",");
+      p[p.length - 1] = b.getAttribute("data-fss");
+      inp.value = p.map((x) => x.trim()).join(", ");
+      this._fsAdd();
+    });
+    body.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      if (b.hasAttribute("data-fsu")) return this._fsTick(b.getAttribute("data-fsu"));
+      if (b.hasAttribute("data-fsw")) { this._fsW = !this._fsW; return this._fsDraw(); }
+      if (b.hasAttribute("data-fswok")) { const t = b.getAttribute("data-txt"), u = b.getAttribute("data-fswok"); return this._wishAsk(`Køb «${t}»?`, () => this._shop("update_item", { item: u, rename: t })); }
+      if (b.hasAttribute("data-fswno")) { const u = b.getAttribute("data-fswno"); return this._wishAsk("Sig nej tak til ønsket?", () => this._shop("remove_item", { item: u })); }
+      if (b.hasAttribute("data-fsclear")) {
+        const n = this._fsItems().filter((i) => i.status === "completed").length;
+        this._confirm = { confirm: `Fjern ${n === 1 ? "varen" : `de ${n} varer`} i kurven fra listen?`, run: () => {
+          if (this._hass.connected === false || Object.values(this._fsQ()).some((v) => !v.ok)) return this._toast("Afkrydsningerne er ikke sendt endnu. Prøv igen, når der er forbindelse.");
+          this._shop("remove_completed_items", {});
+        } };
+        this._render();
+      }
+    });
+  }
+
   _render() {
     if (this._softRun) return void (this._softRun.pend = true);
     if (!this.shadowRoot || !this._config) return;
+    const fon = this._fon();
+    if (fon && this._shopOpen) { this._shopOpen = false; this._page = "shop"; }
+    if (!fon && (this._page === "shop" || this._page === "more")) { this._shopOpen = this._page === "shop"; this._page = null; } // telefonen er vendt om
+    if (fon && this._fsTyping()) { this._fsPend = true; return this._fsDraw(); }
+    const fonOwn = fon && (!this._page || this._page === "shop" || this._page === "more");
     const now = new Date();
     const today = startOfDay(now);
     const dark = this._dark();
@@ -6113,7 +6695,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const eve = now.getHours() >= eveFrom;
     const tday = eve ? addDays(today, 1) : today;
     const quiet = banner.includes('class="banner quiet');
-    const mainHome = `
+    const mainHome = fonOwn ? "" : `
           <section class="col">
             <div class="card grow ${eve ? "tomorrow" : ""}">
               <div class="chead"><h2>${eve ? "I morgen" : "I dag"}</h2>${eve ? "" : `<span class="kgchips">${this._renderKgChips()}</span>`}<span class="sub">${DAY_LONG[tday.getDay()]} ${tday.getDate()}. ${MONTH_SHORT[tday.getMonth()]}</span></div>
@@ -6171,10 +6753,11 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       const art = glasArt(this._mood(now), vid && !this._page);
       for (const [k, v] of [["--glb", art.gl], ["--sky", art.sky]]) if (v && this.style.getPropertyValue(k) !== v) this.style.setProperty(k, v);
     }
+    const fonBar = fon ? (this._fonBarHtml = this._fonBar()) : "";
     this.shadowRoot.innerHTML = `
-      <style>${glas ? (vid ? GLAS_BASE : STYLE) + GLAS_STYLE : STYLE}</style>
-      <div ${this._kbVisible ? `style="--kbh:${this._kbH || 330}px" ` : ""}class="wrap ${this._kbVisible ? "kbopen" : ""} ${dark ? "dark" : "light"} ${this._config.font === "classic" ? "classic" : ""} ${this._config.style === "flat" ? "" : "glow"} ${glas ? `glas ${this._mood(now).replace("morgen", "dag morgen")}${vid ? " vid" : ""} p-${pageP ? "person" : this._page || "home"}` : ""} ${!isCal && !isSub && !pageP ? this._season(now) : ""}">
-        <header class="${!isCal && !isSub && !pageP ? "top" : ""}"${pageP ? ` style="--pc:${pageP.color}"` : ""}>
+      <style>${glas ? (vid ? GLAS_BASE : STYLE) + GLAS_STYLE + (fon ? FON_STYLE : "") : STYLE}</style>
+      <div ${this._kbVisible ? `style="--kbh:${this._kbH || 330}px" ` : ""}class="wrap ${this._kbVisible ? "kbopen" : ""} ${dark ? "dark" : "light"} ${this._config.font === "classic" ? "classic" : ""} ${this._config.style === "flat" ? "" : "glow"} ${glas ? `glas ${this._mood(now).replace("morgen", "dag morgen")}${vid ? " vid" : ""}${fon ? " fon" + (fonBar ? " fmus" : "") : ""} p-${pageP ? "person" : this._page || "home"}` : ""} ${!isCal && !isSub && !pageP ? this._season(now) : ""}">
+        ${fonOwn ? (!this._page ? this._fonHome(now) : this._page === "shop" ? this._fonShop() : this._fonMore()) : `<header class="${!isCal && !isSub && !pageP ? "top" : ""}"${pageP ? ` style="--pc:${pageP.color}"` : ""}>
           ${headerLeft}
           ${vid && !isCal && !isSub && !pageP ? `<div class="hw" data-openweather role="button" tabindex="0" aria-label="Åbn vejret">${this._renderWeather()}</div><div class="bannerrow">${this._countdowns(now)}${wasteB}</div>` : isCal || isSub ? "" : pageP ? (vid && banner.includes("bquote") ? "" : banner) : `<div class="bannerrow">${banner}${this._countdowns(now)}${wasteB}</div>`}
           ${headerRight}
@@ -6182,8 +6765,8 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         <main class="${isCal ? "calmain" : isHouse ? "housemain" : is3d ? "h3main" : isEnergy ? "energymain" : isMusic ? "musicmain" : isYear ? "yearmain" : isWeather ? "weathermain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
           ${isCal ? cal.grid : isHouse ? this._renderHouse() : is3d ? this._render3d() : isEnergy ? this._renderEnergy() : isMusic ? this._renderMusic() : isYear ? this._renderYear() : isWeather ? this._renderWeatherPage() : `${pageP ? mainPerson : mainHome}
           <nav class="rail">${rail}</nav>`}
-        </main>
-        <nav class="dock" aria-label="Sider">${buttons}</nav>
+        </main>`}
+        ${fon ? `<i class="fsafe"></i>${fonBar}${this._fonNav(this._fsCount())}${this._fmOpen ? this._fonSheet() : ""}` : `<nav class="dock" aria-label="Sider">${buttons}</nav>`}
         ${this._shopOpen ? this._renderShopping() : ""}
         ${this._msgOpen ? this._renderMsgEdit() : ""}
         ${this._chPick ? this._renderChPick() : ""}
@@ -6272,15 +6855,17 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       if (Math.abs(window.scrollY - winY) > 2) window.scrollTo(0, winY);
     }
     this._renderedPage = this._page || null;
-    if (!this._fitBound) { this._fitBound = true; window.addEventListener("resize", () => { if (this._glas() && this._wasVid !== this._vid()) return this._render(); this._fitTop(); this._fitCal(); this._fitHome(); }); if (document.fonts) document.fonts.ready.then(() => { this._fitCal(); this._fitHome(); }); }
+    if (!this._fitBound) { this._fitBound = true; window.addEventListener("resize", () => { if (this._glas() && (this._wasVid !== this._vid() || this._wasFon !== this._fon())) return this._render(); this._fitTop(); this._fitCal(); this._fitHome(); }); if (document.fonts) document.fonts.ready.then(() => { this._fitCal(); this._fitHome(); }); }
     this._wasVid = this._vid();
+    this._wasFon = fon;
     this._fitHome();
     requestAnimationFrame(() => { this._fitTop(); this._fitHome(); });
     this.shadowRoot.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => this._openPage(b.getAttribute("data-page"))));
     if (is3d) this._bind3d();
     else if (this._h3) this._h3Close();
-    if (isHouse || isEnergy || is3d) this._bindHouse(); // v1.60: Energi bruger samme knapper (Monta start/stop)
-    if (isMusic) this._bindMusic();
+    if (isHouse || isEnergy || is3d || (fon && !this._page)) this._bindHouse(); // v1.60: Energi bruger samme knapper (Monta start/stop)
+    if (isMusic || (fon && this._fmOpen)) this._bindMusic();
+    if (fon) this._fonBind();
     this.shadowRoot.querySelectorAll("[data-sk3d]").forEach((b) => b.addEventListener("click", () => { this._sk3Day = Number(b.getAttribute("data-sk3d")); this._render(); }));
     if (isYear) {
       const pick = (m) => { this._ySel = m; this._render(); };
@@ -6326,7 +6911,8 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     if (pageP) this.shadowRoot.querySelectorAll("[data-rw]").forEach((b) => b.addEventListener("click", () => this._ciRedeem(pageP.key, Number(b.getAttribute("data-rw")))));
     if (this._ciw) this._bindCiWizard();
     if (pageP) this.shadowRoot.querySelectorAll(".cicard [data-ci]").forEach((b) => b.addEventListener("click", () => this._ciToggle(pageP.key, b.getAttribute("data-ci"))));
-    this._bindChores(pageP ? pageP.key : null);
+    const me = fonOwn ? this._me() : null;
+    this._bindChores(pageP ? pageP.key : me && this._chCfg() && this._chIdOf(me.key) != null ? me.key : null);
     if (this._confirm) this._bindConfirm();
     this._bindAdmin();
     this._kbAfterRender();
@@ -6410,19 +6996,21 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         this._shop("update_item", { item: cb.getAttribute("data-uid"), status: cb.checked ? "completed" : "needs_action" })
       )
     );
-    // v1.68: koden tastes én gang og gælder så for alle ønsker, til Indkøb lukkes, der trykkes "Lås", eller 2 min. uden berøring.
-    const wishAsk = (txt, run) => {
-      if (!this._config.adult_pin) return run();
-      if (this._wishFree()) { this._wishKeep(); return run(); }
-      this._confirm = { pin: true, confirm: txt, run: () => { this._wishKeep(); run(); this._render(); } };
-      this._render();
-    };
+    const wishAsk = (txt, run) => this._wishAsk(txt, run);
     all("[data-wish-ok]", (b) =>
       b.addEventListener("click", () => wishAsk(`Køb «${b.getAttribute("data-wish-txt")}»?`, () => this._shop("update_item", { item: b.getAttribute("data-wish-ok"), rename: b.getAttribute("data-wish-txt") })))
     );
     all("[data-wish-no]", (b) => b.addEventListener("click", () => wishAsk("Sig nej tak til ønsket?", () => this._shop("remove_item", { item: b.getAttribute("data-wish-no") }))));
     if (q("[data-wish-lock]")) q("[data-wish-lock]").addEventListener("click", () => { this._wishLock(); rer(); });
     if (q("[data-clear-done]")) q("[data-clear-done]").addEventListener("click", () => this._shop("remove_completed_items", {}));
+  }
+
+  // v1.68: koden tastes én gang og gælder så for alle ønsker, til Indkøb lukkes, der trykkes "Lås", eller 2 min. uden berøring.
+  _wishAsk(txt, run) {
+    if (!this._config.adult_pin) return run();
+    if (this._wishFree()) { this._wishKeep(); return run(); }
+    this._confirm = { pin: true, confirm: txt, run: () => { this._wishKeep(); run(); this._render(); } };
+    this._render();
   }
 
   _wishFree() {
@@ -8129,6 +8717,123 @@ const SAVER_STYLE = `
 /* Natten: alt lyser lige svagt, ellers forsvinder de små linjer. */
 .nat .d, .nat .s span, .nat .s small { opacity:1; }
 @media (prefers-reduced-motion: reduce) { .sv, .sv.on, .sv.on .in { transition:none; } }
+`;
+
+// v1.79: telefon (op til 600 px). Lægges kun oven på de andre regler på smalle skærme, så vægskærmen ikke berøres.
+const FON_STYLE = `
+.wrap.fon { --fsb:max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px)); --fnavh:calc(74px + max(0px, var(--fsb) - 10px)); height:auto; min-height:100vh; min-height:100dvh; overflow:visible; gap:12px; isolation:isolate; background:none;
+  padding:calc(14px + var(--ftop, 0px)) 14px calc(var(--fnavh) + 18px); -webkit-tap-highlight-color:transparent; font-size:16px; }
+.wrap.fon.fmus { padding-bottom:calc(var(--fnavh) + 92px); }
+.wrap.fon::before { content:""; position:fixed; inset:0; z-index:-1; background:var(--sky, var(--solid)); background-size:100% 100%; }
+.wrap.fon.dag::before { background-color:#c3daec; } .wrap.fon.aften::before { background-color:#26304f; } .wrap.fon.nat::before { background-color:#0f2235; }
+.fsafe { position:absolute; visibility:hidden; width:0; height:max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px)); }
+.wrap.fon button { font-family:inherit; touch-action:manipulation; }
+.wrap.fon button:active { filter:brightness(.93); }
+.wrap.fon .back { min-height:44px; }
+.wrap.fon header.fhead { display:flex; flex-wrap:nowrap; align-items:center; justify-content:space-between; gap:12px; padding:4px 4px 0; background:none; border:0; box-shadow:none; min-height:56px; }
+.fhead h1 { margin:0; font:800 32px/1.05 var(--hfont); letter-spacing:-.01em; }
+.fhead span { color:var(--muted); font-size:15px; font-weight:500; }
+.fhead > b { font-size:18px; font-weight:700; }
+.fwx { display:flex; align-items:center; gap:8px; min-height:48px; padding:0 4px 0 12px; border:0; background:none; color:var(--text); --mdc-icon-size:30px; }
+.fwx b { font-size:25px; font-weight:800; }
+.wrap.fon main.fmain { display:flex; flex-direction:column; gap:12px; flex:none; }
+.wrap.fon .fmain .card { margin:0; min-width:0; }
+.fnext { padding:13px 16px !important; display:flex; flex-direction:column; gap:3px; cursor:pointer; }
+.fnext span { color:var(--muted); font-size:15px; font-weight:500; }
+.fnext b { font-size:23px; line-height:1.15; font-weight:800; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.flist { padding:12px 16px 4px !important; display:block !important; }
+.flist h2 { margin:0 0 2px; font:750 18px/1.25 var(--hfont); }
+.wrap.fon .frow, .wrap.fon .fsrow, .wrap.fon .fswh { border-radius:0; }
+.frow { width:100%; min-height:46px; display:flex; align-items:center; gap:12px; padding:0; border:0; border-top:1px solid var(--hair); background:none; color:var(--text); font-size:16px; font-weight:500; text-align:left; cursor:pointer; --mdc-icon-size:22px; }
+.flist > .frow:first-child, h2 + .frow { border-top:0; }
+.ft { flex:0 0 48px; font-weight:700; font-variant-numeric:tabular-nums; }
+.ft ha-icon { color:var(--muted); }
+.fn { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.fn small { color:var(--muted); font-size:14px; margin-left:8px; }
+.fw { display:flex; gap:4px; flex:none; }
+.wrap.fon .badge { width:26px; height:26px; flex:none; border-radius:50%; background:var(--pc); color:#fff; font-weight:750; font-size:13px; display:grid; place-items:center; padding:0; }
+.fmore { color:var(--muted); --mdc-icon-size:20px; }
+.fdim, .fgo { color:var(--muted); }
+.ftask { cursor:default; } .ftask.busy { opacity:.5; }
+.ftask .chbox { width:44px; height:44px; flex:0 0 44px; margin:0 12px 0 -8px; border:0; background:none !important; position:relative; --mdc-icon-size:18px; }
+.ftask .chbox::before { content:""; position:absolute; inset:8px; border-radius:50%; border:2px solid var(--muted); background:var(--soft); }
+.ftiles { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; }
+.wrap.fon .ftile { display:flex; flex-direction:row; align-items:center; gap:11px; min-height:74px; padding:10px 12px; text-align:left; color:var(--text); border-radius:20px; --mdc-icon-size:28px; font-size:16px; }
+.ftile > ha-icon { flex:none; } .ftile > .wimg, .ftile > .wlogo { flex:none; }
+.ftile > span:last-child { min-width:0; flex:1; }
+.ftile b { display:block; font-size:18px; line-height:1.2; font-weight:750; }
+.ftile small { display:block; font-size:14px; line-height:1.25; font-weight:500; color:var(--muted); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.wrap.fon .ftile.on { background:linear-gradient(135deg, color-mix(in srgb, var(--accent) 38%, var(--solid)), color-mix(in srgb, var(--accent) 20%, var(--solid))); }
+.wrap.fon .ftile.on ha-icon { color:var(--text); }
+.wrap.fon .ftile.go { background:var(--text); color:var(--on); border-color:var(--text); box-shadow:var(--drop); }
+.wrap.fon .ftile.go small { color:inherit; opacity:.82; }
+.wrap.fon .ftile.go { gap:9px; padding:10px; --mdc-icon-size:25px; } .wrap.fon .ftile.go b { font-size:16.5px; }
+.wrap.fon .ftile.off { opacity:.72; }
+.fnav, .fmp { position:fixed; left:10px; right:10px; z-index:6; border:1.5px solid var(--rim); background:var(--solid); color:var(--text); box-shadow:0 6px 18px rgba(10,28,50,.22); }
+.wrap.fon::after { content:""; position:fixed; left:0; right:0; bottom:0; height:calc(var(--fnavh) + 26px); z-index:5; pointer-events:none; background:linear-gradient(180deg, transparent, var(--fbg) 45%); }
+.wrap.fon.fmus::after { height:calc(var(--fnavh) + 96px); background:linear-gradient(180deg, transparent, var(--fbg) 30%); }
+.wrap.fon.dag { --fbg:#a3bfe4; } .wrap.fon.aften { --fbg:#33305a; } .wrap.fon.nat { --fbg:#0f2440; }
+.wrap.fon header .clock.small { display:none; }
+.wrap.fon .fmain .card.msg { display:flex; align-items:center; gap:12px; min-height:48px; padding:8px 16px; background:var(--gl); border-color:var(--rim); } .fmain .card.msg .eyebrow { display:none; } .wrap.fon .fmain .msgtxt { font-size:16px; font-weight:600; line-height:1.25; }
+.fnav { bottom:max(8px, var(--fsb) - 2px); height:64px; border-radius:22px; display:grid; grid-template-columns:repeat(var(--n), 1fr); }
+.fnav button { border:0; background:none; color:var(--muted); font-size:12.5px; font-weight:650; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; padding:0; --mdc-icon-size:25px; min-width:0; }
+.fnav button.on { color:var(--val); }
+.fnico { position:relative; display:block; height:26px; }
+.fnico i { position:absolute; top:-5px; left:15px; min-width:19px; height:19px; padding:0 5px; border-radius:10px; background:#d43c3c; color:#fff; font:700 12px/19px var(--bfont); text-align:center; }
+.fnico i[hidden] { display:none; }
+.fmp { bottom:calc(max(8px, var(--fsb) - 2px) + 72px); height:64px; border-radius:22px; display:flex; align-items:center; gap:7px; padding:0 8px; }
+.fmp.on { background:#14263a; color:#fff; border-color:#14263a; }
+.wrap.fon.aften .fmp.on { background:#463c66; border-color:#6b5f8c; } .wrap.fon.nat .fmp.on { background:#24496a; border-color:#3a678f; }
+.fmopen { flex:1; min-width:0; height:56px; display:flex; align-items:center; gap:10px; border:0; background:none; color:inherit; text-align:left; padding:0; font-size:16px; }
+.fmopen > span:last-child { min-width:0; flex:1; }
+.fmopen b, .fmopen small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.3; }
+.fmopen b { font-weight:700; } .fmopen small { font-size:13.5px; font-weight:500; opacity:.8; }
+.fcv { width:46px; height:46px; flex:none; border-radius:13px; object-fit:cover; background:color-mix(in srgb, currentColor 14%, transparent); display:grid !important; place-items:center; --mdc-icon-size:24px; }
+.wrap.fon .fcv { color:inherit; } .fcv ha-icon { color:inherit; opacity:.85; }
+.fcv.big { width:80px; height:80px; border-radius:18px; --mdc-icon-size:36px; }
+.fmb { width:46px; height:46px; flex:none; border:0; border-radius:15px; background:rgba(255,255,255,.14); color:inherit; display:grid; place-items:center; padding:0; --mdc-icon-size:25px; }
+.fmp.on .fmplay { background:#fff; color:#14263a; } .fmp:not(.on) .fmplay { background:var(--text); color:var(--on); }
+.fmb.busy, .fctl.busy { opacity:.55; }
+.wrap.fon.ftyping .fnav { visibility:hidden; }
+.wrap.fon .overlay.fsheet { align-items:flex-end; background:rgba(8,20,35,.5); }
+.fsh { width:100%; max-height:88vh; max-height:88dvh; overflow-y:auto; overscroll-behavior:contain; background:var(--solid); color:var(--text); border-radius:28px 28px 0 0; padding:0 18px calc(18px + var(--fsb)); }
+.fgrip { display:block; width:100%; height:44px; margin-bottom:-10px; border:0; background:none; padding:0; } .fgrip i { display:block; width:46px; height:5px; border-radius:3px; background:var(--muted); opacity:.55; margin:0 auto; }
+.fsnow { display:flex; align-items:center; gap:14px; } .fsnow > div { min-width:0; } .fsnow b { display:block; font-size:22px; line-height:1.2; font-weight:800; overflow-wrap:anywhere; } .fsnow span:not(.fcv) { color:var(--muted); font-size:16px; }
+.fctls { display:flex; justify-content:center; align-items:center; gap:18px; margin:16px 0 4px; }
+.fctl { width:64px; height:56px; border-radius:18px; border:1px solid var(--hair); background:var(--soft); color:var(--text); display:grid; place-items:center; --mdc-icon-size:30px; }
+.wrap.fon.dag .fctl:not(.pri), .wrap.fon.dag .fchip:not(.on) { background:#fff; }
+.fctl.pri { width:86px; height:64px; background:var(--text); color:var(--on); border:0; --mdc-icon-size:36px; }
+.fsh h2 { margin:16px 0 9px; font:750 18px/1.2 var(--hfont); }
+.fchips { display:flex; flex-wrap:wrap; gap:8px; }
+.fchip { min-height:46px; padding:0 16px; border-radius:23px; border:1px solid var(--hair); background:var(--soft); color:var(--text); font-size:16px; font-weight:650; }
+.fchip.on { background:var(--val); border-color:var(--val); color:var(--on); } .fchip[disabled] { opacity:.45; }
+.fvol { margin-top:14px; } .fvol b { font-size:16px; } .fvol .volrow input { height:44px; margin:0; background:linear-gradient(90deg, var(--val) var(--v), var(--hair) var(--v)) center / 100% 8px no-repeat; } .fvol .volnum { min-width:30px; text-align:right; font-weight:700; color:var(--text); font-size:17px; }
+.wrap.fon .fsh .radiocard { background:none; border:0; box-shadow:none; padding:0; } .wrap.fon .fsh .radiocard .sub { display:none; } .wrap.fon .fsh .radios { display:flex; flex-wrap:wrap; gap:8px; } .wrap.fon .fsh .radio { min-height:46px; padding:0 14px; width:auto; }
+.fwide { width:100%; min-height:54px; margin-top:16px; border-radius:18px; border:1px solid var(--rim); background:var(--solid); color:var(--text); font-size:17px; font-weight:700; }
+.fsh .fwide { border-color:var(--hair); }
+.fpeople { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px; }
+.wrap.fon .fpeople .card { display:flex; flex-direction:row; align-items:center; gap:12px; min-height:62px; padding:8px 14px; color:var(--text); font-size:18px; border-radius:20px; } .wrap.fon .fpeople .badge { width:36px; height:36px; font-size:17px; } .fpeople b { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.p-more .flist { padding-top:4px !important; } .p-more .flist .frow { min-height:56px; font-size:18px; font-weight:600; --mdc-icon-size:26px; }
+.fsadd { position:relative; display:flex; gap:8px; z-index:3; }
+.fsadd input { flex:1; min-width:0; height:54px; border-radius:18px; border:1.5px solid var(--rim); background:var(--solid); color:var(--text); font:500 18px var(--bfont); padding:0 16px; }
+.fsadd input:focus { outline:none; border-color:var(--val); }
+.fsadd > button { width:54px; height:54px; flex:none; border:0; border-radius:18px; background:var(--text); color:var(--on); display:grid; place-items:center; --mdc-icon-size:28px; }
+#fssug { position:absolute; top:60px; left:0; right:62px; border-radius:18px; background:var(--solid); border:1px solid var(--rim); box-shadow:0 10px 26px rgba(10,28,50,.28); overflow:hidden; } #fssug[hidden] { display:none; }
+#fssug button { display:block; width:100%; min-height:50px; padding:0 16px; border:0; border-top:1px solid var(--hair); background:none; color:var(--text); font-size:18px; text-align:left; } #fssug button:first-child { border-top:0; }
+#fsbody { display:flex; flex-direction:column; gap:12px; }
+.wrap.fon .fslist { display:block; padding:3px 16px; }
+.fsrow { width:100%; min-height:60px; display:flex; align-items:center; gap:15px; padding:6px 0; border:0; border-top:1px solid var(--hair); background:none; color:var(--text); font-size:20px; font-weight:650; line-height:1.2; text-align:left; }
+.fslist > :first-child { border-top:0; }
+.fsrow span { min-width:0; overflow-wrap:anywhere; }
+.fsrow i { width:32px; height:32px; flex:none; border-radius:50%; border:2px solid var(--muted); background:var(--soft); color:transparent; display:grid; place-items:center; --mdc-icon-size:20px; }
+.fsrow.x { font-weight:500; color:var(--muted); } .fsrow.x span { text-decoration:line-through; } .fsrow.x i { background:#2c9a5a; border-color:#2c9a5a; color:#fff; }
+.fsh2 { margin:6px 4px -4px; font:750 18px/1.2 var(--hfont); }
+#fsbody .fwide { margin-top:0; }
+.wrap.fon .fsdone { display:flex; flex-direction:row; align-items:center; gap:12px; padding:18px 16px; font-size:19px; --mdc-icon-size:30px; } .fsdone ha-icon { color:var(--good); }
+.fswh { width:100%; min-height:52px; display:flex; align-items:center; justify-content:space-between; border:0; background:none; color:var(--text); padding:0; font-size:17px; font-weight:600; --mdc-icon-size:24px; }
+.fswish { display:flex; align-items:center; gap:8px; min-height:58px; border-top:1px solid var(--hair); font-size:17px; font-weight:600; } .fswish span { flex:1; min-width:0; overflow-wrap:anywhere; } .fswish small { display:block; font-size:14px; font-weight:500; color:var(--muted); }
+.fswish button { min-height:44px; padding:0 14px; border-radius:14px; border:1px solid var(--hair); background:var(--soft); color:var(--text); font-size:16px; font-weight:650; } .fswish button:first-of-type { background:var(--text); color:var(--on); }
+.fsoff { display:flex; align-items:center; gap:10px; padding:10px 14px; border-radius:16px; background:var(--solid); border:1px solid var(--accent); font-size:15px; font-weight:600; --mdc-icon-size:22px; }
 `;
 
 // v1.58: skærmtastaturets eget udseende (ligger i sin egen shadow-DOM nederst på siden).
