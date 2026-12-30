@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.81.0";
+const FT_VERSION = "1.84.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -6209,7 +6209,11 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const art = skyArt(wx, this._dark());
     const next = `<div class="fhero ${art ? "art" : ""}"><div class="card fnext" data-opencal role="button" tabindex="0"><span>${me ? "Næste for dig" : "Næste aftale"}</span>${nx ? `<b>${esc(this._plainTitle(nx))}${nxToday ? ` kl. ${hm(nx.start)}` : ""}</b><span id="fnrel">%REL%</span>` : `<b>Ingen aftaler</b><span>de næste 7 dage</span>`}</div>${art ? `<button class="fart" data-openweather aria-label="Vejret: ${esc(WEATHER_TEXT[wx] || wx)}">${art}</button>` : ""}</div>`;
     const eve = this._config.evening_from !== false && now.getHours() >= Number(this._config.evening_from ?? 19);
-    const list = (rows, max) => rows.slice(0, max).map((r) => this._fonRow(r)).join("") + (rows.length > max ? `<button class="frow fmore" data-opencal><span class="fn">${rows.length - max} mere i kalenderen</span><ha-icon icon="mdi:chevron-right"></ha-icon></button>` : "");
+    // Er skærmen lav, står resten som "3 mere" i overskriften i stedet for på sin egen linje.
+    const tight = this._fonMax || 0;
+    const cut = (n) => (tight ? Math.min(n, tight) : n);
+    const list = (rows, max) => rows.slice(0, cut(max)).map((r) => this._fonRow(r)).join("") + (rows.length > max && !tight ? `<button class="frow fmore" data-opencal><span class="fn">${rows.length - max} mere i kalenderen</span><ha-icon icon="mdi:chevron-right"></ha-icon></button>` : "");
+    const head = (t, rows, max) => `<div class="fhd"><h2>${t}</h2>${tight && rows.length > cut(max) ? `<button data-opencal aria-label="${rows.length - cut(max)} mere i kalenderen">${rows.length - cut(max)} mere<ha-icon icon="mdi:chevron-right"></ha-icon></button>` : ""}</div>`;
     const rest = this._fonRows(today, now, nxToday ? nx : null);
     // Dagens opgaver: mine og dem, ingen har taget.
     const c = this._chCfg();
@@ -6224,8 +6228,8 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const tHtml = tasks.slice(0, 2).map(tRow).join("") + tMore;
     const both = eve || !rest.length;
     const morgen = both ? this._fonRows(tom, now, nx && !nxToday ? nx : null) : [];
-    const cToday = rest.length || tHtml ? `<div class="card flist"><h2>${rest.length ? "Resten af dagen" : "Opgaver i dag"}</h2>${list(rest, 4)}${tHtml}</div>` : "";
-    const cTom = both ? `<div class="card flist"><h2>I morgen</h2>${morgen.length ? list(morgen, rest.length || tHtml ? 3 : 5) : `<div class="frow"><span class="fn fdim">Ingen aftaler</span></div>`}</div>` : "";
+    const cToday = rest.length || tHtml ? `<div class="card flist">${head(rest.length ? "Resten af dagen" : "Opgaver i dag", rest, 4)}${list(rest, 4)}${tHtml}</div>` : "";
+    const cTom = both ? `<div class="card flist">${head("I morgen", morgen, rest.length || tHtml ? 3 : 5)}${morgen.length ? list(morgen, rest.length || tHtml ? 3 : 5) : `<div class="frow"><span class="fn fdim">Ingen aftaler</span></div>`}</div>` : "";
     return { nx, html: next + cToday + cTom };
   }
 
@@ -6247,10 +6251,11 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       const day = map(a.raw_today);
       const step = day.length > 1 ? day[1].t - day[0].t : 3600000;
       let fut = day.filter((r) => +r.t + step > +now), pre = "billigst kl. ";
+      const hk = (t) => (t.getMinutes() ? hm(t) : String(t.getHours()));
       if (fut.length < 2 && a.tomorrow_valid) { fut = map(a.raw_tomorrow); pre = "i morgen billigst kl. "; }
       const best = fut.length ? fut.reduce((m, r) => (r.p < m.p ? r : m)) : null;
       const cur = Number(a.current_price ?? pst.state) + this._extra();
-      out.push(this._fonTile({ icon: "mdi:lightning-bolt", page: "energy", big: Number.isFinite(cur) ? `${this._kr(cur)} kr.` : "–", small: !best ? "elpris nu" : best.t <= now ? "billigst lige nu" : pre + hm(best.t) }));
+      out.push(this._fonTile({ icon: "mdi:lightning-bolt", page: "energy", big: Number.isFinite(cur) ? `${this._kr(cur)} kr.` : "–", small: !best ? "elpris nu" : best.t <= now ? "billigst lige nu" : pre + hk(best.t) }));
     }
     const d = this._fonDish();
     if (d) out.push(this._fonDishTile(d));
@@ -6298,10 +6303,35 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
   }
 
   _fonHome(now) {
+    this._fonMax = 0;
+    const main = this._fonMain(now);
+    const grey = /cloudy|rain|pouring|snow|hail|fog|lightning/.test(String((this._st(this._config.weather) || {}).state).replace("partlycloudy", ""));
+    return `<i class="fsky ${grey ? "grey" : ""}" aria-hidden="true">${this._dark() && !grey ? skyStars(390, 300) : ""}</i>${this._fonHead(now)}${main}`;
+  }
+
+  _fonMain(now) {
     const c = this._fonCards(now);
     this._fonSig = c.html;
-    const grey = /cloudy|rain|pouring|snow|hail|fog|lightning/.test(String((this._st(this._config.weather) || {}).state).replace("partlycloudy", ""));
-    return `<i class="fsky ${grey ? "grey" : ""}" aria-hidden="true">${this._dark() && !grey ? skyStars(390, 300) : ""}</i>${this._fonHead(now)}<main class="fmain">${this._msgText() ? this._renderMessage(true) : ""}${c.html.replace("%REL%", c.nx ? this._fonRel(c.nx.start, now) : "")}${this._fonTiles(now)}</main>`;
+    return `<main class="fmain">${this._msgText() ? this._renderMessage(true) : ""}${c.html.replace("%REL%", c.nx ? this._fonRel(c.nx.start, now) : "")}${this._fonTiles(now)}</main>`;
+  }
+
+  // Forsiden skal kunne ses uden at rulle: først strammes luften, så vises færre aftaler ("3 mere i kalenderen").
+  // Kører lige efter tegningen og før knapperne kobles til, så intet hopper.
+  _fonFit(now) {
+    const root = this.shadowRoot, wrap = root.querySelector(".wrap"), pr = root.querySelector(".fsafe");
+    if (!wrap) return;
+    if (pr) wrap.style.setProperty("--ftop", Math.max(0, pr.offsetHeight - Math.max(0, this.getBoundingClientRect().top + window.scrollY)) + "px");
+    const main = root.querySelector(".fmain"), bar = root.querySelector(".fmp") || root.querySelector(".fnav");
+    if (this._page || !main || !bar) return;
+    const over = () => root.querySelector(".fmain").getBoundingClientRect().bottom + window.scrollY > bar.getBoundingClientRect().top - (wrap.classList.contains("ftight") ? 8 : 16);
+    if (!over()) return;
+    wrap.classList.add("ftight");
+    for (this._fonMax = 5; this._fonMax > 2 && over(); ) {
+      this._fonMax--;
+      root.querySelector(".fmain").outerHTML = this._fonMain(now);
+    }
+    if (this._fonMax === 5) this._fonMax = 0;
+    if (over()) wrap.classList.add("ftight2");
   }
 
   // Hvert 15. sekund: ret "om 2 timer", og tegn kun om, når en aftale er slut, eller musikken har skiftet uden besked.
@@ -6829,6 +6859,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         ${this._admin ? this._renderAdmin() : ""}
         ${this._confirm ? this._renderConfirm() : ""}
       </div>`;
+    if (fon) this._fonFit(now);
 
     this.shadowRoot.querySelectorAll("[data-person]").forEach((b) =>
       b.addEventListener("click", () => {
@@ -8840,7 +8871,8 @@ const FON_STYLE = `
 .wrap.fon .flist h2 { margin:0; font-size:16px; }
 .wrap.fon .frow, .wrap.fon .fsrow, .wrap.fon .fswh { border-radius:0; }
 .frow { width:100%; min-height:48px; display:flex; align-items:center; gap:12px; padding:0; border:0; border-top:1px solid var(--hair); background:none; color:var(--text); font-size:16px; text-align:left; cursor:pointer; --mdc-icon-size:24px; }
-.flist > .frow:first-child, h2 + .frow { border-top:0; }
+.flist > .frow:first-child, .fhd + .frow { border-top:0; }
+.fhd { display:flex; align-items:center; justify-content:space-between; } .fhd button { display:flex; align-items:center; gap:4px; min-height:44px; margin:-12px -8px -12px 0; padding:0 0 0 16px; border:0; background:none; color:var(--val); font-size:14px; --mdc-icon-size:20px; }
 .ft { flex:0 0 48px; color:var(--muted); font-variant-numeric:tabular-nums; }
 .ft ha-icon { color:var(--muted); }
 .fn { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -8900,6 +8932,12 @@ const FON_STYLE = `
 .wrap.fon .radios { display:flex; flex-wrap:wrap; gap:8px; } .wrap.fon .radio { min-height:44px; padding:0 12px; width:auto; border-radius:var(--ri); background:none; --mdc-icon-size:20px; } .wrap.fon .radio:not(.on) ha-icon { color:var(--muted); }
 .wrap.fon .radio.on { background:var(--val); border-color:var(--val); color:var(--on); }
 .fwide { width:100%; min-height:52px; margin-top:16px; border-radius:var(--ri); border:1px solid var(--hair); background:var(--card); color:var(--text); font-size:16px; font-weight:500; }
+/* forsiden på en lav skærm (se _fonFit) */
+.wrap.fon.ftight { gap:8px; } .wrap.fon.ftight main.fmain { gap:8px; } .wrap.fon.ftight { padding-bottom:calc(var(--fnavh) + 8px); } .wrap.fon.ftight.fmus { padding-bottom:calc(var(--fnavh) + 72px); }
+.wrap.fon.ftight header.fhead { min-height:52px; } .ftight .fhero { min-height:100px; } .wrap.glas.fon.ftight .fnext { padding-top:4px; padding-bottom:8px; } .ftight .fart { top:0; width:116px; height:98px; } .ftight .fhero.art .fnext { padding-right:120px !important; } .ftight .fnext b { -webkit-line-clamp:2; }
+.ftight2 .fnext > span:first-child { display:none; } .wrap.fon.ftight2 .fhero { min-height:84px; } .ftight2 .fart { top:-8px; } .wrap.glas.fon.ftight2 .ftile { min-height:56px; padding-top:4px; padding-bottom:4px; }
+.wrap.glas.fon.ftight .flist { padding:8px 16px 0; } .ftight .frow { min-height:44px; } .wrap.glas.fon.ftight .ftile { min-height:60px; padding:8px 12px; }
+@media (max-width: 380px) { .wrap.glas.fon .ftile { padding-left:10px; padding-right:8px; gap:8px; } }
 /* mere */
 .fpeople { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
 .wrap.glas.fon .fpeople .card { display:flex; flex-direction:row; align-items:center; gap:12px; min-height:60px; padding:8px 12px; color:var(--text); font-size:16px; } .wrap.fon .fpeople .badge { width:32px; height:32px; font-size:14px; } .fpeople b { min-width:0; overflow:hidden; text-overflow:ellipsis; }
@@ -8956,6 +8994,9 @@ const FON_STYLE = `
 .wrap.fon .batbar { height:8px; border-radius:4px; } .wrap.fon .batbar i { background:var(--good); border-radius:4px; } .wrap.fon .batbar b { width:2px; height:16px; top:-4px; }
 .wrap.fon .facts, .wrap.fon .wfacts { gap:0 16px; margin-top:12px; } .wrap.glas.fon :is(.fact, .wfact) { background:none; border:0; border-top:1px solid var(--hair); border-radius:0; padding:12px 0; gap:0 12px; align-items:center; } .wrap.fon :is(.fact, .wfact) ha-icon { --mdc-icon-size:24px; } .wrap.fon :is(.fact, .wfact) span { font-size:14px; } .wrap.fon :is(.fact, .wfact) b { font-size:16px; }
 /* musik */
+.wrap.glas.fon .mini.mparty { background:var(--val); border-color:var(--val); color:var(--on); } .wrap.glas.fon .mtbtn.pri { background:var(--val); border-color:var(--val); color:var(--on); }
+.wrap.fon .nowcard .chead h2 { flex:1; } .wrap.fon .nowcard .chead .sub { flex:1 0 100%; order:3; white-space:normal; }
+.wrap.glas.fon .spkmaster { background:none; border:0; border-bottom:1px solid var(--hair); border-radius:0; box-shadow:none; padding:4px 0 12px; margin:0; }
 .wrap.glas.fon .spk { background:none; border:0; border-top:1px solid var(--hair); border-radius:0; padding:12px 0; box-shadow:none; } .wrap.fon .spkgrid { gap:0; } .wrap.fon .spkgrid > .spk:first-child { border-top:0; }
 .wrap.glas.fon .mctl { width:44px; height:44px; flex-basis:44px; border:0; border-radius:50%; --mdc-icon-size:24px; } .wrap.glas.fon .mctl.mplay { width:56px; height:56px; flex-basis:56px; background:var(--text); color:var(--card); --mdc-icon-size:28px; }
 .wrap.fon .plimg, .wrap.fon .cover { border-radius:var(--ri) !important; box-shadow:none; border:0; background:var(--soft); color:var(--muted); } .wrap.fon .plsrc { width:20px; height:20px; box-shadow:none; --mdc-icon-size:14px; }
