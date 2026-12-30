@@ -8,6 +8,8 @@ import { seasonOf, skyOf } from "./sky.js";
 const PIN = 46, HIT = 30; // mærkernes højde og trykradius i pixels
 const white = new THREE.Color("#ffffff");
 const V3 = (a) => new THREE.Vector3(...a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const LAND = [-8.9, 38.3, -1.9, 16]; // så langt kan man flytte sig udenfor, hvis modellen ikke selv siger det
 
 function paint(w, h, draw) {
   const c = document.createElement("canvas"); c.width = w; c.height = h; draw(c.getContext("2d"), w, h);
@@ -63,7 +65,7 @@ const adds = (map, color = "#ffd9a0") => new THREE.MeshBasicMaterial({ map, colo
 
 export const parseHouse = readModel;
 
-// opt: { model, quality: "hoej" | "mellem", onPick(id), onDrag(bool), onFail(tekst) }
+// opt: { model, quality: "hoej" | "mellem" | "lav", onPick(id), onDrag(bool), onFail(tekst) }
 export function openHouse(box, opt) {
   const { model } = opt, { meta } = model, biler = meta.biler || [meta.bil], high = opt.quality === "hoej";
   const canvas = document.createElement("canvas");
@@ -74,8 +76,9 @@ export function openHouse(box, opt) {
   const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(38, 1, 0.1, 400), store = makeStore(model);
   scene.fog = new THREE.Fog("#ffffff", 200, 900);
   const hemi = new THREE.HemisphereLight(), sun = new THREE.DirectionalLight();
-  sun.castShadow = true; sun.shadow.mapSize.setScalar(high ? 2048 : 1024);
+  sun.castShadow = true; sun.shadow.mapSize.setScalar(high ? 2048 : opt.quality === "lav" ? 1024 : 1536);
   scene.add(hemi, sun, sun.target);
+  cam.layers.enable(1); // lag 1: regn, sne og mærker
   const ctl = new OrbitControls(cam, canvas);
   ctl.maxPolarAngle = 1.47; ctl.screenSpacePanning = false; ctl.rotateSpeed = 0.8;
   const tex = { glow: glowTex(), cone: coneTex(), curtain: curtainTex(), screen: screenTex() }, pins = {}, groups = {}, extra = {}, disp = [];
@@ -111,13 +114,38 @@ export function openHouse(box, opt) {
     for (const c of biler) { groups[c.gruppe].position.set(...c.p); groups[c.gruppe].rotation.z = c.haeld; }
   }
 
+  // Grundens højde i et net på 1 m, regnet af græsset. Bruges, så blikket følger bakken, og kameraet ikke kommer ned under den.
+  let G = null, crisp = false;
+  function land() {
+    if (G) return;
+    const [x0, x1, z0, z1] = [-14, 44, -8, 24], n = x1 - x0 + 1, h = new Float32Array(n * (z1 - z0 + 1)), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    groups.ude.updateMatrixWorld(true);
+    groups.ude.traverse((o) => {
+      if (!o.isMesh || !store.mats.graes || o.material !== store.mats.graes) return;
+      const p = o.geometry.attributes.position, ix = o.geometry.index;
+      for (let i = 0; i < ix.count; i += 3) {
+        [a, b, c].forEach((v, k) => v.fromBufferAttribute(p, ix.getX(i + k)).applyMatrix4(o.matrixWorld));
+        const d = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z); if (Math.abs(d) < 1e-6) continue;
+        for (let x = Math.max(x0, Math.ceil(Math.min(a.x, b.x, c.x))); x <= Math.min(x1, Math.max(a.x, b.x, c.x)); x++) for (let z = Math.max(z0, Math.ceil(Math.min(a.z, b.z, c.z))); z <= Math.min(z1, Math.max(a.z, b.z, c.z)); z++) {
+          const u = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / d, v = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / d; if (u < -1e-4 || v < -1e-4 || u + v > 1.0001) continue;
+          const j = (z - z0) * n + x - x0; h[j] = Math.max(h[j], u * a.y + v * b.y + (1 - u - v) * c.y);
+        }
+      }
+    });
+    G = { x0, x1, z0, z1, n, h };
+  }
+  function ground(x, z) {
+    const { x0, x1, z0, z1, n, h } = G, u = clamp(x, x0, x1 - 0.001) - x0, v = clamp(z, z0, z1 - 0.001) - z0, i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j, q = j * n + i;
+    return (h[q] * (1 - f) + h[q + 1] * f) * (1 - g) + (h[q + n] * (1 - f) + h[q + n + 1] * f) * g;
+  }
+
   function setView(v) {
     const same = v === view;
     ensure(v);
     for (const k of Object.keys(meta.views)) if (groups[k]) groups[k].visible = k === v;
     view = v;
     const q = meta.views[v];
-    cam.fov = q.fov; ctl.minDistance = q.min; ctl.maxDistance = q.max; ctl.enablePan = v !== "ude";
+    cam.fov = q.fov; ctl.minDistance = q.min; ctl.maxDistance = q.max; if (v === "ude") land();
     home(); apply(true);
     if (same) return Promise.resolve();
     // tegn først, når billederne til fladerne er læst, og grafikchippen er klar
@@ -178,7 +206,7 @@ export function openHouse(box, opt) {
       if (m.view !== view || m.hide) continue;
       const k = [m.type, m.text, m.color, m.on, m.na, S.sel === m.id].join("|");
       const mat = (pins[k] ??= new THREE.SpriteMaterial({ map: pinTex({ ...m, sel: S.sel === m.id }), depthTest: false, depthWrite: false, sizeAttenuation: false, transparent: true, fog: false }));
-      const o = new THREE.Sprite(mat); o.center.set(0.5 - (m.dx || 0), 0.06); o.renderOrder = S.sel === m.id ? 12 : 10;
+      const o = new THREE.Sprite(mat); o.center.set(0.5 - (m.dx || 0), 0.06); o.renderOrder = S.sel === m.id ? 12 : 10; o.layers.set(1);
       const p = V3(m.p); if (m.robot && groups[meta.robot.gruppe]) p.add(groups[meta.robot.gruppe].position);
       o.position.copy(p); scene.add(o); near.push({ o, m });
     }
@@ -189,7 +217,7 @@ export function openHouse(box, opt) {
   function weather(inside) {
     if (sky.fall && wxView !== view) {
       drop(); const q = meta.views[view], [x0, x1, z0, z1] = q.fod, B = inside ? { x0: x0 - 7, x1: x1 + 7, z0: z0 - 7, z1: z1 + 7 } : { x0: -13, x1: 31, z0: -1.8, z1: 15.6 };
-      wx = makeWeather(B, inside ? { x0, x1, z0, z1 } : { x0: 0, x1: 0, z0: 0, z1: 0 }, 2200, 2000); scene.add(wx.rain, wx.snow); wxView = view; size();
+      wx = makeWeather(B, inside ? { x0, x1, z0, z1 } : { x0: 0, x1: 0, z0: 0, z1: 0 }, 2200, 2000); wx.rain.layers.set(1); wx.snow.layers.set(1); scene.add(wx.rain, wx.snow); wxView = view; size();
       wx.u.inside.value = inside ? 1 : 0;
     }
     if (!wx) return;
@@ -231,6 +259,32 @@ export function openHouse(box, opt) {
     dirty = true;
   }
 
+  /* ---- skarpt billede i ro ----
+     Mens man drejer, tegnes der direkte. Står kameraet stille, tegnes huset én gang i dobbelt opløsning og skaleres ned. Regn, sne og mærker
+     (lag 1) lægges ovenpå, så huset ikke skal tegnes igen for hver dråbe. */
+  let calm = 0, sharp = null, ss = opt.quality === "lav" ? 1 : 2, probe = 0, slow = 0;
+  function still(fresh) {
+    if (!sharp) {
+      const mat = new THREE.ShaderMaterial({ uniforms: { c: { value: null }, d: { value: null }, s: { value: new THREE.Vector2() } }, blending: THREE.NoBlending, depthFunc: THREE.AlwaysDepth,
+        vertexShader: "varying vec2 u; void main() { u = uv; gl_Position = vec4(position.xy, 0., 1.); }",
+        fragmentShader: "varying vec2 u; uniform sampler2D c, d; uniform vec2 s; void main() { gl_FragColor = (texture2D(c, u + s * vec2(.25, .25)) + texture2D(c, u + s * vec2(-.25, .25)) + texture2D(c, u + s * vec2(.25, -.25)) + texture2D(c, u - s * .25)) * .25; gl_FragDepth = texture2D(d, u).r; }" });
+      const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat); q.frustumCulled = false; const sc = new THREE.Scene(); sc.add(q); sharp = { mat, sc, geo: q.geometry, rt: null, cam: new THREE.Camera() };
+    }
+    const b = renderer.getDrawingBufferSize(new THREE.Vector2()), max = renderer.capabilities.maxTextureSize, k = Math.min(ss, max / b.x, max / b.y), w = Math.round(b.x * k), h = Math.round(b.y * k);
+    if (!sharp.rt || sharp.rt.width !== w || sharp.rt.height !== h) {
+      sharp.rt?.depthTexture.dispose(); sharp.rt?.dispose();
+      const rt = (sharp.rt = new THREE.WebGLRenderTarget(w, h, { depthTexture: new THREE.DepthTexture(w, h) }));
+      // farverne skal gemmes præcis, som de ville stå på skærmen, så billedet ikke skifter tone, når man slipper
+      rt.isXRRenderTarget = true; rt.texture.colorSpace = THREE.SRGBColorSpace; rt.texture.internalFormat = "RGBA8";
+      sharp.mat.uniforms.c.value = rt.texture; sharp.mat.uniforms.d.value = rt.depthTexture; fresh = true;
+    }
+    if (fresh) { cam.layers.set(0); renderer.setRenderTarget(sharp.rt); renderer.clear(); renderer.render(scene, cam); renderer.setRenderTarget(null); }
+    sharp.mat.uniforms.s.value.set(1 / b.x, 1 / b.y);
+    renderer.render(sharp.sc, sharp.cam);
+    renderer.autoClear = false; cam.layers.set(1); renderer.render(scene, cam); renderer.autoClear = true; cam.layers.enable(0);
+  }
+  function blur() { if (sharp) { sharp.rt?.depthTexture.dispose(); sharp.rt?.dispose(); sharp.geo.dispose(); sharp.mat.dispose(); sharp = null; } }
+
   function loop(now) {
     if (dead) return;
     raf = requestAnimationFrame(loop);
@@ -240,26 +294,37 @@ export function openHouse(box, opt) {
     if (falling) { clock += dt; wx.u.t.value = clock; }
     if (robotAt && robotAt.t < 1 && view === "f0") {
       robotAt.t = Math.min(1, robotAt.t + dt / 2.5); const t = robotAt.t * robotAt.t * (3 - 2 * robotAt.t), g = groups[meta.robot.gruppe], f = robotAt.from, e = robotAt.to;
-      g.position.set(f[0] + (e[0] - f[0]) * t, 0, f[1] + (e[1] - f[1]) * t); for (const { o, m } of near) if (m.robot) o.position.copy(V3(m.p)).add(g.position); shade();
+      g.position.set(f[0] + (e[0] - f[0]) * t, 0, f[1] + (e[1] - f[1]) * t); for (const { o, m } of near) if (m.robot) o.position.copy(V3(m.p)).add(g.position); calm = now + 220; shade();
     }
-    if (!falling && !dirty) return;
-    dirty = false; cull(); spread();
-    renderer.render(scene, cam); api.frames++;
+    // kan skærmen ikke følge med til det skarpe billede, sænkes det ét trin
+    if (probe) { if (now - probe > 450 && ++slow > 1) { slow = 0; ss = ss > 1.5 ? 1.5 : 1; if (ss === 1) blur(); dirty = true; } probe = 0; }
+    const rest = ss > 1 && now > calm && !fingers.size, fresh = dirty || !crisp;
+    if (!falling && !dirty && (crisp || !rest)) return;
+    if (dirty) { cull(); spread(); }
+    dirty = false;
+    if (rest) { still(fresh); if (fresh) probe = now; } else renderer.render(scene, cam);
+    crisp = rest; api.frames++;
   }
 
   /* ---- fingre ---- */
   let down = null;
   const fingers = new Set();
   ctl.addEventListener("change", () => {
-    if (view !== "ude") { const [x0, x1, z0, z1] = meta.views[view].fod, t = ctl.target, x = Math.max(x0, Math.min(x1, t.x)), z = Math.max(z0, Math.min(z1, t.z)); if (x !== t.x || z !== t.z) { cam.position.x += x - t.x; cam.position.z += z - t.z; t.x = x; t.z = z; } }
-    dirty = true;
+    const out = view === "ude", q = meta.views[view], t = ctl.target, p = cam.position, [x0, x1, z0, z1] = out ? meta.grund || LAND : q.fod, x = clamp(t.x, x0, x1), z = clamp(t.z, z0, z1);
+    if (x !== t.x || z !== t.z) { p.x += x - t.x; p.z += z - t.z; t.x = x; t.z = z; }
+    if (out && G) {
+      const y = Math.max(q.cam[1][1], ground(x, z) + 0.6), low = ground(p.x, p.z) + 1.2;
+      if (Math.abs(y - t.y) > 1e-4) { p.y += y - t.y; t.y = y; }
+      if (p.y < low) { p.y = low; cam.lookAt(t); }
+    }
+    calm = performance.now() + 220; dirty = true;
   });
   const on = (t, e, f) => { t.addEventListener(e, f); disp.push(() => t.removeEventListener(e, f)); };
   on(canvas, "pointerdown", (e) => { fingers.add(e.pointerId); down = fingers.size === 1 ? { x: e.clientX, y: e.clientY, t: performance.now() } : null; opt.onDrag?.(true); });
   const up = (e) => {
     if (!fingers.delete(e.pointerId)) return;
     if (!fingers.size) opt.onDrag?.(false);
-    if (e.type === "pointerup" && down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 10 && performance.now() - down.t < 700) { const id = hit(e.clientX, e.clientY); if (id !== S.sel) opt.onPick?.(id); }
+    if (e.type === "pointerup" && down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 10 && performance.now() - down.t < 700) { const id = hit(e.clientX, e.clientY); if (id || S.sel) opt.onPick?.(id); }
     down = null;
   };
   on(window, "pointerup", up); on(window, "pointercancel", up);
@@ -272,11 +337,11 @@ export function openHouse(box, opt) {
 
   const ro = new ResizeObserver(size); ro.observe(box); disp.push(() => ro.disconnect());
   const api = {
-    frames: 0, setView, update, home, spots, get view() { return view; }, get size() { return [W, H]; }, info: () => renderer.info.render,
+    frames: 0, setView, update, home, spots, get view() { return view; }, get size() { return [W, H]; }, get sharp() { return crisp ? ss : 1; }, get target() { return ctl.target.toArray(); }, info: () => renderer.info.render,
     look: (p, t) => { cam.position.set(...p); ctl.target.set(...t); ctl.update(); dirty = true; },
     destroy() {
       if (dead) return;
-      dead = true; cancelAnimationFrame(raf); disp.forEach((f) => f()); ctl.dispose(); drop();
+      dead = true; cancelAnimationFrame(raf); disp.forEach((f) => f()); ctl.dispose(); drop(); blur();
       scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); for (const m of [].concat(o.material || [])) { if (m.map) { m.map.image?.close?.(); m.map.dispose(); } m.dispose(); } });
       for (const m of [...Object.values(pins), ...Object.values(store.mats)]) { m.map?.dispose(); m.dispose(); } for (const t of Object.values(tex)) t.dispose();
       sun.shadow.dispose(); renderer.dispose(); renderer.forceContextLoss(); canvas.remove();

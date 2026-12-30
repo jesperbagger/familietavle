@@ -109,7 +109,7 @@ Apparater og lys: vaskemaskine og opvasker med "vask billigt", støvsugerrobot (
 
 ![Hjemmet](billeder/06-hjemmet.jpg)
 
-**Se huset i 3D** (valgfri): huset udefra og hver etage for sig, med vejr, dagslys, tændte lamper, bil, hvem der er hjemme og alle enheder på deres plads. Tryk på et mærke for at styre enheden. Selve husmodellen er en privat fil i Home Assistant og ligger ikke i dette repo.
+**Se huset i 3D** (valgfri): huset udefra og hver etage for sig, med vejr, dagslys, tændte lamper, bil, hvem der er hjemme og alle enheder på deres plads. Et tryk på en lampes ikon, i listen eller i huset, tænder og slukker den med det samme; tryk på navnet for lysstyrke. De andre mærker åbner enheden. Én finger drejer, to fingre zoomer og flytter, også op i haven. Når huset står stille, tegnes det i dobbelt opløsning. Er Home Assistant genstartet, mens radioen spillede, vises stationen med "sidst set", til højttaleren igen melder sin tilstand. Selve husmodellen er en privat fil i Home Assistant og ligger ikke i dette repo.
 
 ### Energi
 Timepris på strøm som søjlegraf fra grøn til rød, med tillæg og afgifter regnet med, og billigste periode fremhævet. Forbrug pr. time fra Eloverblik, fjernvarme, vand, biler og elbillader.

@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.77.0";
+const FT_VERSION = "1.78.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -2034,7 +2034,61 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const own = this._st(p.radio_entity);
     if (own && own.state === "playing") return own;
     const ps = this._musicPlayers();
-    return this._mGroup(p).map((id) => this._st((ps.find((x) => x.entity === id) || {}).radio_entity)).find((x) => x && x.state === "playing") || own;
+    return this._mGroup(p).map((id) => this._st((ps.find((x) => x.entity === id) || {}).radio_entity)).find((x) => x && x.state === "playing") || this._mBefore(p) || own;
+  }
+
+  // v1.78: er Home Assistant genstartet, mens radioen spillede, melder højttaleren ingen tilstand, og HEOS står på "idle", til nogen
+  // trykker start eller stop. Så bruges det, historikken siger lige før genstarten. seen = hvornår det sidst var bekræftet.
+  _mBefore(p) {
+    const ps = this._musicPlayers();
+    for (const id of new Set([p.radio_entity, ...this._mGroup(p).map((e) => (ps.find((x) => x.entity === e) || {}).radio_entity)])) {
+      const st = id && this._st(id);
+      if (!st || st.state !== "idle" || !st.attributes.source || this._isInput(st)) continue;
+      const seen = this._mSeen(id, st);
+      if (seen && Date.now() - seen < 8 * 3600000 && !(this._mStopAt(id) > seen)) return { ...st, state: "playing", seen };
+    }
+    return null;
+  }
+
+  _mStopAt(id, set) {
+    const k = "ft_radiostop:" + id;
+    try {
+      if (set) localStorage.setItem(k, String(Date.now()));
+      return Number(localStorage.getItem(k)) || 0;
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  _mSeen(id, st) {
+    const c = (this._mSeenC = this._mSeenC || {}), key = id + "|" + st.last_changed;
+    if (key in c) return c[key];
+    if (!this._hass || !this._hass.connection || Date.now() - Date.parse(st.last_changed) > 8 * 3600000) return 0;
+    c[key] = 0;
+    this._hass.connection
+      .sendMessagePromise({ type: "history/history_during_period", start_time: new Date(Date.now() - 16 * 3600000).toISOString(), entity_ids: [id, "sun.sun"], minimal_response: false, no_attributes: true, significant_changes_only: true })
+      .then((r) => {
+        const at = (x) => (x.lc ?? x.lu) * 1000, boots = ((r && r["sun.sun"]) || []).slice(1).map(at); // solen skrives på ny ved hver genstart (kræver minimal_response: false)
+        const rows = ((r && r[id]) || []).filter((x) => !["unavailable", "unknown"].includes(x.s));
+        for (let i = rows.length - 1; i > 0 && rows[i].s === "idle"; i--) {
+          const t = at(rows[i]);
+          if (!boots.some((b) => t - b > -5000 && t - b < 120000)) return;
+          if (rows[i - 1].s === "playing") { c[key] = t; this._render(); return; }
+        }
+      })
+      .catch(() => setTimeout(() => delete c[key], 60000));
+    return 0;
+  }
+
+  // Music Assistants udgave af en højttaler kan mangle, mens HEOS stadig når den.
+  _mDown(p) {
+    const d = (id) => { const s = id && this._st(id); return !s || s.state === "unavailable"; };
+    return d(p.entity) && d(p.radio_entity);
+  }
+
+  _mVolEnt(id) {
+    const p = this._musicPlayers().find((x) => x.entity === id);
+    return p && p.radio_entity && (this._st(id)?.state || "unavailable") === "unavailable" ? p.radio_entity : id;
   }
 
   // Program og aktuelt nummer fra DR. HEOS' egen tekst er lange programbeskrivelser og bruges ikke.
@@ -2451,7 +2505,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         quality: this._h3Cfg().quality || (navigator.hardwareConcurrency > 4 ? "hoej" : "mellem"),
         paused: () => !!this._svEl,
         onDrag: (on) => { this._mDrag = on; if (on) this._armReturn(); },
-        onPick: (id) => this._h3Pick(id),
+        onPick: (id) => (this._h3CanTog(id) ? this._h3Tog(id) : this._h3Pick(id)),
         onFail: (t) => { if (this._h3 === h) this._h3Fail(t); },
       });
       this._h3Sync();
@@ -2490,6 +2544,24 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     this._render();
   }
 
+  // Et tryk på lampens ikon tænder og slukker den. Farven skifter med det samme og falder tilbage, hvis lampen ikke svarer.
+  _h3CanTog(id) {
+    const s = this._st(id)?.state;
+    return /^(light|switch)\./.test(id || "") && (s === "on" || s === "off") && !this._h3Tile(id)?.confirm;
+  }
+
+  _h3Tog(id) {
+    const h = this._h3;
+    if (!h || !this._h3CanTog(id)) return this._h3Pick(id);
+    const e = h.model.meta.enheder.find((x) => x.id === id), on = !this._h3Dev(e).on, w = { on };
+    h.want = { ...h.want, [id]: w };
+    const undo = () => { if (h.want[id] === w) { delete h.want[id]; if (this._h3 === h) this._render(); } };
+    setTimeout(undo, 6000);
+    this._armReturn();
+    this._hass.callService("homeassistant", on ? "turn_on" : "turn_off", { entity_id: id }).catch((x) => { console.warn("Familietavle 3D:", x); undo(); this._toast(`${e.navn} svarede ikke.`); });
+    this._render();
+  }
+
   _h3View(v, keep) {
     const h = this._h3;
     if (!h || !h.api) return;
@@ -2506,15 +2578,17 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     if (d === "media_player") {
       const p = this._musicPlayers().find((x) => x.entity === e.id || x.radio_entity === e.id);
       if (p) {
-        const radio = this._st(p.radio_entity), r = this._mRadio(p), heos = radio && radio.state === "playing";
+        const radio = this._st(p.radio_entity), r = this._mRadio(p), heos = !!(r && r.on) || (radio && radio.state === "playing"), best = na && radio ? radio : st;
         const on = s === "playing" || !!heos;
-        const txt = r && r.on ? this._mRadioTxt(r).filter((x) => x && x !== "Radio").join(" · ") : this._mStatus(s === "playing" || !heos ? st : radio);
-        return { on, na: na && !heos, name: p.name, text: txt, p };
+        const txt = r && r.on ? r.seen ? `${r.source.replace(/\s*\([^)]*\)\s*$/, "")} · sidst set ${hm(new Date(r.seen))}` : this._mRadioTxt(r).filter((x) => x && x !== "Radio").join(" · ") : this._mStatus(s === "playing" || !heos ? best : radio);
+        return { on, na: !on && this._mDown(p), name: p.name, text: txt, p };
       }
       const on = ["on", "playing", "paused", "idle", "buffering"].includes(s), a = st ? st.attributes : {};
       return { on, na, name: e.navn, text: on ? [s === "paused" ? "Pause" : "Tændt", a.media_title || a.app_name || a.source].filter(Boolean).join(" · ") : na ? "Ikke tilgængelig" : "Slukket" };
     }
     if (d === "light" || d === "switch") {
+      const w = this._h3?.want?.[e.id];
+      if (w && !na && w.on !== (s === "on")) return { on: w.on, na, name: e.navn, text: w.on ? "Tændt" : "Slukket" };
       const b = s === "on" && st.attributes.brightness ? Math.max(1, Math.round((st.attributes.brightness / 255) * 100)) : null;
       return { on: s === "on", na, name: e.navn, text: na ? "Ikke tilgængelig" : s === "on" ? `Tændt${b ? ` · ${b} %` : ""}` : "Slukket" };
     }
@@ -2546,14 +2620,14 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
   // Bilens position er ofte ukendt et øjeblik. Den bliver derfor stående, som den stod sidst, til den med sikkerhed er kørt.
   _h3CarStates() {
     return this._h3Cars().map(({ c, i, id, at }) => {
-      const s = this._st(at)?.state, known = s && !["unknown", "unavailable"].includes(s), key = "ft_h3car:" + at, phone = at.startsWith("person.");
+      const s = this._st(at)?.state, known = s && !["unknown", "unavailable"].includes(s), key = "ft_h3car:" + at;
       let home = known ? s === "home" : null;
       try {
         if (known) localStorage.setItem(key, home ? "1" : "0");
         else home = localStorage.getItem(key) === "1";
       } catch (e) {}
       const soc = this._num(c.battery), ch = this._isCharging(c);
-      return { c, i, id, home: !!home, soc, charging: ch, name: c.name || "Bilen", text: [home ? (!known ? "Hjemme, sidst set" : phone ? "Hjemme (telefon)" : "Hjemme") : phone ? "Ude (telefon)" : "Ude", soc != null ? `${soc} %` : "", ch ? "lader" : ""].filter(Boolean).join(" · ") };
+      return { c, i, id, home: !!home, soc, charging: ch, name: c.name || "Bilen", text: [home ? (known ? "Hjemme" : "Hjemme, sidst set") : "Ude", soc != null ? `${soc} %` : "", ch ? "lader" : ""].filter(Boolean).join(" · ") };
     });
   }
 
@@ -2635,7 +2709,8 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
           ${people.map((p) => row(p.id, `<span class="h3p ${p.home ? "" : "away"}" style="--pc:${p.color}">${esc(p.key)}</span>`, p.name, p.text, false)).join("")}
           ${cars.map((car) => row(car.id, `<span class="h3i ${car.charging ? "on" : ""}"><ha-icon icon="${car.charging ? "mdi:car-electric" : "mdi:car-side"}"></ha-icon></span>`, car.name, car.text, false)).join("")}</div>` : ""}
         ${ready ? `<div class="chead ${view === "ude" ? "h3h2" : ""}"><h2>${esc(names[view])}</h2></div>` : ""}<div class="h3list">
-          ${devs.map((e) => { const d = this._h3Dev(e); return row(e.id, `<span class="h3i ${d.on ? "on" : ""} t-${e.type}"><ha-icon icon="${ICON[e.type] || "mdi:circle-outline"}"></ha-icon></span>`, d.name, d.text, d.on); }).join("") || `<div class="empty">${ready ? "Ingen enheder her." : ""}</div>`}</div></div>`;
+          ${devs.map((e) => { const d = this._h3Dev(e), ico = `<span class="h3i ${d.on ? "on" : ""} t-${e.type}"><ha-icon icon="${ICON[e.type] || "mdi:circle-outline"}"></ha-icon></span>`;
+            return this._h3CanTog(e.id) ? `<div class="h3two"><button class="h3tog" data-h3tog="${esc(e.id)}" aria-pressed="${d.on}" aria-label="${esc(d.name)}">${ico}</button>${row(e.id, "", d.name, d.text, d.on)}</div>` : row(e.id, ico, d.name, d.text, d.on); }).join("") || `<div class="empty">${ready ? "Ingen enheder her." : ""}</div>`}</div></div>`;
     }
     return `${this._rb ? this._renderRb() : ""}<section class="h3scene"><div class="h3slot" data-h3slot></div>${seg}${over}</section><aside class="h3side">${side}</aside>`;
   }
@@ -2646,6 +2721,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     else { slot.appendChild(this._h3.el); this._h3Sync(); }
     root.querySelectorAll("[data-h3view]").forEach((b) => b.addEventListener("click", () => { const v = b.getAttribute("data-h3view"); if (this._h3?.api && v === this._h3.view && !this._h3.sel) this._h3.api.home(); else this._h3View(v); }));
     root.querySelectorAll("[data-h3sel]").forEach((b) => b.addEventListener("click", () => this._h3Pick(b.getAttribute("data-h3sel"))));
+    root.querySelectorAll("[data-h3tog]").forEach((b) => b.addEventListener("click", () => this._h3Tog(b.getAttribute("data-h3tog"))));
     const again = root.querySelector("[data-h3retry]");
     if (again) again.addEventListener("click", () => { this._h3Close(); this._render(); });
     root.querySelectorAll("[data-h3vol]").forEach((r) => {
@@ -2656,7 +2732,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       r.addEventListener("change", () => {
         this._mDrag = false;
         if (this._musicPlayers().some((p) => p.entity === id)) this._muteSet([id], false);
-        this._svc("media_player", "volume_set", { entity_id: id, volume_level: Number(r.value) / 100 });
+        this._svc("media_player", "volume_set", { entity_id: this._mVolEnt(id), volume_level: Number(r.value) / 100 });
       });
     });
   }
@@ -4234,7 +4310,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
   _mRadio(t) {
     const lead = this._musicPlayers().find((p) => p.entity === this._mGroup(t)[0]) || t;
     const on = this._saverStation(lead);
-    if (on) { this._mRadOff = null; return { lead, source: on, on: true }; }
+    if (on) { this._mRadOff = null; return { lead, source: on, on: true, seen: this._mHeos(lead).seen }; }
     const o = this._mRadOff;
     if (!o || o.ent !== lead.radio_entity) return null;
     if (["playing", "paused"].includes(this._st(lead.entity)?.state) || this._st(o.ent)?.state === "playing") return (this._mRadOff = null);
@@ -4267,6 +4343,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     if (!r.on) return this._mPlayRadio(r.lead, r.source);
     const f = this._mHeos(r.lead)?.attributes.supported_features || 0;
     this._mRadOff = { ent, source: r.source };
+    for (const p of this._musicPlayers()) if (p.radio_entity && this._mGroup(r.lead).includes(p.entity)) this._mStopAt(p.radio_entity, true);
     return this._mSvc("media_player", f & 1 || !(f & 4096) ? "media_pause" : "media_stop", { entity_id: ent });
   }
 
@@ -4344,7 +4421,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       .map((p) => {
         const st = this._st(p.entity);
         const a = st?.attributes || {};
-        const unav = !st || st.state === "unavailable";
+        const unav = this._mDown(p);
         const isT = p.entity === t.entity;
         const inG = tg.includes(p.entity);
         const vol = Math.round(this._mVol(p) * 100);
@@ -4355,7 +4432,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         return `<div class="spk ${isT ? "sel" : ""} ${inG && !isT ? "ing" : ""} ${unav ? "off" : ""}">
           <button class="spkhead" data-mtarget="${esc(p.entity)}" ${unav ? "disabled" : ""}>
             <span class="hico ${playing ? "lit" : ""}"><ha-icon icon="${esc(p.icon || (playing ? "mdi:speaker-play" : "mdi:speaker"))}"></ha-icon></span>
-            <span class="htxt"><span class="hname">${esc(this._mName(p))}</span><span class="hsub">${esc(radio || this._mStatus(sst))}</span></span>
+            <span class="htxt"><span class="hname">${esc(this._mName(p))}</span><span class="hsub">${esc(radio || this._mStatus(!sst || sst.state === "unavailable" ? this._st(p.radio_entity) || sst : sst))}</span></span>
           </button>
           <div class="volrow">
             <ha-icon icon="${this._muted([p.entity]) || !vol ? "mdi:volume-off" : vol < 35 ? "mdi:volume-low" : vol < 70 ? "mdi:volume-medium" : "mdi:volume-high"}"></ha-icon>
@@ -5354,7 +5431,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       r.addEventListener("change", () => {
         this._mDrag = false;
         this._muteSet([r.getAttribute("data-mvol")], false);
-        this._svc("media_player", "volume_set", { entity_id: r.getAttribute("data-mvol"), volume_level: Number(r.value) / 100 });
+        this._svc("media_player", "volume_set", { entity_id: this._mVolEnt(r.getAttribute("data-mvol")), volume_level: Number(r.value) / 100 });
       });
     });
     const mm = root.querySelector("[data-mmaster]");
@@ -7832,16 +7909,17 @@ main.h3main { grid-template-columns:minmax(0,1fr) 340px; }
 .h3slot { position:absolute; inset:0; border-radius:23px; overflow:hidden; contain:strict; }
 .h3seg { position:absolute; left:14px; top:14px; display:flex; gap:4px; padding:4px; border-radius:18px; background:rgba(16,28,42,.78); }
 .h3seg button { min-height:44px; padding:0 18px; border:0; border-radius:14px; background:none; color:#fff; font:600 16px var(--bfont); cursor:pointer; }
-.h3seg button.on { background:#fff; color:#14263a; } .h3seg button:focus-visible, .h3row:focus-visible, .h3all:focus-visible { outline:3px solid var(--val, #2f7fe0); outline-offset:2px; }
+.h3seg button.on { background:#fff; color:#14263a; } .h3seg button:focus-visible, .h3tog:focus-visible, .h3row:focus-visible, .h3all:focus-visible { outline:3px solid var(--val, #2f7fe0); outline-offset:2px; }
 .h3msg { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); display:flex; flex-direction:column; gap:10px; align-items:center; text-align:center; width:max-content; max-width:min(420px, calc(100% - 32px)); padding:18px 22px; border-radius:18px; background:rgba(16,28,42,.86); color:#fff; font-size:16px; } .h3msg b { font-size:20px; } .h3msg .hbtn { background:#fff; color:#14263a; min-height:48px; padding:0 22px; }
 .h3side { min-height:0; display:flex; flex-direction:column; } .h3card { flex:1; overflow-y:auto; scrollbar-width:thin; padding:14px; }
 .h3card .chead { margin:0 4px 6px; } .h3card .chead.h3h2 { margin-top:14px; } .h3card h2 { font-size:20px; }
 .h3list { display:flex; flex-direction:column; }
 .h3row { display:flex; align-items:center; gap:12px; min-height:50px; padding:4px; border:0; border-radius:14px; background:none; color:var(--text); font:inherit; text-align:left; cursor:pointer; }
-.h3row + .h3row { border-top:1px solid var(--hair, var(--line)); border-radius:0; }
+.h3list > * + * { border-top:1px solid var(--hair, var(--line)); border-radius:0; }
+.h3two { display:flex; align-items:center; } .h3two .h3row { flex:1; min-width:0; padding-left:0; } .h3tog { flex:none; min-width:56px; min-height:52px; margin:0; padding:0 12px 0 4px; border:0; background:none; cursor:pointer; -webkit-tap-highlight-color:transparent; } .h3tog .h3i { box-shadow:inset 0 0 0 1.5px var(--hair, var(--line)); } .h3tog .h3i.on { box-shadow:none; } .h3tog:active .h3i { transform:scale(.92); }
 .h3n { flex:1; min-width:0; display:flex; flex-direction:column; line-height:1.25; } .h3n b { font-size:16px; font-weight:600; } .h3n small { font-size:14px; color:var(--muted); } .h3n b, .h3n small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .h3go { --mdc-icon-size:20px; color:var(--muted); flex:none; }
-.h3p, .h3i { width:36px; height:36px; flex:none; border-radius:50%; display:flex; align-items:center; justify-content:center; --mdc-icon-size:20px; }
+.h3p, .h3i { width:40px; height:40px; flex:none; border-radius:50%; display:flex; align-items:center; justify-content:center; --mdc-icon-size:22px; }
 .h3p { background:var(--pc); color:#fff; font-weight:700; } .h3p.away { background:none; border:2px solid var(--pc); color:var(--text); }
 .h3i { background:var(--soft); color:var(--muted); } .h3i.on { background:#1f8f63; color:#fff; } .h3i.on.t-lyd { background:#2f7fe0; } .h3i.on.t-tv { background:#7a4fd0; } .h3i.on.t-lys { background:#c97712; } .h3i.on.t-robot { background:#d2503c; }
 .h3all { display:flex; align-items:center; gap:4px; min-height:44px; padding:0 12px 0 4px; margin-bottom:8px; border:0; background:none; color:var(--text); font:600 16px var(--bfont); cursor:pointer; align-self:flex-start; border-radius:12px; }
