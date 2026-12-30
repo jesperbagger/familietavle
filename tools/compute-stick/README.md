@@ -11,8 +11,10 @@ sudo sh install.sh http://<home-assistant-ip>:<port>/familie-tavle
 ```
 
 Det giver
-- `tavle-kiosk`: tavlen i fuld skærm ved login; browseren startes igen, hvis den lukker uventet; ingen pauseskærm eller skærmslukning.
+- `tavle-kiosk`: tavlen i fuld skærm ved login; browseren startes igen, hvis den lukker uventet; ingen pauseskærm eller skærmslukning. Den venter på Home Assistant ved start og genindlæser selv tavlen efter et netværksudfald.
+- Udfald står i loggen med Wi-Fi-signal: `journalctl -t tavle-net`. `sh netcheck.sh` samler det, der skal til for at finde årsagen.
 - `tavle-ctl luk | start | genstart | sluk`: styring lokalt eller fra Home Assistant.
+- `tavle-nat`: slukker skærmen kl. 00-05, når den ikke er rørt i 60 minutter, og tænder den kl. 5. Ret tiderne i `/etc/tavle-nat.conf`. `tavle-ctl start` vækker den før tid; et tryk på glasset gør det ikke på alle skærme.
 - "Start tavlen" i programmenuen (kan trykkes på en touchskærm, når kiosken er lukket).
 
 ## 2. Lad Home Assistant styre skærmen (valgfrit)
