@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.85.0";
+const FT_VERSION = "1.87.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -300,6 +300,187 @@ const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 /* ---------- kortet ---------- */
 
+/* ---------- v1.86: robotkort. Robottens eget kort lagt oven på en tegnet plantegning ----------
+   Home Assistant leverer kun Roborocks kort som et færdigt billede. Farverne i det er faste (vacuum-map-parser), så rum,
+   rute og robot kan læses ud igen: 1 kortfelt = 5 cm = 4 billedpunkter. Kortets hjørne flytter sig, når robotten opdager
+   nyt gulv, og derfor findes placeringen på ny for hvert billede ved at lægge rummene oven på plantegningens rum. */
+const RM_ROOM = "f0b27a 85c1e9 d98880 3498db cd6155 f39c12 58d68d f5b041 fcd451 48c9b0 5499c7 85c1e9 f5b041 52be80 48c9b0 a569bd f0b27a 85c1e9 d98880 3498db cd6155 f39c12 58d68d f5b041 fcd451 48c9b0 5499c7 85c1e9 f5b041 52be80 48c9b0".split(" ").map((x) => parseInt(x, 16));
+const RM_PATH = 0x93c2ee, RM_PX = 4, RM_M = 0.05 / RM_PX, RM_K = 150; // RM_K = billedpunkter pr. meter på tavlens lærred
+
+function rmInside(poly, x, y) {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [ax, ay] = poly[i], [bx, by] = poly[j];
+    if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) c = !c;
+  }
+  return c;
+}
+
+// d = billedets punkter (RGBA). rooms = plantegningens rum med robottens rumnummer. Giver rumfelter, rute og robot i billedpunkter.
+function rmRead(d, w, h, rooms) {
+  const byCol = new Map();
+  rooms.forEach((r, i) => { const c = RM_ROOM[r.id - 1]; if (c !== undefined) byCol.set(c, [...(byCol.get(c) || []), i]); });
+  const at = (x, y) => { const i = (y * w + x) * 4; return (d[i] << 16) | (d[i + 1] << 8) | d[i + 2]; };
+  const cells = [], path = [], white = [];
+  for (let y = 1; y < h; y += RM_PX) for (let x = 1; x < w; x += RM_PX) { const r = byCol.get(at(x, y)); if (r) cells.push([x + 1, y + 1, r]); }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const c = at(x, y); if (c === RM_PATH) path.push(x, y); else if (c === 0xffffff) white.push([x, y]); }
+  let robot = null;
+  if (white.length > 200) {
+    const med = (k) => white.map((p) => p[k]).sort((a, b) => a - b)[white.length >> 1], mx = med(0), my = med(1);
+    const near = white.filter((p) => Math.hypot(p[0] - mx, p[1] - my) < 30), lo = (k) => Math.min(...near.map((p) => p[k])), hi = (k) => Math.max(...near.map((p) => p[k]));
+    robot = { x: (lo(0) + hi(0) + 1) / 2, y: (lo(1) + hi(1) + 1) / 2, a: null };
+    let sx = 0, sy = 0, n = 0; // den grå knap sidder forrest på robotten
+    for (let y = Math.max(0, Math.round(robot.y) - 20); y < Math.min(h, robot.y + 20); y++) for (let x = Math.max(0, Math.round(robot.x) - 20); x < Math.min(w, robot.x + 20); x++) if (at(x, y) === 0x7f7f7f) { sx += x + 0.5; sy += y + 0.5; n++; }
+    if (n > 4) robot.a = Math.atan2(sy / n - robot.y, sx / n - robot.x);
+  }
+  return { cells, path: rmThin(path, w, h), robot };
+}
+
+// Finder drejning og flytning, så robottens rum rammer plantegningens. Giver [cos, sin, tx, ty, andel der passer].
+function rmFit(cells, plan) {
+  const G = 0.1, [W, L] = plan.size, nx = Math.ceil(W / G), ny = Math.ceil(L / G), grid = new Int8Array(nx * ny).fill(-1);
+  plan.rooms.forEach((r, i) => { for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) if (rmInside(r.poly, (x + 0.5) * G, (y + 0.5) * G)) grid[y * nx + x] = i; });
+  const mid = plan.rooms.map((_, i) => { let sx = 0, sy = 0, n = 0; for (let k = 0; k < grid.length; k++) if (grid[k] === i) { sx += ((k % nx) + 0.5) * G; sy += (Math.floor(k / nx) + 0.5) * G; n++; } return n ? [sx / n, sy / n] : null; });
+  const step = Math.max(1, Math.floor(cells.length / 2500)), pts = cells.filter((_, i) => i % step === 0).map(([x, y, r]) => [x * RM_M, y * RM_M, r]);
+  if (pts.length < 200) return null;
+  const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length, cy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+  const score = (a, tx, ty) => {
+    const c = Math.cos(a), s = Math.sin(a);
+    let n = 0;
+    for (const [x, y, r] of pts) {
+      const px = Math.floor((c * (x - cx) - s * (y - cy) + tx) / G), py = Math.floor((s * (x - cx) + c * (y - cy) + ty) / G);
+      if (px >= 0 && py >= 0 && px < nx && py < ny && r.includes(grid[py * nx + px])) n++;
+    }
+    return n / pts.length;
+  };
+  let best = null;
+  for (let k = 0; k < 4; k++) {
+    const a0 = (k * Math.PI) / 2, c = Math.cos(a0), s = Math.sin(a0), dx = [], dy = [];
+    mid.forEach((m, i) => {
+      const own = m && pts.filter((p) => p[2].length === 1 && p[2][0] === i);
+      if (!own || own.length < 15) return;
+      const x = own.reduce((q, p) => q + p[0], 0) / own.length - cx, y = own.reduce((q, p) => q + p[1], 0) / own.length - cy;
+      dx.push(m[0] - (c * x - s * y)); dy.push(m[1] - (s * x + c * y));
+    });
+    if (!dx.length) return null;
+    const med = (v) => v.sort((p, q) => p - q)[v.length >> 1];
+    let cur = [a0, med(dx), med(dy)], sc = score(...cur);
+    for (let st = 0.4; st >= 0.024; st /= 2) {
+      const da = (st * 5 * Math.PI) / 180; // 2 grader ned til 0,1
+      for (let go = true, n = 0; go && n < 12; n++) {
+        go = false;
+        for (const [p, q, r] of [[0, st, 0], [0, -st, 0], [0, 0, st], [0, 0, -st], [da, 0, 0], [-da, 0, 0]]) {
+          const t = [cur[0] + p, cur[1] + q, cur[2] + r], v = score(...t);
+          if (v > sc + 1e-9) { cur = t; sc = v; go = true; }
+        }
+      }
+    }
+    if (!best || sc > best[1]) best = [cur, sc];
+  }
+  const [[a, tx, ty], q] = best, c = Math.cos(a), s = Math.sin(a);
+  return { a, c, s, tx: tx - c * cx + s * cy, ty: ty - s * cx - c * cy, q };
+}
+
+// Ruten på kortet er 5 cm bred, og hvor robotten kører tæt eller på kryds og tværs, flyder den sammen. Her slibes den ned til midten
+// (Zhang-Suen) og samles til streger [[x, y], ...], så hver tur kan ses for sig.
+function rmThin(path, w, h) {
+  const b = new Uint8Array(w * h);
+  let on = [];
+  for (let i = 0; i < path.length; i += 2) { const x = path[i], y = path[i + 1]; if (x > 0 && y > 0 && x < w - 1 && y < h - 1) { b[y * w + x] = 1; on.push(y * w + x); } }
+  const N = [-w, -w + 1, 1, w + 1, w, w - 1, -1, -w - 1];
+  for (let go = true, k = 0; go && k < 12; k++) {
+    go = false;
+    for (const s of [0, 1]) {
+      const off = on.filter((i) => {
+        let n = 0, t = 0;
+        for (let j = 0; j < 8; j++) { const v = b[i + N[j]]; n += v; if (!v && b[i + N[(j + 1) & 7]]) t++; }
+        if (t !== 1 || n < 2 || n > 6) return false;
+        const u = b[i - w], e = b[i + 1], d = b[i + w], l = b[i - 1];
+        return s ? !(u && e && l) && !(u && d && l) : !(u && e && d) && !(e && d && l);
+      });
+      for (const i of off) b[i] = 0;
+      if (off.length) { go = true; on = on.filter((i) => b[i]); }
+    }
+  }
+  // Midterlinjen følges fra kryds til kryds, føres lige igennem krydsene og rettes ud, så streger bliver til streger og ikke til takker.
+  const near = (i) => { const o = [-w, 1, w, -1].filter((k) => b[i + k]), d = [[-w, 1], [1, w], [w, -1], [-1, -w]].filter(([p, q]) => b[i + p + q] && !b[i + p] && !b[i + q]).map(([p, q]) => p + q); return [...o, ...d].map((k) => i + k); };
+  const nb = new Map(on.map((i) => [i, near(i)])), P = (i) => [i % w, Math.floor(i / w)], far = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+  const edges = [], seen = new Set(), walk = (a, n) => {
+    const e = [a];
+    for (let p = a, c = n; ;) { e.push(c); seen.add(p + "," + c); seen.add(c + "," + p); const v = nb.get(c); if (v.length !== 2 || c === a) break; const x = v[0] === p ? v[1] : v[0]; p = c; c = x; }
+    edges.push(e);
+  };
+  for (const a of on) if (nb.get(a).length !== 2) for (const n of nb.get(a)) if (!seen.has(a + "," + n)) walk(a, n);
+  for (const a of on) if (nb.get(a).length === 2 && !seen.has(a + "," + nb.get(a)[0])) walk(a, nb.get(a)[0]); // lukkede ringe
+  // kryds, der ligger klods op ad hinanden, er ét kryds
+  const up = new Map(), top = (i) => { while (up.has(i)) i = up.get(i); return i; }, SMALL = 5;
+  const keep = edges.filter((e) => {
+    const a = e[0], z = e[e.length - 1];
+    if (e.length > SMALL) return true;
+    if (nb.get(a).length > 2 && nb.get(z).length > 2) { const p = top(a), q = top(z); if (p !== q) up.set(p, q); return false; }
+    return nb.get(a).length === 1 && nb.get(z).length === 1; // korte stumper ud fra en streg er støj
+  });
+  const ends = new Map(), lines = keep.map((e) => e.map(P));
+  keep.forEach((e, k) => [0, 1].forEach((s) => {
+    const n = top(s ? e[e.length - 1] : e[0]), l = lines[k], at = (d) => l[s ? Math.max(0, l.length - 1 - d) : Math.min(l.length - 1, d)], [p, q] = [at(2), at(11)], r = far(p, q) || 1;
+    ends.set(n, [...(ends.get(n) || []), { k, s, p, d: [(q[0] - p[0]) / r, (q[1] - p[1]) / r] }]);
+  }));
+  const mid = new Map(); // en streg, der stopper ved et kryds, føres helt ind til midten af krydset, så der ikke står et hul
+  for (const v of ends.values()) if (v.length > 1) { const q = v.map((o) => lines[o.k][o.s ? lines[o.k].length - 1 : 0]), c = [0, 1].map((i) => q.reduce((t, z) => t + z[i], 0) / q.length); for (const o of v) mid.set(o.k * 2 + o.s, c); }
+  const link = new Map(); // ende -> den ende, stregen fortsætter i
+  for (const v of ends.values()) {
+    const c = [];
+    for (let i = 0; i < v.length; i++) for (let j = i + 1; j < v.length; j++) { const t = v[i].d[0] * v[j].d[0] + v[i].d[1] * v[j].d[1]; const o = Math.abs(v[i].d[0] * (v[j].p[1] - v[i].p[1]) - v[i].d[1] * (v[j].p[0] - v[i].p[0])); if (v.length === 2 ? t < 0.5 : t < -0.8 && o < 3.5) c.push([t + o * 0.2, v[i], v[j]]); } // o: hvor meget stregen skulle springe til siden
+    for (const [, p, q] of c.sort((x, y) => x[0] - y[0])) { const a = p.k * 2 + p.s, z = q.k * 2 + q.s; if (!link.has(a) && !link.has(z)) { link.set(a, z); link.set(z, a); } }
+  }
+  const simple = (l, tol) => { // Douglas-Peucker
+    const ok = new Uint8Array(l.length), st = [[0, l.length - 1]];
+    ok[0] = ok[l.length - 1] = 1;
+    while (st.length) {
+      const [a, z] = st.pop(), [ax, ay] = l[a], dx = l[z][0] - ax, dy = l[z][1] - ay, r = Math.hypot(dx, dy);
+      let m = tol, k = 0;
+      for (let i = a + 1; i < z; i++) { const d = r ? Math.abs(dy * (l[i][0] - ax) - dx * (l[i][1] - ay)) / r : far(l[i], l[a]); if (d > m) { m = d; k = i; } }
+      if (k) { ok[k] = 1; st.push([a, k], [k, z]); }
+    }
+    return l.filter((_, i) => ok[i]);
+  };
+  const out = [], used = new Set();
+  const chain = (k, s) => { // s = den ende, der begyndes i
+    const l = [];
+    if (!used.has(k) && !link.has(k * 2 + s) && mid.has(k * 2 + s)) l.push(mid.get(k * 2 + s));
+    for (let e = k * 2 + s; ;) {
+      const n = e >> 1;
+      if (used.has(n)) break;
+      used.add(n);
+      const v = e & 1 ? [...lines[n]].reverse() : lines[n], z = e ^ 1;
+      // punkterne tæt på et kryds er trukket skæve af den anden streg og springes over
+      l.push(...v.slice(link.has(e) && l.length ? 3 : 0, link.has(z) ? -3 : undefined));
+      if (!link.has(z)) { if (mid.has(z)) l.push(mid.get(z)); break; }
+      e = link.get(z);
+    }
+    if (l.length > 8) out.push(simple(l, 1.3));
+  };
+  keep.forEach((_, k) => { for (const s of [0, 1]) if (!link.has(k * 2 + s)) chain(k, s); });
+  keep.forEach((_, k) => chain(k, 0));
+  return out;
+}
+
+function rmPlanSvg(plan, big) {
+  const [W, L] = plan.size, n = (v) => +(+v).toFixed(3), P = (p) => p.map((q) => q.map(n).join(",")).join(" "), rad = (a) => (a * Math.PI) / 180;
+  const rect = (cls, [x0, y0, x1, y1]) => `<rect class="${cls}" x="${n(x0)}" y="${n(y0)}" width="${n(x1 - x0)}" height="${n(y1 - y0)}"/>`;
+  const item = (i) => { const k = "m-" + String(i[1]).replace(/[^a-z0-9]/gi, ""), v = i.slice(2).map(n); return i[0] === "r" ? `<rect class="${k}" x="${v[0]}" y="${v[1]}" width="${v[2]}" height="${v[3]}" rx="${v[4] || 0}"/>` : i[0] === "c" ? `<circle class="${k}" cx="${v[0]}" cy="${v[1]}" r="${v[2]}"/>` : `<line class="${k}" x1="${v[0]}" y1="${v[1]}" x2="${v[2]}" y2="${v[3]}"/>`; };
+  const door = ([x, y, r, a, b]) => { const p = (d) => `${n(x + r * Math.cos(rad(d)))} ${n(y + r * Math.sin(rad(d)))}`; return `<path class="rmdoor" d="M${n(x)} ${n(y)}L${p(b)}A${r} ${r} 0 0 ${b > a ? 0 : 1} ${p(a)}"/>`; };
+  return `<div class="rmin" style="--b:${n((W / L) * 100)}%;--h:${n((L / W) * 100)}%"><svg class="rmbase" viewBox="0 0 ${W} ${L}" aria-hidden="true">
+    ${plan.floor ? rect("rmfloor", plan.floor) : ""}${plan.rooms.map((r) => `<polygon class="rmfloor" points="${P(r.poly)}"/>`).join("")}${(plan.wet || []).map((r) => rect("rmwet", r)).join("")}
+    ${(plan.items || []).map(item).join("")}</svg>
+    <canvas class="rmroute" width="${Math.round(W * RM_K)}" height="${Math.round(L * RM_K)}" aria-hidden="true"></canvas>
+    <svg class="rmbase" viewBox="0 0 ${W} ${L}" aria-hidden="true">${(plan.doors || []).map(door).join("")}<path class="rmwall" d="${(plan.walls || []).map(([x0, y0, x1, y1]) => `M${n(x0)} ${n(y0)}H${n(x1)}V${n(y1)}H${n(x0)}Z`).join("")}"/>${(plan.windows || []).map((r) => rect("rmwin", r)).join("")}</svg>
+    <svg class="rmtop" viewBox="0 0 ${W} ${L}" role="group" aria-label="Plantegning">
+    ${plan.rooms.map((r, i) => `<polygon class="rmroom" data-rmroom="${i}" points="${P(r.poly)}" tabindex="0" role="button" aria-pressed="false" aria-label="${esc(r.label || r.name)}"/>`).join("")}
+    ${plan.rooms.map((r, i) => `<text class="rmname" data-rmname="${i}" x="${n(r.at[0])}" y="${n(r.at[1])}" font-size="${big ? 0.33 : 0.25}">${esc(r.label || r.name)}</text>`).join("")}
+    <g class="rmbot" hidden><circle class="rmhalo" r=".42"/><circle class="rmbody" r=".21"/><path class="rmnose" d="M.05 -.07L.13 0L.05 .07"/></g></svg></div>`;
+}
+
 class Familietavle extends HTMLElement {
   setConfig(config) {
     this._config = { ...FT_DEFAULTS, ...(config || {}) };
@@ -329,7 +510,7 @@ class Familietavle extends HTMLElement {
     this._mVolTrack();
     this._muteTrack();
     const c = this._config;
-    const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : []), ...this._h3Entities(), ...this._energyEntities(), ...this._musicEntities(), ...this._ciEntities(), ...this._chLists(), ...(this._fon() ? this._fonEntities() : [])];
+    const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : []), ...this._h3Entities(), ...this._rmEntities(), ...this._energyEntities(), ...this._musicEntities(), ...this._ciEntities(), ...this._chLists(), ...(this._fon() ? this._fonEntities() : [])];
     const sig = watch.map((e) => {
       const s = hass.states[e];
       return s ? s.state + "|" + s.last_updated : "";
@@ -2606,7 +2787,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
   _h3Tog(id) {
     const h = this._h3;
     if (!h || !this._h3CanTog(id)) return this._h3Pick(id);
-    const e = h.model.meta.enheder.find((x) => x.id === id), on = !this._h3Dev(e).on, w = { on };
+    const e = h.model.meta.enheder.find((x) => x.id === id), d = this._h3Dev(e), on = !(d.real ?? d.on), w = { on };
     h.want = { ...h.want, [id]: w };
     const undo = () => { if (h.want[id] === w) { delete h.want[id]; if (this._h3 === h) this._render(); } };
     setTimeout(undo, 6000);
@@ -2641,6 +2822,8 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     }
     if (d === "light" || d === "switch") {
       const w = this._h3?.want?.[e.id];
+      // Udendørs væglamper lyser først, når solen er gået ned, selv om deres kontakt er tændt hele dagen.
+      if (!na && e.id === this._h3?.model?.meta.vaeglamper?.id && (w ? w.on : s === "on") && this._st("sun.sun")?.state === "above_horizon") return { on: false, real: true, na, name: e.navn, text: "Tænder ved solnedgang" };
       if (w && !na && w.on !== (s === "on")) return { on: w.on, na, name: e.navn, text: w.on ? "Tændt" : "Slukket" };
       const b = s === "on" && st.attributes.brightness ? Math.max(1, Math.round((st.attributes.brightness / 255) * 100)) : null;
       return { on: s === "on", na, name: e.navn, text: na ? "Ikke tilgængelig" : s === "on" ? `Tændt${b ? ` · ${b} %` : ""}` : "Slukket" };
@@ -2677,18 +2860,26 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
   // Bilens position er ofte ukendt et øjeblik. Den bliver derfor stående, som den stod sidst, til den med sikkerhed er kørt.
   _h3CarStates() {
     const list = this._h3Cars().map(({ c, i, id, at }) => {
-      const s = this._st(at)?.state, known = s && !["unknown", "unavailable"].includes(s), key = "ft_h3car:" + at;
+      const s = this._h3At(at), known = s != null, key = "ft_h3car:" + at;
       let home = known ? s === "home" : null;
       try {
         if (known) localStorage.setItem(key, home ? "1" : "0");
         else home = localStorage.getItem(key) === "1";
       } catch (e) {}
       const soc = this._num(c.battery), ch = this._isCharging(c);
-      return { c, i, id, home: !!home, soc, charging: ch, name: c.name || "Bilen", text: [home ? (known ? "Hjemme" : "Hjemme, sidst set") : "Ude", soc != null ? `${soc} %` : "", ch ? "lader" : ""].filter(Boolean).join(" · ") };
+      return { c, i, id, home: !!home, soc, charging: ch, name: c.name || "Bilen", text: [home ? (known ? "Hjemme" : "Hjemme, sidst set") : s === "drive" ? "Kører" : "Ude", soc != null ? `${soc} %` : "", ch ? "lader" : ""].filter(Boolean).join(" · ") };
     });
     const k = list.find((x) => x.i === this._h3Cable(list));
     if (k && !k.charging) k.text += " · kabel i";
     return list;
+  }
+
+  // Hvor er bilen? En bils egen sporing (device_tracker) er "unknown", mens den kører, for bilen melder kun sin position, når den er parkeret.
+  // null = intet svar, og så bliver bilen stående, hvor den sidst var.
+  _h3At(id) {
+    const s = this._st(id)?.state;
+    if (!s || s === "unavailable") return null;
+    return s === "unknown" ? (id.startsWith("device_tracker.") ? "drive" : null) : s;
   }
 
   // Hvilken bil sidder ladekablet i? Laderen siger, at der er en bil; bilernes egne data siger hvilken. -1 = ingen.
@@ -2718,11 +2909,11 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
   _h3Moved() {
     const out = [];
     for (const { i, at } of this._h3Cars()) {
-      const st = this._st(at);
-      if (!st || ["unknown", "unavailable"].includes(st.state) || Date.now() - Date.parse(st.last_changed) > 15 * 60000) continue;
+      const st = this._st(at), now = this._h3At(at);
+      if (now == null || Date.now() - Date.parse(st.last_changed) > 15 * 60000) continue;
       let old = null;
       try { old = localStorage.getItem("ft_h3car:" + at); } catch (e) {}
-      if (old != null && (old === "1") !== (st.state === "home")) out[i] = old === "1";
+      if (old != null && (old === "1") !== (now === "home")) out[i] = old === "1";
     }
     return out.length ? out : null;
   }
@@ -2811,7 +3002,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
           ${devs.map((e) => { const d = this._h3Dev(e), ico = `<span class="h3i ${d.on ? "on" : ""} t-${e.type}"><ha-icon icon="${ICON[e.type] || "mdi:circle-outline"}"></ha-icon></span>`;
             return this._h3CanTog(e.id) ? `<div class="h3two"><button class="h3tog" data-h3tog="${esc(e.id)}" aria-pressed="${d.on}" aria-label="${esc(d.name)}">${ico}</button>${row(e.id, "", d.name, d.text, d.on)}</div>` : row(e.id, ico, d.name, d.text, d.on); }).join("") || `<div class="empty">${ready ? "Ingen enheder her." : ""}</div>`}</div></div>`;
     }
-    return `${this._rb ? this._renderRb() : ""}<section class="h3scene"><div class="h3slot" data-h3slot></div>${seg}${over}</section><aside class="h3side">${side}</aside>`;
+    return `${this._rb && !this._rb.page ? this._renderRb() : ""}<section class="h3scene"><div class="h3slot" data-h3slot></div>${seg}${over}</section><aside class="h3side">${side}</aside>`;
   }
 
   _bind3d() {
@@ -5893,7 +6084,8 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       const busy = s === "cleaning";
       const acts = unav ? "" : [
         busy ? this._act("Pause", () => this._svc("vacuum", "pause", { entity_id: id })) : this._act("Start", () => this._svc("vacuum", "start", { entity_id: id }), t.confirm || `Start ${name.toLowerCase()}?`, "go"),
-        !busy && t.rooms !== false && id.startsWith("vacuum.roborock") ? this._act("Rum", () => this._rbOpen(id, name)) : "",
+        !busy && t.rooms !== false && id.startsWith("vacuum.roborock") && id !== this._rmCfg()?.vacuum ? this._act("Rum", () => this._rbOpen(id, name)) : "",
+        id === this._rmCfg()?.vacuum ? this._act("Kort", () => this._openPage("robot")) : "",
         s !== "docked" ? this._act("Hjem", () => this._svc("vacuum", "return_to_base", { entity_id: id })) : "",
         this._act("Find", () => this._svc("vacuum", "locate", { entity_id: id })),
       ].join("");
@@ -5919,11 +6111,11 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
   }
 
   // v1.49: Roborock – vælg rum og antal gennemløb. Rummene hentes fra roborock.get_maps (kortet, der er valgt i robotten).
-  async _rbOpen(id, name) {
+  async _rbOpen(id, name, page) {
     const obj0 = id.split(".")[1];
     const modeSel = Object.values(this._hass.states).find((x) => x.entity_id.startsWith(`select.${obj0}_`) && (x.attributes.options || []).includes("vac_and_mop"));
-    this._rb = { id, name, sel: [], passes: 1, rooms: null, modeEnt: modeSel ? modeSel.entity_id : null, mode: modeSel && ["vacuum", "vac_and_mop", "mop"].includes(modeSel.state) ? modeSel.state : "vac_and_mop" };
-    this._render();
+    this._rb = { id, name, page: !!page, sel: [], passes: 1, rooms: null, modeEnt: modeSel ? modeSel.entity_id : null, mode: modeSel && ["vacuum", "vac_and_mop", "mop"].includes(modeSel.state) ? modeSel.state : "vac_and_mop" };
+    if (!page) this._render();
     try {
       const r = await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "roborock", service: "get_maps", target: { entity_id: id }, return_response: true });
       const maps = ((r && r.response && r.response[id]) || {}).maps || [];
@@ -6003,12 +6195,223 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     this._hActions = [];
     const h = this._config.house;
     if (!h || !(h.sections || []).length) return `<div class="card"><div class="empty">Ingen Hjemmet-side sat op endnu (house: i dashboardets YAML).</div></div>`;
-    return (this._rb ? this._renderRb() : "") + h.sections
+    return (this._rb && !this._rb.page ? this._renderRb() : "") + h.sections
       .map((sec) => `<section class="hsec card" style="--hc:${Math.max(1, (sec.tiles || []).length)}">
         <div class="chead"><h2>${esc(sec.title || "")}</h2></div>
         <div class="hgrid">${this._hOrder(sec.tiles || []).map((t) => (t.type === "washer" ? this._tileWasher(t) : t.type === "dishwasher" ? this._tileDishwasher(t) : this._tileEntity(t))).join("")}</div>
       </section>`)
       .join("");
+  }
+
+  /* --- v1.86: robotkort --- */
+  _rmCfg() {
+    const c = this._config && this._config.robot_map;
+    return c && c.vacuum && c.plan && c.plan.size && (c.plan.rooms || []).length ? c : null;
+  }
+
+  _rmEntities() {
+    const c = this._rmCfg();
+    return c && this._page === "robot" ? [c.vacuum, c.image, c.map_select, c.room, c.battery, c.area, c.time, c.last, this._rb?.modeEnt, ...(c.wear || []).map((w) => w.entity)].filter(Boolean) : [];
+  }
+
+  // Robotten kan stå med et andet korts rumnumre (fx 1. sal). Så må der hverken vises rute eller startes rum herfra.
+  _rmOther() {
+    const c = this._rmCfg(), s = c.map && this._st(c.map_select)?.state;
+    return s && !/^(unknown|unavailable)$/.test(s) && s !== c.map ? s : "";
+  }
+
+  _rmState() {
+    const c = this._rmCfg(), v = (id) => { const s = this._st(id)?.state; return s === undefined || /^(unknown|unavailable)$/.test(s) ? null : s; };
+    const s = v(c.vacuum), room = this._rmOther() ? null : v(c.room), out = s && s !== "docked";
+    const T = { cleaning: "Gør rent", returning: "Kører hjem", idle: "Holder stille", paused: "Pause", error: "Fejl", docked: "I dock" };
+    return { s, out, room, busy: s === "cleaning", text: s ? T[s] || s : "Ingen forbindelse", bat: v(c.battery) ?? this._st(c.vacuum)?.attributes.battery_level ?? null, area: v(c.area), time: v(c.time), last: v(c.last) };
+  }
+
+  _renderRobot() {
+    this._hActions = [];
+    const c = this._rmCfg(), d = this._rmState(), id = c.vacuum, other = this._rmOther();
+    const dur = (m) => (m >= 60 ? `${Math.floor(m / 60)} t ${Math.round(m % 60)} min` : `${Math.round(m)} min`);
+    const tal = d.area != null ? `${String(Math.round(Number(d.area) * 10) / 10).replace(".", ",")} m²${d.time != null ? ` på ${dur(Number(d.time))}` : ""}` : "";
+    const L = d.last && !isNaN(new Date(d.last)) ? new Date(d.last) : null, days = L ? Math.round((startOfDay(new Date()) - startOfDay(L)) / 864e5) : 0;
+    const when = L ? `${days === 0 ? "i dag" : days === 1 ? "i går" : `${DAY_LONG[L.getDay()]} ${L.getDate()}. ${MONTH_SHORT[L.getMonth()]}`} kl. ${hm(L)}` : "";
+    const acts = d.s ? [
+      d.busy ? this._act("Pause", () => this._svc("vacuum", "pause", { entity_id: id })) : d.s === "paused" ? this._act("Fortsæt", () => this._svc("vacuum", "start", { entity_id: id }), null, "go") : this._act("Støvsug alt", () => this._svc("vacuum", "start", { entity_id: id }), c.confirm || (other ? `Start hele kortet "${other}"?` : "Støvsug alle rum?")),
+      d.out ? this._act("Kør hjem", () => this._svc("vacuum", "return_to_base", { entity_id: id })) : "",
+      this._act("Find", () => this._svc("vacuum", "locate", { entity_id: id })),
+    ].join("") : "";
+    const worn = (c.wear || []).filter((w) => { const s = parseFloat(this._st(w.entity)?.state); return s <= 0; });
+    const r = this._rb && this._rb.page ? this._rb : null, n = r ? r.sel.length : 0;
+    const picked = r ? c.plan.rooms.filter((x) => r.sel.includes(this._rmId(x))).map((x) => x.label || x.name) : [];
+    const pick = other
+      ? `<div class="empty">Robotten bruger lige nu kortet "${esc(other)}". Skift til "${esc(c.map)}" i Roborock-appen for at vælge rum her.</div>`
+      : r && r.err ? `<div class="empty">Rummene kunne ikke hentes fra robotten.</div>`
+      : !r || r.rooms == null ? `<div class="empty">Henter rum …</div>`
+      : `<div class="rmpicked ${n ? "" : "none"}">${n ? esc(picked.join(", ")) : "Tryk på rummene på plantegningen."}</div>
+        <div class="rbpass"><span>Gange</span>${[1, 2, 3].map((k) => `<button class="rbp ${r.passes === k ? "on" : ""}" data-rmpass="${k}" aria-pressed="${r.passes === k}">${k}×</button>`).join("")}</div>
+        ${r.modeEnt ? `<div class="rbpass rbmode"><span>Gulvvask</span>${[["vacuum", "Uden"], ["vac_and_mop", "Med"], ["mop", "Kun vask"]].map(([k, l]) => `<button class="rbp ${r.mode === k ? "on" : ""}" data-rmmode="${k}" aria-pressed="${r.mode === k}">${l}</button>`).join("")}</div>` : ""}
+        <div class="cbtns">${n ? `<button class="hbtn" data-rmclear>Ryd</button>` : ""}<button class="hbtn go" data-rmgo ${n && !d.busy ? "" : "disabled"}>${d.busy ? "Robotten kører" : n ? `Start ${n} rum` : "Vælg rum"}</button></div>`;
+    return `<section class="card rmscene"><div class="rmslot" data-rmslot></div><div class="rmnote" data-rmnote></div></section>
+      <aside class="rmside">
+        <div class="card"><div class="chead"><h2>Status</h2>${d.bat != null ? `<span class="sub">${Math.round(d.bat)} %</span>` : ""}</div>
+          <div class="rmstat ${d.s === "error" ? "bad" : ""}">${esc(d.text)}${d.out && d.room ? ` · ${esc(this._rmLabel(d.room))}` : ""}</div>
+          ${tal ? `<div class="rmsub">${d.busy || d.s === "paused" ? "Indtil nu" : "Seneste tur"}: ${tal}${!d.out && when ? `, ${when}` : ""}</div>` : ""}
+          ${worn.map((w) => `<div class="rmwear"><ha-icon icon="mdi:alert-circle-outline"></ha-icon>${esc(w.name)} skal skiftes</div>`).join("")}
+          ${acts ? `<div class="hacts">${acts}</div>` : ""}</div>
+        <div class="card"><div class="chead"><h2>Vælg rum</h2></div>${pick}</div>
+      </aside>`;
+  }
+
+  // robottens eget nummer på rummet, som det er lige nu (navnene skal være ens i Roborock-appen og plantegningen)
+  _rmId(x) {
+    return this._rb?.rooms?.find((y) => y.name === x.name)?.id;
+  }
+
+  _rmLabel(room) {
+    const r = this._rmCfg().plan.rooms.find((x) => x.name === room);
+    return (r && r.label) || room;
+  }
+
+  _rmBind() {
+    const root = this.shadowRoot, c = this._rmCfg();
+    if (!this._rb || !this._rb.page) this._rbOpen(c.vacuum, c.title || "Støvsuger", true);
+    if (!this._rm || this._rm.plan !== c.plan) {
+      const el = document.createElement("div");
+      el.className = "rmplan";
+      el.innerHTML = rmPlanSvg(c.plan, this._fon());
+      const m = (this._rm = { el, plan: c.plan, key: "", map: null });
+      const tog = (e) => {
+        const p = e.target.closest("[data-rmroom]"), r = this._rb;
+        if (!p || !r || !r.page || !r.rooms || !r.rooms.length || this._rmOther()) return;
+        const x = m.plan.rooms[Number(p.getAttribute("data-rmroom"))], id = this._rmId(x);
+        if (id == null) return this._toast(`Robotten kender ikke rummet ${x.label || x.name}.`);
+        r.sel = r.sel.includes(id) ? r.sel.filter((k) => k !== id) : [...r.sel, id];
+        this._armReturn();
+        this._render();
+      };
+      el.addEventListener("click", tog);
+      el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); tog(e); } });
+    }
+    // Brede skærme: et højt hus lægges ned (venstre om), så plantegningen fylder skærmen. Navnene står stadig opret.
+    const { el, plan } = this._rm, turn = plan.size[1] > plan.size[0] && innerWidth > 900 && innerWidth > innerHeight * 1.2;
+    el.classList.toggle("turn", turn);
+    el.style.setProperty("--ar", turn ? plan.size[1] / plan.size[0] : plan.size[0] / plan.size[1]);
+    el.querySelectorAll("[data-rmname]").forEach((t) => (turn ? t.setAttribute("transform", `rotate(90 ${t.getAttribute("x")} ${t.getAttribute("y")})`) : t.removeAttribute("transform")));
+    root.querySelector("[data-rmslot]").appendChild(el);
+    const on = (sel, fn) => root.querySelectorAll(sel).forEach((b) => b.addEventListener("click", () => { fn(b); this._render(); }));
+    on("[data-rmpass]", (b) => (this._rb.passes = Number(b.getAttribute("data-rmpass"))));
+    on("[data-rmmode]", (b) => (this._rb.mode = b.getAttribute("data-rmmode")));
+    on("[data-rmclear]", () => (this._rb.sel = []));
+    const go = root.querySelector("[data-rmgo]");
+    if (go) go.addEventListener("click", () => this._rbStart());
+    this._rmSync();
+  }
+
+  _rmSync() {
+    const m = this._rm, c = this._rmCfg(), d = this._rmState(), other = this._rmOther(), sel = (this._rb && this._rb.page && this._rb.sel) || [];
+    m.el.querySelectorAll("[data-rmroom]").forEach((p, i) => {
+      const x = m.plan.rooms[i], on = sel.includes(this._rmId(x));
+      p.setAttribute("aria-pressed", on);
+      p.classList.toggle("on", on);
+      p.classList.toggle("now", !!d.out && d.room === x.name);
+      m.el.querySelector(`[data-rmname="${i}"]`).classList.toggle("on", on);
+    });
+    const img = this._st(c.image), pic = img && img.state !== "unavailable" && img.attributes.entity_picture, key = pic ? img.state + "|" + pic : "";
+    if (key && key !== m.key) { m.key = key; this._rmLoad(m, pic); }
+    const dark = this._dark();
+    if (c.picture && m.file !== c.picture) this._rmPhoto(m, c.picture);
+    const map = other ? null : m.map, out = !!d.out;
+    if (m.drawn !== map || m.dark !== dark || m.out !== out || m.shown !== m.photo) this._rmDraw(m, map, dark, out);
+    // robotten: fra kortet, når det kan læses, ellers midt i det rum, den melder
+    const bot = m.el.querySelector(".rmbot"), f = m.map && m.map.fit;
+    let p = null;
+    if (!other && d.s === "docked" && m.plan.dock) p = [m.plan.dock[0], m.plan.dock[1], m.plan.dock[2] || 0];
+    else if (!other && d.s && f && m.map.robot) { const b = m.map.robot, x = b.x * RM_M, y = b.y * RM_M; p = [f.c * x - f.s * y + f.tx, f.s * x + f.c * y + f.ty, b.a == null ? 0 : ((b.a + f.a) * 180) / Math.PI]; }
+    else if (!other && d.out && d.room) { const r = m.plan.rooms.find((x) => x.name === d.room); if (r) p = [r.at[0], r.at[1] + 0.45, 0]; }
+    if (p) bot.removeAttribute("hidden"); else bot.setAttribute("hidden", "");
+    if (p) bot.style.transform = `translate(${p[0].toFixed(3)}px, ${p[1].toFixed(3)}px) rotate(${p[2].toFixed(1)}deg)`;
+    bot.classList.toggle("run", d.busy);
+    const note = this.shadowRoot.querySelector("[data-rmnote]");
+    if (note) note.textContent = other ? `Robotten bruger kortet "${other}", så ruten vises ikke.` : m.bad ? "Robottens kort kunne ikke lægges på plantegningen. Kun rummet vises." : m.map && m.map.path.length ? (d.out ? "Ruten opdateres ca. hvert halve minut." : "Ruten er fra seneste tur.") : "";
+  }
+
+  async _rmLoad(m, pic) {
+    const key = m.key;
+    try {
+      const im = new Image();
+      im.src = this._hass.hassUrl ? this._hass.hassUrl(pic) : pic;
+      await im.decode();
+      if (this._rm !== m || m.key !== key) return;
+      const cv = document.createElement("canvas");
+      cv.width = im.naturalWidth; cv.height = im.naturalHeight;
+      const g = cv.getContext("2d", { willReadFrequently: true });
+      g.drawImage(im, 0, 0);
+      const map = rmRead(g.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, m.plan.rooms);
+      map.fit = rmFit(map.cells, m.plan);
+      m.bad = !map.fit || map.fit.q < 0.6;
+      m.map = m.bad ? null : map;
+    } catch (e) {
+      console.warn("Familietavle: robotkort", e);
+      if (this._rm !== m || m.key !== key) return;
+      m.bad = true;
+      m.map = null;
+    }
+    if (this._page === "robot" && m.el.isConnected) this._rmSync();
+  }
+
+  // Valgfrit billede af etagen set lige oppefra, lagt i Medier. Øverste halvdel er hele etagen, nederste halvdel kun møblerne.
+  async _rmPhoto(m, file) {
+    m.file = file;
+    try {
+      const url = file.startsWith("media-source:") ? (await this._hass.callWS({ type: "media_source/resolve_media", media_content_id: file })).url : file, im = new Image();
+      im.src = this._hass.hassUrl ? this._hass.hassUrl(url) : url;
+      await im.decode();
+      if (this._rm !== m || m.file !== file) return;
+      m.photo = im;
+      m.el.classList.add("photo");
+    } catch (e) {
+      console.warn("Familietavle: billedet af plantegningen", e); // den tegnede plantegning bliver stående
+    }
+    if (this._page === "robot" && m.el.isConnected) this._rmSync();
+  }
+
+  // Lagene nedefra: gulvet, det rengjorte (ca. 30 cm bredt), ruten og til sidst møblerne, så robotten kører under bord og sofa.
+  _rmDraw(m, map, dark, out) {
+    const cv = m.el.querySelector("canvas"), g = cv.getContext("2d"), K = RM_K, w = cv.width, h = cv.height;
+    const layer = (fn, z = 1) => { const l = document.createElement("canvas"); l.width = Math.ceil(w * z); l.height = Math.ceil(h * z); fn(l.getContext("2d")); return l; };
+    const photo = (top) => layer((q) => {
+      const im = m.photo, H = im.naturalHeight / 2;
+      q.drawImage(im, 0, top ? 0 : H, im.naturalWidth, H, 0, 0, w, h);
+      if (dark) { q.globalCompositeOperation = "source-atop"; q.fillStyle = "rgba(13,20,34,.56)"; q.fillRect(0, 0, w, h); }
+    });
+    g.clearRect(0, 0, w, h);
+    if (m.photo && (!m.base || m.base.photo !== m.photo || m.base.dark !== dark)) m.base = { photo: m.photo, dark, all: photo(true), top: photo(false) }; // pakkes kun ud én gang
+    if (m.photo) g.drawImage(m.base.all, 0, 0);
+    if (map) {
+      const { path, fit: f } = map, col = dark ? "#8fc4ff" : "#1f68c4";
+      const at = (px, py) => { const x = (px + 0.5) * RM_M, y = (py + 0.5) * RM_M; return [(f.c * x - f.s * y + f.tx) * K, (f.s * x + f.c * y + f.ty) * K]; };
+      const streg = (q, width) => {
+        q.strokeStyle = col; q.lineWidth = width * K; q.lineCap = q.lineJoin = "round";
+        for (const l of path) { q.beginPath(); for (const [x, y] of l) q.lineTo(...at(x, y)); q.stroke(); }
+      };
+      const swept = layer((q) => { q.scale(0.25, 0.25); streg(q, 0.3); }, 0.25), line = layer((q) => {
+        streg(q, 0.017);
+        if (!m.photo || dark) return; // på billedets mørke klinker skal stregen være lys for at kunne ses
+        q.globalCompositeOperation = "source-atop"; q.fillStyle = "#8fc4ff";
+        for (const [x0, y0, x1, y1] of m.plan.wet || []) q.fillRect(x0 * K, y0 * K, (x1 - x0) * K, (y1 - y0) * K);
+      });
+      g.save();
+      g.beginPath();
+      for (const r of m.plan.rooms) { r.poly.forEach(([x, y], i) => (i ? g.lineTo(x * K, y * K) : g.moveTo(x * K, y * K))); g.closePath(); }
+      for (const [x, y, rr, a] of m.plan.doors || []) { const e = (a * Math.PI) / 180, X = x + rr * Math.cos(e), Y = y + rr * Math.sin(e), t = 0.12 * K; g.rect(Math.min(x, X) * K - t, Math.min(y, Y) * K - t, Math.abs(X - x) * K + 2 * t, Math.abs(Y - y) * K + 2 * t); }
+      g.clip();
+      g.globalAlpha = dark ? 0.2 : 0.18;
+      g.drawImage(swept, 0, 0, swept.width * 4, swept.height * 4); // kun flade, så en kvart opløsning er nok
+      g.globalAlpha = (dark ? 0.8 : 0.75) * (out ? 1 : 0.7); // seneste tur er svagere end den, der er i gang
+      g.drawImage(line, 0, 0);
+      g.restore();
+    }
+    if (m.photo) g.drawImage(m.base.top, 0, 0);
+    Object.assign(m, { drawn: map, shown: m.photo, dark, out });
   }
 
   // v1.49: robotstøvsugerens felter står side om side; plæneklipperen (lawn_mower) placeres til sidst, dvs. til højre.
@@ -6399,7 +6802,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     if (this._config.shopping) it.push(["shop", "mdi:basket-outline", "Indkøb"]);
     if (this._config.house) it.push(["house", "mdi:lightbulb-outline", "Hjemmet"]);
     it.push(["more", "mdi:dots-horizontal", "Mere"]);
-    const cur = !pg ? "home" : pg === "house3d" ? "house" : it.some((x) => x[0] === pg) ? pg : "more";
+    const cur = !pg ? "home" : pg === "house3d" || pg === "robot" ? "house" : it.some((x) => x[0] === pg) ? pg : "more";
     return `<nav class="fnav" aria-label="Sider" style="--n:${it.length}">${it.map(([k, ic, l]) => `<button class="${k === cur ? "on" : ""}" data-fnav="${k}" ${k === cur ? 'aria-current="page"' : ""}><span class="fnico"><ha-icon icon="${ic}"></ha-icon>${k === "shop" ? `<i id="fsbadge" ${count ? "" : "hidden"}>${count}</i>` : ""}</span>${l}</button>`).join("")}</nav>`;
   }
 
@@ -6785,10 +7188,11 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const wpx = (this._config.wish_prefix || "Ønske").toLowerCase();
     const shopCount = (this._shopItems || []).filter((i) => i.status === "needs_action" && !i.summary.toLowerCase().startsWith(wpx)).length;
     const is3d = this._page === "house3d" && !!this._h3Cfg();
+    const isRobot = this._page === "robot" && !!this._rmCfg();
     const buttons = (this._config.buttons || [])
       .map((b, i) => {
         const badge = b.popup === "shopping" && shopCount ? `<span class="count">${shopCount}</span>` : "";
-        const on = b.popup === "shopping" ? this._shopOpen : !this._shopOpen && !!b.page && b.page === (is3d ? "house" : this._page);
+        const on = b.popup === "shopping" ? this._shopOpen : !this._shopOpen && !!b.page && b.page === (is3d || isRobot ? "house" : this._page);
         return `<button class="dbtn ${on ? "on" : ""}" data-nav="${i}" ${on ? 'aria-current="page"' : ""}><span class="tico"><ha-icon icon="${esc(b.icon)}"></ha-icon>${badge}</span><span>${esc(b.label)}</span></button>`;
       })
       .join("") + `<button class="dbtn ${!this._shopOpen && this._page === "cal" ? "on" : ""}" data-opencal ${!this._shopOpen && this._page === "cal" ? 'aria-current="page"' : ""}><span class="tico"><ha-icon icon="mdi:calendar-month-outline"></ha-icon></span><span>Kalender</span></button>`;
@@ -6806,11 +7210,11 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const isMusic = this._page === "music";
     const isYear = this._page === "year";
     const isWeather = this._page === "weather";
-    const isSub = is3d || isHouse || isEnergy || isMusic || isYear || isWeather;
+    const isSub = is3d || isRobot || isHouse || isEnergy || isMusic || isYear || isWeather;
     const cal = isCal ? this._renderCalendar(today) : null;
     const pageP = this._page && !isCal && !isSub ? this._person(this._page) : null;
     const headerLeft = isSub
-      ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">${esc(is3d ? this._h3Cfg().title || "Huset" : isWeather ? "Vejret" : isYear ? this._yCfg().title || "Årshjul" : isMusic ? this._config.music?.title || "Musik" : isEnergy ? this._config.energy?.title || "Energi" : this._config.house?.title || "Hjemmet")}</h1>`
+      ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">${esc(is3d ? this._h3Cfg().title || "Huset" : isRobot ? this._rmCfg().title || "Støvsuger" : isWeather ? "Vejret" : isYear ? this._yCfg().title || "Årshjul" : isMusic ? this._config.music?.title || "Musik" : isEnergy ? this._config.energy?.title || "Energi" : this._config.house?.title || "Hjemmet")}</h1>`
       : isCal
       ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">Kalender</h1>`
       : pageP
@@ -6893,8 +7297,8 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
           ${vid && !isCal && !isSub && !pageP ? `<div class="hw" data-openweather role="button" tabindex="0" aria-label="Åbn vejret">${this._renderWeather(glas)}</div><div class="bannerrow">${this._countdowns(now)}${wasteB}</div>` : isCal || isSub ? "" : pageP ? (vid && banner.includes("bquote") ? "" : banner) : `<div class="bannerrow">${banner}${this._countdowns(now)}${wasteB}</div>`}
           ${headerRight}
         </header>
-        <main class="${isCal ? "calmain" : isHouse ? "housemain" : is3d ? "h3main" : isEnergy ? "energymain" : isMusic ? "musicmain" : isYear ? "yearmain" : isWeather ? "weathermain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
-          ${isCal ? cal.grid : isHouse ? this._renderHouse() : is3d ? this._render3d() : isEnergy ? this._renderEnergy() : isMusic ? this._renderMusic() : isYear ? this._renderYear() : isWeather ? this._renderWeatherPage() : `${pageP ? mainPerson : mainHome}
+        <main class="${isCal ? "calmain" : isHouse ? "housemain" : is3d ? "h3main" : isRobot ? "robotmain" : isEnergy ? "energymain" : isMusic ? "musicmain" : isYear ? "yearmain" : isWeather ? "weathermain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
+          ${isCal ? cal.grid : isHouse ? this._renderHouse() : is3d ? this._render3d() : isRobot ? this._renderRobot() : isEnergy ? this._renderEnergy() : isMusic ? this._renderMusic() : isYear ? this._renderYear() : isWeather ? this._renderWeatherPage() : `${pageP ? mainPerson : mainHome}
           <nav class="rail">${rail}</nav>`}
         </main>`}
         ${fon ? `<i class="fsafe"></i>${fonBar}${this._fonNav(this._fsCount())}${this._fmOpen ? this._fonSheet() : ""}` : `<nav class="dock" aria-label="Sider">${buttons}</nav>`}
@@ -6944,7 +7348,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       this._fitCal();
     }
     const home = this.shadowRoot.querySelector("[data-home]");
-    if (home) home.addEventListener("click", () => this._openPage(null));
+    if (home) home.addEventListener("click", () => this._openPage(isRobot ? "house" : null));
     const wrap = this.shadowRoot.querySelector(".wrap");
     if (wrap) wrap.addEventListener("pointerdown", () => { this._armReturn(); if (this._wishFree()) this._wishKeep(); });
     this.shadowRoot.querySelectorAll("[data-nav]").forEach((b) =>
@@ -6995,7 +7399,9 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     this.shadowRoot.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => this._openPage(b.getAttribute("data-page"))));
     if (is3d) this._bind3d();
     else if (this._h3) this._h3Close();
-    if (isHouse || isEnergy || is3d || (fon && !this._page)) this._bindHouse(); // v1.60: Energi bruger samme knapper (Monta start/stop)
+    if (isRobot) this._rmBind();
+    else if (this._rb && this._rb.page) this._rb = null;
+    if (isHouse || isEnergy || is3d || isRobot || (fon && !this._page)) this._bindHouse(); // v1.60: Energi bruger samme knapper (Monta start/stop)
     if (isMusic || (fon && this._fmOpen)) this._bindMusic();
     if (fon) this._fonBind();
     this.shadowRoot.querySelectorAll("[data-sk3d]").forEach((b) => b.addEventListener("click", () => { this._sk3Day = Number(b.getAttribute("data-sk3d")); this._render(); }));
@@ -8650,6 +9056,35 @@ main.h3main { grid-template-columns:minmax(0,1fr) 340px; }
   main.h3main { grid-template-columns:minmax(0,1fr); } .h3scene { height:52vh; min-height:340px; } .h3card { overflow:visible; }
   .h3seg { left:10px; right:10px; top:10px; } .h3seg button { flex:1; padding:0 6px; } .h3right { gap:12px; } .h3right .h3wx { display:none; }
 }
+/* ---------- v1.86: robotkort ---------- */
+main.robotmain { display:grid; grid-template-columns:minmax(0,1fr) minmax(320px, 440px); }
+.rmscene { position:relative; min-height:0; display:flex; flex-direction:column; align-items:center; gap:6px; padding:14px; }
+.rmslot { flex:1; min-height:0; width:100%; display:flex; justify-content:center; container-type:size; }
+.rmplan { --rf:#f1ebe0; --rw:#e3e9ec; --wl:#3c4650; --mo:#fffdf9; --mk:#cbc1b0; --md:#5a646e; position:relative; width:min(100cqw, 100cqh * var(--ar)); aspect-ratio:var(--ar); margin:auto; touch-action:manipulation; }
+.wrap.dark .rmplan { --rf:#2a3037; --rw:#27343c; --wl:#aeb8c2; --mo:#39414a; --mk:#56606b; --md:#12161a; }
+.rmin { position:absolute; inset:0; } .turn .rmin { inset:auto; left:50%; top:50%; width:var(--b); height:var(--h); transform:translate(-50%,-50%) rotate(-90deg); }
+.rmin > * { position:absolute; inset:0; width:100%; height:100%; display:block; }
+.rmbase, .rmroute { pointer-events:none; } .rmplan.photo .rmbase:first-child { visibility:hidden; } .rmplan.photo .rmroom.on { fill-opacity:.16; } .rmplan.photo .rmdoor { stroke:var(--wl); stroke-opacity:.45; }
+.rmfloor { fill:var(--rf); } .rmwet { fill:var(--rw); } .rmwall { fill:var(--wl); } .rmwin { fill:var(--card, #fff); stroke:var(--wl); stroke-width:.035; }
+.rmdoor { fill:none; stroke:var(--mk); stroke-width:.03; }
+.rmbase [class^="m-"] { fill:var(--mo); stroke:var(--mk); stroke-width:.025; }
+.rmbase .m-trae { fill:#d9b98f; stroke:#b8946a; } .rmbase .m-plante { fill:#8fae86; stroke:#6f9166; } .rmbase .m-bloed, .rmbase .m-stol { fill:#c99a7c; stroke:#a87a5c; }
+.rmbase .m-sofa { fill:#b9b7bf; stroke:#96949d; } .rmbase .m-pude { fill:#cbc9d0; stroke:none; } .rmbase .m-koek, .rmbase .m-koel, .rmbase .m-moerk, .rmbase .m-tv, .rmbase .m-plade { fill:var(--md); stroke:none; } .rmbase .m-koek { fill:#8a939b; } .rmbase .m-blus, .rmbase .m-tromle { fill:none; stroke:#aeb6bd; stroke-width:.03; }
+.rmbase .m-trin { fill:none; stroke-dasharray:.08 .06; }
+.wrap.dark .rmbase .m-trae { fill:#6b563d; stroke:#80694d; } .wrap.dark .rmbase .m-plante { fill:#476145; stroke:#5b7858; } .wrap.dark .rmbase :is(.m-bloed, .m-stol) { fill:#6e503f; stroke:#84614d; } .wrap.dark .rmbase .m-sofa { fill:#4d505b; stroke:#626572; } .wrap.dark .rmbase .m-pude { fill:#595c68; } .wrap.dark .rmbase .m-koek { fill:#4a535c; }
+.rmroom { fill:var(--val, #2f6fd6); fill-opacity:0; stroke:var(--val, #2f6fd6); stroke-opacity:0; stroke-width:.05; cursor:pointer; outline:none; -webkit-tap-highlight-color:transparent; }
+.rmroom.now { fill-opacity:.1; } .rmroom.on { fill-opacity:.3; stroke-opacity:1; } .rmroom:focus-visible { stroke-opacity:1; stroke-width:.08; }
+.rmname { text-anchor:middle; dominant-baseline:central; font-family:var(--bfont); font-weight:600; fill:var(--text); stroke:var(--rf); stroke-width:.09; stroke-linejoin:round; paint-order:stroke; pointer-events:none; }
+.rmbot { pointer-events:none; transition:transform 1.2s ease; } .rmbot[hidden] { display:none; }
+.rmbody { fill:#fff; stroke:#20262c; stroke-width:.04; } .rmnose { fill:none; stroke:#d2503c; stroke-width:.045; stroke-linecap:round; stroke-linejoin:round; } .rmhalo { fill:var(--val, #2f6fd6); fill-opacity:0; } .rmbot.run .rmhalo { fill-opacity:.25; }
+@media (prefers-reduced-motion: reduce) { .rmbot { transition:none; } }
+.rmnote { min-height:20px; font-size:15px; color:var(--muted); text-align:center; }
+.rmside { min-height:0; display:flex; flex-direction:column; gap:16px; overflow-y:auto; scrollbar-width:thin; }
+.rmstat { font-size:24px; font-weight:600; line-height:1.25; } .rmstat.bad { color:#c8372d; } .rmsub { margin-top:4px; font-size:16px; color:var(--muted); }
+.rmwear { display:flex; align-items:center; gap:8px; margin-top:10px; font-weight:600; font-size:16px; --mdc-icon-size:22px; } .rmwear ha-icon { color:#c97712; }
+.rmside .hacts { display:flex; gap:10px; margin-top:16px; } .rmside .hbtn { min-height:48px; } .rmpicked { font-size:18px; font-weight:600; line-height:1.4; margin-bottom:16px; } .rmpicked.none { font-weight:400; color:var(--muted); }
+.rmside .rbpass > span { width:80px; flex:none; margin:0; } .rmside .rbp { flex:1; min-width:0; min-height:48px; padding:8px 4px; white-space:nowrap; } .rmside .rbp.on { background:var(--val); border-color:var(--val); color:var(--on, #fff); }
+@media (max-width: 900px) { main.robotmain { grid-template-columns:minmax(0,1fr); } .rmslot { container-type:normal; } .rmplan { width:100%; } .rmside { overflow:visible; } }
 /* ---------- v1.70: glas (standard). style: "glow" giver det gamle udseende, "flat" det helt enkle. ----------
    Alt er stillestående: ingen sløring (backdrop-filter), ingen animation. Baggrund (--sky) og kortenes skær (--glb) er
    små, færdigtegnede billeder fra glasArt, så en lille kiosk-pc ikke skal regne farveovergange ved hver tegning.
