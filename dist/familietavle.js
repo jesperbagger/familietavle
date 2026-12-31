@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.84.0";
+const FT_VERSION = "1.86.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -300,6 +300,103 @@ const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 /* ---------- kortet ---------- */
 
+/* ---------- v1.86: robotkort. Robottens eget kort lagt oven på en tegnet plantegning ----------
+   Home Assistant leverer kun Roborocks kort som et færdigt billede. Farverne i det er faste (vacuum-map-parser), så rum,
+   rute og robot kan læses ud igen: 1 kortfelt = 5 cm = 4 billedpunkter. Kortets hjørne flytter sig, når robotten opdager
+   nyt gulv, og derfor findes placeringen på ny for hvert billede ved at lægge rummene oven på plantegningens rum. */
+const RM_ROOM = "f0b27a 85c1e9 d98880 3498db cd6155 f39c12 58d68d f5b041 fcd451 48c9b0 5499c7 85c1e9 f5b041 52be80 48c9b0 a569bd f0b27a 85c1e9 d98880 3498db cd6155 f39c12 58d68d f5b041 fcd451 48c9b0 5499c7 85c1e9 f5b041 52be80 48c9b0".split(" ").map((x) => parseInt(x, 16));
+const RM_PATH = 0x93c2ee, RM_PX = 4, RM_M = 0.05 / RM_PX;
+
+function rmInside(poly, x, y) {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [ax, ay] = poly[i], [bx, by] = poly[j];
+    if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) c = !c;
+  }
+  return c;
+}
+
+// d = billedets punkter (RGBA). rooms = plantegningens rum med robottens rumnummer. Giver rumfelter, rute og robot i billedpunkter.
+function rmRead(d, w, h, rooms) {
+  const byCol = new Map();
+  rooms.forEach((r, i) => { const c = RM_ROOM[r.id - 1]; if (c !== undefined) byCol.set(c, [...(byCol.get(c) || []), i]); });
+  const at = (x, y) => { const i = (y * w + x) * 4; return (d[i] << 16) | (d[i + 1] << 8) | d[i + 2]; };
+  const cells = [], path = [], white = [];
+  for (let y = 1; y < h; y += RM_PX) for (let x = 1; x < w; x += RM_PX) { const r = byCol.get(at(x, y)); if (r) cells.push([x + 1, y + 1, r]); }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const c = at(x, y); if (c === RM_PATH) path.push(x, y); else if (c === 0xffffff) white.push([x, y]); }
+  let robot = null;
+  if (white.length > 200) {
+    const med = (k) => white.map((p) => p[k]).sort((a, b) => a - b)[white.length >> 1], mx = med(0), my = med(1);
+    const near = white.filter((p) => Math.hypot(p[0] - mx, p[1] - my) < 30), lo = (k) => Math.min(...near.map((p) => p[k])), hi = (k) => Math.max(...near.map((p) => p[k]));
+    robot = { x: (lo(0) + hi(0) + 1) / 2, y: (lo(1) + hi(1) + 1) / 2, a: null };
+    let sx = 0, sy = 0, n = 0; // den grå knap sidder forrest på robotten
+    for (let y = Math.max(0, Math.round(robot.y) - 20); y < Math.min(h, robot.y + 20); y++) for (let x = Math.max(0, Math.round(robot.x) - 20); x < Math.min(w, robot.x + 20); x++) if (at(x, y) === 0x7f7f7f) { sx += x + 0.5; sy += y + 0.5; n++; }
+    if (n > 4) robot.a = Math.atan2(sy / n - robot.y, sx / n - robot.x);
+  }
+  return { cells, path, robot };
+}
+
+// Finder drejning og flytning, så robottens rum rammer plantegningens. Giver [cos, sin, tx, ty, andel der passer].
+function rmFit(cells, plan) {
+  const G = 0.1, [W, L] = plan.size, nx = Math.ceil(W / G), ny = Math.ceil(L / G), grid = new Int8Array(nx * ny).fill(-1);
+  plan.rooms.forEach((r, i) => { for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) if (rmInside(r.poly, (x + 0.5) * G, (y + 0.5) * G)) grid[y * nx + x] = i; });
+  const mid = plan.rooms.map((_, i) => { let sx = 0, sy = 0, n = 0; for (let k = 0; k < grid.length; k++) if (grid[k] === i) { sx += ((k % nx) + 0.5) * G; sy += (Math.floor(k / nx) + 0.5) * G; n++; } return n ? [sx / n, sy / n] : null; });
+  const step = Math.max(1, Math.floor(cells.length / 2500)), pts = cells.filter((_, i) => i % step === 0).map(([x, y, r]) => [x * RM_M, y * RM_M, r]);
+  if (pts.length < 200) return null;
+  const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length, cy = pts.reduce((s, p) => s + p[1], 0) / pts.length;
+  const score = (a, tx, ty) => {
+    const c = Math.cos(a), s = Math.sin(a);
+    let n = 0;
+    for (const [x, y, r] of pts) {
+      const px = Math.floor((c * (x - cx) - s * (y - cy) + tx) / G), py = Math.floor((s * (x - cx) + c * (y - cy) + ty) / G);
+      if (px >= 0 && py >= 0 && px < nx && py < ny && r.includes(grid[py * nx + px])) n++;
+    }
+    return n / pts.length;
+  };
+  let best = null;
+  for (let k = 0; k < 4; k++) {
+    const a0 = (k * Math.PI) / 2, c = Math.cos(a0), s = Math.sin(a0), dx = [], dy = [];
+    mid.forEach((m, i) => {
+      const own = m && pts.filter((p) => p[2].length === 1 && p[2][0] === i);
+      if (!own || own.length < 15) return;
+      const x = own.reduce((q, p) => q + p[0], 0) / own.length - cx, y = own.reduce((q, p) => q + p[1], 0) / own.length - cy;
+      dx.push(m[0] - (c * x - s * y)); dy.push(m[1] - (s * x + c * y));
+    });
+    if (!dx.length) return null;
+    const med = (v) => v.sort((p, q) => p - q)[v.length >> 1];
+    let cur = [a0, med(dx), med(dy)], sc = score(...cur);
+    for (let st = 0.4; st >= 0.024; st /= 2) {
+      const da = (st * 5 * Math.PI) / 180; // 2 grader ned til 0,1
+      for (let go = true, n = 0; go && n < 12; n++) {
+        go = false;
+        for (const [p, q, r] of [[0, st, 0], [0, -st, 0], [0, 0, st], [0, 0, -st], [da, 0, 0], [-da, 0, 0]]) {
+          const t = [cur[0] + p, cur[1] + q, cur[2] + r], v = score(...t);
+          if (v > sc + 1e-9) { cur = t; sc = v; go = true; }
+        }
+      }
+    }
+    if (!best || sc > best[1]) best = [cur, sc];
+  }
+  const [[a, tx, ty], q] = best, c = Math.cos(a), s = Math.sin(a);
+  return { a, c, s, tx: tx - c * cx + s * cy, ty: ty - s * cx - c * cy, q };
+}
+
+function rmPlanSvg(plan, big) {
+  const [W, L] = plan.size, n = (v) => +(+v).toFixed(3), P = (p) => p.map((q) => q.map(n).join(",")).join(" "), rad = (a) => (a * Math.PI) / 180;
+  const rect = (cls, [x0, y0, x1, y1]) => `<rect class="${cls}" x="${n(x0)}" y="${n(y0)}" width="${n(x1 - x0)}" height="${n(y1 - y0)}"/>`;
+  const item = (i) => { const k = "m-" + String(i[1]).replace(/[^a-z0-9]/gi, ""), v = i.slice(2).map(n); return i[0] === "r" ? `<rect class="${k}" x="${v[0]}" y="${v[1]}" width="${v[2]}" height="${v[3]}" rx="${v[4] || 0}"/>` : i[0] === "c" ? `<circle class="${k}" cx="${v[0]}" cy="${v[1]}" r="${v[2]}"/>` : `<line class="${k}" x1="${v[0]}" y1="${v[1]}" x2="${v[2]}" y2="${v[3]}"/>`; };
+  const door = ([x, y, r, a, b]) => { const p = (d) => `${n(x + r * Math.cos(rad(d)))} ${n(y + r * Math.sin(rad(d)))}`; return `<path class="rmdoor" d="M${n(x)} ${n(y)}L${p(b)}A${r} ${r} 0 0 ${b > a ? 0 : 1} ${p(a)}"/>`; };
+  return `<div class="rmin" style="--b:${n((W / L) * 100)}%;--h:${n((L / W) * 100)}%"><svg class="rmbase" viewBox="0 0 ${W} ${L}" aria-hidden="true">
+    ${plan.floor ? rect("rmfloor", plan.floor) : ""}${plan.rooms.map((r) => `<polygon class="rmfloor" points="${P(r.poly)}"/>`).join("")}${(plan.wet || []).map((r) => rect("rmwet", r)).join("")}
+    ${(plan.items || []).map(item).join("")}
+    ${(plan.doors || []).map(door).join("")}${(plan.walls || []).map((r) => rect("rmwall", r)).join("")}${(plan.windows || []).map((r) => rect("rmwin", r)).join("")}</svg>
+    <canvas class="rmroute" width="${Math.round(W * 100)}" height="${Math.round(L * 100)}" aria-hidden="true"></canvas>
+    <svg class="rmtop" viewBox="0 0 ${W} ${L}" role="group" aria-label="Plantegning">
+    ${plan.rooms.map((r, i) => `<polygon class="rmroom" data-rmroom="${i}" points="${P(r.poly)}" tabindex="0" role="button" aria-pressed="false" aria-label="${esc(r.label || r.name)}"/>`).join("")}
+    ${plan.rooms.map((r, i) => `<text class="rmname" data-rmname="${i}" x="${n(r.at[0])}" y="${n(r.at[1])}" font-size="${big ? 0.33 : 0.25}">${esc(r.label || r.name)}</text>`).join("")}
+    <g class="rmbot" hidden><circle class="rmhalo" r=".42"/><circle class="rmbody" r=".21"/><path class="rmnose" d="M.05 -.07L.13 0L.05 .07"/></g></svg></div>`;
+}
+
 class Familietavle extends HTMLElement {
   setConfig(config) {
     this._config = { ...FT_DEFAULTS, ...(config || {}) };
@@ -329,7 +426,7 @@ class Familietavle extends HTMLElement {
     this._mVolTrack();
     this._muteTrack();
     const c = this._config;
-    const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : []), ...this._h3Entities(), ...this._energyEntities(), ...this._musicEntities(), ...this._ciEntities(), ...this._chLists(), ...(this._fon() ? this._fonEntities() : [])];
+    const watch = [c.message, c.weather, "sun.sun", ...(this._page === "house" ? this._houseEntities() : []), ...this._h3Entities(), ...this._rmEntities(), ...this._energyEntities(), ...this._musicEntities(), ...this._ciEntities(), ...this._chLists(), ...(this._fon() ? this._fonEntities() : [])];
     const sig = watch.map((e) => {
       const s = hass.states[e];
       return s ? s.state + "|" + s.last_updated : "";
@@ -2784,7 +2881,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
           ${devs.map((e) => { const d = this._h3Dev(e), ico = `<span class="h3i ${d.on ? "on" : ""} t-${e.type}"><ha-icon icon="${ICON[e.type] || "mdi:circle-outline"}"></ha-icon></span>`;
             return this._h3CanTog(e.id) ? `<div class="h3two"><button class="h3tog" data-h3tog="${esc(e.id)}" aria-pressed="${d.on}" aria-label="${esc(d.name)}">${ico}</button>${row(e.id, "", d.name, d.text, d.on)}</div>` : row(e.id, ico, d.name, d.text, d.on); }).join("") || `<div class="empty">${ready ? "Ingen enheder her." : ""}</div>`}</div></div>`;
     }
-    return `${this._rb ? this._renderRb() : ""}<section class="h3scene"><div class="h3slot" data-h3slot></div>${seg}${over}</section><aside class="h3side">${side}</aside>`;
+    return `${this._rb && !this._rb.page ? this._renderRb() : ""}<section class="h3scene"><div class="h3slot" data-h3slot></div>${seg}${over}</section><aside class="h3side">${side}</aside>`;
   }
 
   _bind3d() {
@@ -5866,7 +5963,8 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       const busy = s === "cleaning";
       const acts = unav ? "" : [
         busy ? this._act("Pause", () => this._svc("vacuum", "pause", { entity_id: id })) : this._act("Start", () => this._svc("vacuum", "start", { entity_id: id }), t.confirm || `Start ${name.toLowerCase()}?`, "go"),
-        !busy && t.rooms !== false && id.startsWith("vacuum.roborock") ? this._act("Rum", () => this._rbOpen(id, name)) : "",
+        !busy && t.rooms !== false && id.startsWith("vacuum.roborock") && id !== this._rmCfg()?.vacuum ? this._act("Rum", () => this._rbOpen(id, name)) : "",
+        id === this._rmCfg()?.vacuum ? this._act("Kort", () => this._openPage("robot")) : "",
         s !== "docked" ? this._act("Hjem", () => this._svc("vacuum", "return_to_base", { entity_id: id })) : "",
         this._act("Find", () => this._svc("vacuum", "locate", { entity_id: id })),
       ].join("");
@@ -5892,11 +5990,11 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
   }
 
   // v1.49: Roborock – vælg rum og antal gennemløb. Rummene hentes fra roborock.get_maps (kortet, der er valgt i robotten).
-  async _rbOpen(id, name) {
+  async _rbOpen(id, name, page) {
     const obj0 = id.split(".")[1];
     const modeSel = Object.values(this._hass.states).find((x) => x.entity_id.startsWith(`select.${obj0}_`) && (x.attributes.options || []).includes("vac_and_mop"));
-    this._rb = { id, name, sel: [], passes: 1, rooms: null, modeEnt: modeSel ? modeSel.entity_id : null, mode: modeSel && ["vacuum", "vac_and_mop", "mop"].includes(modeSel.state) ? modeSel.state : "vac_and_mop" };
-    this._render();
+    this._rb = { id, name, page: !!page, sel: [], passes: 1, rooms: null, modeEnt: modeSel ? modeSel.entity_id : null, mode: modeSel && ["vacuum", "vac_and_mop", "mop"].includes(modeSel.state) ? modeSel.state : "vac_and_mop" };
+    if (!page) this._render();
     try {
       const r = await this._hass.connection.sendMessagePromise({ type: "call_service", domain: "roborock", service: "get_maps", target: { entity_id: id }, return_response: true });
       const maps = ((r && r.response && r.response[id]) || {}).maps || [];
@@ -5976,12 +6074,205 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     this._hActions = [];
     const h = this._config.house;
     if (!h || !(h.sections || []).length) return `<div class="card"><div class="empty">Ingen Hjemmet-side sat op endnu (house: i dashboardets YAML).</div></div>`;
-    return (this._rb ? this._renderRb() : "") + h.sections
+    return (this._rb && !this._rb.page ? this._renderRb() : "") + h.sections
       .map((sec) => `<section class="hsec card" style="--hc:${Math.max(1, (sec.tiles || []).length)}">
         <div class="chead"><h2>${esc(sec.title || "")}</h2></div>
         <div class="hgrid">${this._hOrder(sec.tiles || []).map((t) => (t.type === "washer" ? this._tileWasher(t) : t.type === "dishwasher" ? this._tileDishwasher(t) : this._tileEntity(t))).join("")}</div>
       </section>`)
       .join("");
+  }
+
+  /* --- v1.86: robotkort --- */
+  _rmCfg() {
+    const c = this._config && this._config.robot_map;
+    return c && c.vacuum && c.plan && c.plan.size && (c.plan.rooms || []).length ? c : null;
+  }
+
+  _rmEntities() {
+    const c = this._rmCfg();
+    return c && this._page === "robot" ? [c.vacuum, c.image, c.map_select, c.room, c.battery, c.area, c.time, c.last, this._rb?.modeEnt, ...(c.wear || []).map((w) => w.entity)].filter(Boolean) : [];
+  }
+
+  // Robotten kan stå med et andet korts rumnumre (fx 1. sal). Så må der hverken vises rute eller startes rum herfra.
+  _rmOther() {
+    const c = this._rmCfg(), s = c.map && this._st(c.map_select)?.state;
+    return s && !/^(unknown|unavailable)$/.test(s) && s !== c.map ? s : "";
+  }
+
+  _rmState() {
+    const c = this._rmCfg(), v = (id) => { const s = this._st(id)?.state; return s === undefined || /^(unknown|unavailable)$/.test(s) ? null : s; };
+    const s = v(c.vacuum), room = this._rmOther() ? null : v(c.room), out = s && s !== "docked";
+    const T = { cleaning: "Gør rent", returning: "Kører hjem", idle: "Holder stille", paused: "Pause", error: "Fejl", docked: "I dock" };
+    return { s, out, room, busy: s === "cleaning", text: s ? T[s] || s : "Ingen forbindelse", bat: v(c.battery) ?? this._st(c.vacuum)?.attributes.battery_level ?? null, area: v(c.area), time: v(c.time), last: v(c.last) };
+  }
+
+  _renderRobot() {
+    this._hActions = [];
+    const c = this._rmCfg(), d = this._rmState(), id = c.vacuum, other = this._rmOther();
+    const dur = (m) => (m >= 60 ? `${Math.floor(m / 60)} t ${Math.round(m % 60)} min` : `${Math.round(m)} min`);
+    const tal = d.area != null ? `${String(Math.round(Number(d.area) * 10) / 10).replace(".", ",")} m²${d.time != null ? ` på ${dur(Number(d.time))}` : ""}` : "";
+    const L = d.last && !isNaN(new Date(d.last)) ? new Date(d.last) : null, days = L ? Math.round((startOfDay(new Date()) - startOfDay(L)) / 864e5) : 0;
+    const when = L ? `${days === 0 ? "i dag" : days === 1 ? "i går" : `${DAY_LONG[L.getDay()]} ${L.getDate()}. ${MONTH_SHORT[L.getMonth()]}`} kl. ${hm(L)}` : "";
+    const acts = d.s ? [
+      d.busy ? this._act("Pause", () => this._svc("vacuum", "pause", { entity_id: id })) : d.s === "paused" ? this._act("Fortsæt", () => this._svc("vacuum", "start", { entity_id: id }), null, "go") : this._act("Støvsug alt", () => this._svc("vacuum", "start", { entity_id: id }), c.confirm || (other ? `Start hele kortet "${other}"?` : "Støvsug alle rum?")),
+      d.out ? this._act("Kør hjem", () => this._svc("vacuum", "return_to_base", { entity_id: id })) : "",
+      this._act("Find", () => this._svc("vacuum", "locate", { entity_id: id })),
+    ].join("") : "";
+    const worn = (c.wear || []).filter((w) => { const s = parseFloat(this._st(w.entity)?.state); return s <= 0; });
+    const r = this._rb && this._rb.page ? this._rb : null, n = r ? r.sel.length : 0;
+    const picked = r ? c.plan.rooms.filter((x) => r.sel.includes(this._rmId(x))).map((x) => x.label || x.name) : [];
+    const pick = other
+      ? `<div class="empty">Robotten bruger lige nu kortet "${esc(other)}". Skift til "${esc(c.map)}" i Roborock-appen for at vælge rum her.</div>`
+      : r && r.err ? `<div class="empty">Rummene kunne ikke hentes fra robotten.</div>`
+      : !r || r.rooms == null ? `<div class="empty">Henter rum …</div>`
+      : `<div class="rmpicked ${n ? "" : "none"}">${n ? esc(picked.join(", ")) : "Tryk på rummene på plantegningen."}</div>
+        <div class="rbpass"><span>Gange</span>${[1, 2, 3].map((k) => `<button class="rbp ${r.passes === k ? "on" : ""}" data-rmpass="${k}" aria-pressed="${r.passes === k}">${k}×</button>`).join("")}</div>
+        ${r.modeEnt ? `<div class="rbpass rbmode"><span>Gulvvask</span>${[["vacuum", "Uden"], ["vac_and_mop", "Med"], ["mop", "Kun vask"]].map(([k, l]) => `<button class="rbp ${r.mode === k ? "on" : ""}" data-rmmode="${k}" aria-pressed="${r.mode === k}">${l}</button>`).join("")}</div>` : ""}
+        <div class="cbtns">${n ? `<button class="hbtn" data-rmclear>Ryd</button>` : ""}<button class="hbtn go" data-rmgo ${n && !d.busy ? "" : "disabled"}>${d.busy ? "Robotten kører" : n ? `Start ${n} rum` : "Vælg rum"}</button></div>`;
+    return `<section class="card rmscene"><div class="rmslot" data-rmslot></div><div class="rmnote" data-rmnote></div></section>
+      <aside class="rmside">
+        <div class="card"><div class="chead"><h2>Status</h2>${d.bat != null ? `<span class="sub">${Math.round(d.bat)} %</span>` : ""}</div>
+          <div class="rmstat ${d.s === "error" ? "bad" : ""}">${esc(d.text)}${d.out && d.room ? ` · ${esc(this._rmLabel(d.room))}` : ""}</div>
+          ${tal ? `<div class="rmsub">${d.busy || d.s === "paused" ? "Indtil nu" : "Seneste tur"}: ${tal}${!d.out && when ? `, ${when}` : ""}</div>` : ""}
+          ${worn.map((w) => `<div class="rmwear"><ha-icon icon="mdi:alert-circle-outline"></ha-icon>${esc(w.name)} skal skiftes</div>`).join("")}
+          ${acts ? `<div class="hacts">${acts}</div>` : ""}</div>
+        <div class="card"><div class="chead"><h2>Vælg rum</h2></div>${pick}</div>
+      </aside>`;
+  }
+
+  // robottens eget nummer på rummet, som det er lige nu (navnene skal være ens i Roborock-appen og plantegningen)
+  _rmId(x) {
+    return this._rb?.rooms?.find((y) => y.name === x.name)?.id;
+  }
+
+  _rmLabel(room) {
+    const r = this._rmCfg().plan.rooms.find((x) => x.name === room);
+    return (r && r.label) || room;
+  }
+
+  _rmBind() {
+    const root = this.shadowRoot, c = this._rmCfg();
+    if (!this._rb || !this._rb.page) this._rbOpen(c.vacuum, c.title || "Støvsuger", true);
+    if (!this._rm || this._rm.plan !== c.plan) {
+      const el = document.createElement("div");
+      el.className = "rmplan";
+      el.innerHTML = rmPlanSvg(c.plan, this._fon());
+      const m = (this._rm = { el, plan: c.plan, key: "", map: null });
+      const tog = (e) => {
+        const p = e.target.closest("[data-rmroom]"), r = this._rb;
+        if (!p || !r || !r.page || !r.rooms || !r.rooms.length || this._rmOther()) return;
+        const x = m.plan.rooms[Number(p.getAttribute("data-rmroom"))], id = this._rmId(x);
+        if (id == null) return this._toast(`Robotten kender ikke rummet ${x.label || x.name}.`);
+        r.sel = r.sel.includes(id) ? r.sel.filter((k) => k !== id) : [...r.sel, id];
+        this._armReturn();
+        this._render();
+      };
+      el.addEventListener("click", tog);
+      el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); tog(e); } });
+    }
+    // Brede skærme: et højt hus lægges ned (venstre om), så plantegningen fylder skærmen. Navnene står stadig opret.
+    const { el, plan } = this._rm, turn = plan.size[1] > plan.size[0] && innerWidth > 900 && innerWidth > innerHeight * 1.2;
+    el.classList.toggle("turn", turn);
+    el.style.setProperty("--ar", turn ? plan.size[1] / plan.size[0] : plan.size[0] / plan.size[1]);
+    el.querySelectorAll("[data-rmname]").forEach((t) => (turn ? t.setAttribute("transform", `rotate(90 ${t.getAttribute("x")} ${t.getAttribute("y")})`) : t.removeAttribute("transform")));
+    root.querySelector("[data-rmslot]").appendChild(el);
+    const on = (sel, fn) => root.querySelectorAll(sel).forEach((b) => b.addEventListener("click", () => { fn(b); this._render(); }));
+    on("[data-rmpass]", (b) => (this._rb.passes = Number(b.getAttribute("data-rmpass"))));
+    on("[data-rmmode]", (b) => (this._rb.mode = b.getAttribute("data-rmmode")));
+    on("[data-rmclear]", () => (this._rb.sel = []));
+    const go = root.querySelector("[data-rmgo]");
+    if (go) go.addEventListener("click", () => this._rbStart());
+    this._rmSync();
+  }
+
+  _rmSync() {
+    const m = this._rm, c = this._rmCfg(), d = this._rmState(), other = this._rmOther(), sel = (this._rb && this._rb.page && this._rb.sel) || [];
+    m.el.querySelectorAll("[data-rmroom]").forEach((p, i) => {
+      const x = m.plan.rooms[i], on = sel.includes(this._rmId(x));
+      p.setAttribute("aria-pressed", on);
+      p.classList.toggle("on", on);
+      p.classList.toggle("now", !!d.out && d.room === x.name);
+      m.el.querySelector(`[data-rmname="${i}"]`).classList.toggle("on", on);
+    });
+    const img = this._st(c.image), pic = img && img.state !== "unavailable" && img.attributes.entity_picture, key = pic ? img.state + "|" + pic : "";
+    if (key && key !== m.key) { m.key = key; this._rmLoad(m, pic); }
+    const dark = this._dark();
+    if (m.map && !other) { if (m.drawn !== m.map || m.dark !== dark || m.out !== !!d.out) this._rmDraw(m, dark, !!d.out); } else if (m.drawn) this._rmWipe(m);
+    // robotten: fra kortet, når det kan læses, ellers midt i det rum, den melder
+    const bot = m.el.querySelector(".rmbot"), f = m.map && m.map.fit;
+    let p = null;
+    if (!other && d.s === "docked" && m.plan.dock) p = [m.plan.dock[0], m.plan.dock[1], m.plan.dock[2] || 0];
+    else if (!other && d.s && f && m.map.robot) { const b = m.map.robot, x = b.x * RM_M, y = b.y * RM_M; p = [f.c * x - f.s * y + f.tx, f.s * x + f.c * y + f.ty, b.a == null ? 0 : ((b.a + f.a) * 180) / Math.PI]; }
+    else if (!other && d.out && d.room) { const r = m.plan.rooms.find((x) => x.name === d.room); if (r) p = [r.at[0], r.at[1] + 0.45, 0]; }
+    if (p) bot.removeAttribute("hidden"); else bot.setAttribute("hidden", "");
+    if (p) bot.style.transform = `translate(${p[0].toFixed(3)}px, ${p[1].toFixed(3)}px) rotate(${p[2].toFixed(1)}deg)`;
+    bot.classList.toggle("run", d.busy);
+    const note = this.shadowRoot.querySelector("[data-rmnote]");
+    if (note) note.textContent = other ? `Robotten bruger kortet "${other}", så ruten vises ikke.` : m.bad ? "Robottens kort kunne ikke lægges på plantegningen. Kun rummet vises." : m.map && m.map.path.length ? (d.out ? "Ruten opdateres ca. hvert halve minut." : "Ruten er fra seneste tur.") : "";
+  }
+
+  async _rmLoad(m, pic) {
+    const key = m.key;
+    try {
+      const im = new Image();
+      im.src = this._hass.hassUrl ? this._hass.hassUrl(pic) : pic;
+      await im.decode();
+      if (this._rm !== m || m.key !== key) return;
+      const cv = document.createElement("canvas");
+      cv.width = im.naturalWidth; cv.height = im.naturalHeight;
+      const g = cv.getContext("2d", { willReadFrequently: true });
+      g.drawImage(im, 0, 0);
+      const map = rmRead(g.getImageData(0, 0, cv.width, cv.height).data, cv.width, cv.height, m.plan.rooms);
+      map.fit = rmFit(map.cells, m.plan);
+      m.bad = !map.fit || map.fit.q < 0.6;
+      m.map = m.bad ? null : map;
+    } catch (e) {
+      console.warn("Familietavle: robotkort", e);
+      if (this._rm !== m || m.key !== key) return;
+      m.bad = true;
+      m.map = null;
+    }
+    if (this._page === "robot" && m.el.isConnected) this._rmSync();
+  }
+
+  _rmWipe(m) {
+    const cv = m.el.querySelector("canvas");
+    cv.getContext("2d").clearRect(0, 0, cv.width, cv.height);
+    m.drawn = null;
+  }
+
+  // Ruten tegnes to gange: bredt og svagt, hvor robotten har gjort rent (ca. 30 cm), og smalt, hvor den har kørt.
+  _rmDraw(m, dark, out) {
+    this._rmWipe(m);
+    const cv = m.el.querySelector("canvas"), g = cv.getContext("2d"), { path, fit: f } = m.map, K = 100;
+    const layer = (r) => {
+      const l = document.createElement("canvas");
+      l.width = cv.width; l.height = cv.height;
+      const q = l.getContext("2d");
+      q.fillStyle = dark ? "#8fc4ff" : "#1f68c4";
+      q.beginPath();
+      for (let i = 0; i < path.length; i += 2) {
+        if (r > 3 && (path[i] + path[i + 1]) % 3) continue;
+        const x = (path[i] + 0.5) * RM_M, y = (path[i + 1] + 0.5) * RM_M, X = (f.c * x - f.s * y + f.tx) * K, Y = (f.s * x + f.c * y + f.ty) * K;
+        q.moveTo(X + r, Y);
+        q.arc(X, Y, r, 0, 6.3);
+      }
+      q.fill();
+      return l;
+    };
+    g.save();
+    g.beginPath();
+    for (const r of m.plan.rooms) { r.poly.forEach(([x, y], i) => (i ? g.lineTo(x * K, y * K) : g.moveTo(x * K, y * K))); g.closePath(); }
+    for (const [x, y, rr, a] of m.plan.doors || []) { const e = (a * Math.PI) / 180, X = x + rr * Math.cos(e), Y = y + rr * Math.sin(e); g.rect(Math.min(x, X) * K - 12, Math.min(y, Y) * K - 12, Math.abs(X - x) * K + 24, Math.abs(Y - y) * K + 24); }
+    g.clip();
+    g.globalAlpha = dark ? 0.2 : 0.16;
+    g.drawImage(layer(15), 0, 0);
+    g.globalAlpha = (dark ? 0.75 : 0.6) * (out ? 1 : 0.55); // seneste tur er svagere end den, der er i gang
+    g.drawImage(layer(1.2), 0, 0);
+    g.restore();
+    m.drawn = m.map;
+    m.dark = dark;
+    m.out = out;
   }
 
   // v1.49: robotstøvsugerens felter står side om side; plæneklipperen (lawn_mower) placeres til sidst, dvs. til højre.
@@ -6372,7 +6663,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     if (this._config.shopping) it.push(["shop", "mdi:basket-outline", "Indkøb"]);
     if (this._config.house) it.push(["house", "mdi:lightbulb-outline", "Hjemmet"]);
     it.push(["more", "mdi:dots-horizontal", "Mere"]);
-    const cur = !pg ? "home" : pg === "house3d" ? "house" : it.some((x) => x[0] === pg) ? pg : "more";
+    const cur = !pg ? "home" : pg === "house3d" || pg === "robot" ? "house" : it.some((x) => x[0] === pg) ? pg : "more";
     return `<nav class="fnav" aria-label="Sider" style="--n:${it.length}">${it.map(([k, ic, l]) => `<button class="${k === cur ? "on" : ""}" data-fnav="${k}" ${k === cur ? 'aria-current="page"' : ""}><span class="fnico"><ha-icon icon="${ic}"></ha-icon>${k === "shop" ? `<i id="fsbadge" ${count ? "" : "hidden"}>${count}</i>` : ""}</span>${l}</button>`).join("")}</nav>`;
   }
 
@@ -6758,10 +7049,11 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const wpx = (this._config.wish_prefix || "Ønske").toLowerCase();
     const shopCount = (this._shopItems || []).filter((i) => i.status === "needs_action" && !i.summary.toLowerCase().startsWith(wpx)).length;
     const is3d = this._page === "house3d" && !!this._h3Cfg();
+    const isRobot = this._page === "robot" && !!this._rmCfg();
     const buttons = (this._config.buttons || [])
       .map((b, i) => {
         const badge = b.popup === "shopping" && shopCount ? `<span class="count">${shopCount}</span>` : "";
-        const on = b.popup === "shopping" ? this._shopOpen : !this._shopOpen && !!b.page && b.page === (is3d ? "house" : this._page);
+        const on = b.popup === "shopping" ? this._shopOpen : !this._shopOpen && !!b.page && b.page === (is3d || isRobot ? "house" : this._page);
         return `<button class="dbtn ${on ? "on" : ""}" data-nav="${i}" ${on ? 'aria-current="page"' : ""}><span class="tico"><ha-icon icon="${esc(b.icon)}"></ha-icon>${badge}</span><span>${esc(b.label)}</span></button>`;
       })
       .join("") + `<button class="dbtn ${!this._shopOpen && this._page === "cal" ? "on" : ""}" data-opencal ${!this._shopOpen && this._page === "cal" ? 'aria-current="page"' : ""}><span class="tico"><ha-icon icon="mdi:calendar-month-outline"></ha-icon></span><span>Kalender</span></button>`;
@@ -6779,11 +7071,11 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const isMusic = this._page === "music";
     const isYear = this._page === "year";
     const isWeather = this._page === "weather";
-    const isSub = is3d || isHouse || isEnergy || isMusic || isYear || isWeather;
+    const isSub = is3d || isRobot || isHouse || isEnergy || isMusic || isYear || isWeather;
     const cal = isCal ? this._renderCalendar(today) : null;
     const pageP = this._page && !isCal && !isSub ? this._person(this._page) : null;
     const headerLeft = isSub
-      ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">${esc(is3d ? this._h3Cfg().title || "Huset" : isWeather ? "Vejret" : isYear ? this._yCfg().title || "Årshjul" : isMusic ? this._config.music?.title || "Musik" : isEnergy ? this._config.energy?.title || "Energi" : this._config.house?.title || "Hjemmet")}</h1>`
+      ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">${esc(is3d ? this._h3Cfg().title || "Huset" : isRobot ? this._rmCfg().title || "Støvsuger" : isWeather ? "Vejret" : isYear ? this._yCfg().title || "Årshjul" : isMusic ? this._config.music?.title || "Musik" : isEnergy ? this._config.energy?.title || "Energi" : this._config.house?.title || "Hjemmet")}</h1>`
       : isCal
       ? `<button class="back" data-home><ha-icon icon="mdi:chevron-left"></ha-icon>Tilbage</button><h1 class="ptitle">Kalender</h1>`
       : pageP
@@ -6866,8 +7158,8 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
           ${vid && !isCal && !isSub && !pageP ? `<div class="hw" data-openweather role="button" tabindex="0" aria-label="Åbn vejret">${this._renderWeather(glas)}</div><div class="bannerrow">${this._countdowns(now)}${wasteB}</div>` : isCal || isSub ? "" : pageP ? (vid && banner.includes("bquote") ? "" : banner) : `<div class="bannerrow">${banner}${this._countdowns(now)}${wasteB}</div>`}
           ${headerRight}
         </header>
-        <main class="${isCal ? "calmain" : isHouse ? "housemain" : is3d ? "h3main" : isEnergy ? "energymain" : isMusic ? "musicmain" : isYear ? "yearmain" : isWeather ? "weathermain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
-          ${isCal ? cal.grid : isHouse ? this._renderHouse() : is3d ? this._render3d() : isEnergy ? this._renderEnergy() : isMusic ? this._renderMusic() : isYear ? this._renderYear() : isWeather ? this._renderWeatherPage() : `${pageP ? mainPerson : mainHome}
+        <main class="${isCal ? "calmain" : isHouse ? "housemain" : is3d ? "h3main" : isRobot ? "robotmain" : isEnergy ? "energymain" : isMusic ? "musicmain" : isYear ? "yearmain" : isWeather ? "weathermain" : ""}" style="--pc:${pageP ? pageP.color : "transparent"}">
+          ${isCal ? cal.grid : isHouse ? this._renderHouse() : is3d ? this._render3d() : isRobot ? this._renderRobot() : isEnergy ? this._renderEnergy() : isMusic ? this._renderMusic() : isYear ? this._renderYear() : isWeather ? this._renderWeatherPage() : `${pageP ? mainPerson : mainHome}
           <nav class="rail">${rail}</nav>`}
         </main>`}
         ${fon ? `<i class="fsafe"></i>${fonBar}${this._fonNav(this._fsCount())}${this._fmOpen ? this._fonSheet() : ""}` : `<nav class="dock" aria-label="Sider">${buttons}</nav>`}
@@ -6917,7 +7209,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       this._fitCal();
     }
     const home = this.shadowRoot.querySelector("[data-home]");
-    if (home) home.addEventListener("click", () => this._openPage(null));
+    if (home) home.addEventListener("click", () => this._openPage(isRobot ? "house" : null));
     const wrap = this.shadowRoot.querySelector(".wrap");
     if (wrap) wrap.addEventListener("pointerdown", () => { this._armReturn(); if (this._wishFree()) this._wishKeep(); });
     this.shadowRoot.querySelectorAll("[data-nav]").forEach((b) =>
@@ -6968,7 +7260,9 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     this.shadowRoot.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => this._openPage(b.getAttribute("data-page"))));
     if (is3d) this._bind3d();
     else if (this._h3) this._h3Close();
-    if (isHouse || isEnergy || is3d || (fon && !this._page)) this._bindHouse(); // v1.60: Energi bruger samme knapper (Monta start/stop)
+    if (isRobot) this._rmBind();
+    else if (this._rb && this._rb.page) this._rb = null;
+    if (isHouse || isEnergy || is3d || isRobot || (fon && !this._page)) this._bindHouse(); // v1.60: Energi bruger samme knapper (Monta start/stop)
     if (isMusic || (fon && this._fmOpen)) this._bindMusic();
     if (fon) this._fonBind();
     this.shadowRoot.querySelectorAll("[data-sk3d]").forEach((b) => b.addEventListener("click", () => { this._sk3Day = Number(b.getAttribute("data-sk3d")); this._render(); }));
@@ -8623,6 +8917,35 @@ main.h3main { grid-template-columns:minmax(0,1fr) 340px; }
   main.h3main { grid-template-columns:minmax(0,1fr); } .h3scene { height:52vh; min-height:340px; } .h3card { overflow:visible; }
   .h3seg { left:10px; right:10px; top:10px; } .h3seg button { flex:1; padding:0 6px; } .h3right { gap:12px; } .h3right .h3wx { display:none; }
 }
+/* ---------- v1.86: robotkort ---------- */
+main.robotmain { display:grid; grid-template-columns:minmax(0,1fr) minmax(320px, 440px); }
+.rmscene { position:relative; min-height:0; display:flex; flex-direction:column; align-items:center; gap:6px; padding:14px; }
+.rmslot { flex:1; min-height:0; width:100%; display:flex; justify-content:center; container-type:size; }
+.rmplan { --rf:#f1ebe0; --rw:#e3e9ec; --wl:#3c4650; --mo:#fffdf9; --mk:#cbc1b0; --md:#5a646e; position:relative; width:min(100cqw, 100cqh * var(--ar)); aspect-ratio:var(--ar); margin:auto; touch-action:manipulation; }
+.wrap.dark .rmplan { --rf:#2a3037; --rw:#27343c; --wl:#aeb8c2; --mo:#39414a; --mk:#56606b; --md:#12161a; }
+.rmin { position:absolute; inset:0; } .turn .rmin { inset:auto; left:50%; top:50%; width:var(--b); height:var(--h); transform:translate(-50%,-50%) rotate(-90deg); }
+.rmin > * { position:absolute; inset:0; width:100%; height:100%; display:block; }
+.rmbase, .rmroute { pointer-events:none; }
+.rmfloor { fill:var(--rf); } .rmwet { fill:var(--rw); } .rmwall { fill:var(--wl); } .rmwin { fill:var(--card, #fff); stroke:var(--wl); stroke-width:.035; }
+.rmdoor { fill:none; stroke:var(--mk); stroke-width:.03; }
+.rmbase [class^="m-"] { fill:var(--mo); stroke:var(--mk); stroke-width:.025; }
+.rmbase .m-trae { fill:#d9b98f; stroke:#b8946a; } .rmbase .m-plante { fill:#8fae86; stroke:#6f9166; } .rmbase .m-bloed, .rmbase .m-stol { fill:#c99a7c; stroke:#a87a5c; }
+.rmbase .m-sofa { fill:#b9b7bf; stroke:#96949d; } .rmbase .m-pude { fill:#cbc9d0; stroke:none; } .rmbase .m-koek, .rmbase .m-koel, .rmbase .m-moerk, .rmbase .m-tv, .rmbase .m-plade { fill:var(--md); stroke:none; } .rmbase .m-koek { fill:#8a939b; } .rmbase .m-blus, .rmbase .m-tromle { fill:none; stroke:#aeb6bd; stroke-width:.03; }
+.rmbase .m-trin { fill:none; stroke-dasharray:.08 .06; }
+.wrap.dark .rmbase .m-trae { fill:#6b563d; stroke:#80694d; } .wrap.dark .rmbase .m-plante { fill:#476145; stroke:#5b7858; } .wrap.dark .rmbase :is(.m-bloed, .m-stol) { fill:#6e503f; stroke:#84614d; } .wrap.dark .rmbase .m-sofa { fill:#4d505b; stroke:#626572; } .wrap.dark .rmbase .m-pude { fill:#595c68; } .wrap.dark .rmbase .m-koek { fill:#4a535c; }
+.rmroom { fill:var(--val, #2f6fd6); fill-opacity:0; stroke:var(--val, #2f6fd6); stroke-opacity:0; stroke-width:.05; cursor:pointer; outline:none; -webkit-tap-highlight-color:transparent; }
+.rmroom.now { fill-opacity:.1; } .rmroom.on { fill-opacity:.3; stroke-opacity:1; } .rmroom:focus-visible { stroke-opacity:1; stroke-width:.08; }
+.rmname { text-anchor:middle; dominant-baseline:central; font-family:var(--bfont); font-weight:600; fill:var(--text); stroke:var(--rf); stroke-width:.09; stroke-linejoin:round; paint-order:stroke; pointer-events:none; }
+.rmbot { pointer-events:none; transition:transform 1.2s ease; } .rmbot[hidden] { display:none; }
+.rmbody { fill:#fff; stroke:#20262c; stroke-width:.04; } .rmnose { fill:none; stroke:#d2503c; stroke-width:.045; stroke-linecap:round; stroke-linejoin:round; } .rmhalo { fill:var(--val, #2f6fd6); fill-opacity:0; } .rmbot.run .rmhalo { fill-opacity:.25; }
+@media (prefers-reduced-motion: reduce) { .rmbot { transition:none; } }
+.rmnote { min-height:20px; font-size:15px; color:var(--muted); text-align:center; }
+.rmside { min-height:0; display:flex; flex-direction:column; gap:16px; overflow-y:auto; scrollbar-width:thin; }
+.rmstat { font-size:24px; font-weight:600; line-height:1.25; } .rmstat.bad { color:#c8372d; } .rmsub { margin-top:4px; font-size:16px; color:var(--muted); }
+.rmwear { display:flex; align-items:center; gap:8px; margin-top:10px; font-weight:600; font-size:16px; --mdc-icon-size:22px; } .rmwear ha-icon { color:#c97712; }
+.rmside .hacts { display:flex; gap:10px; margin-top:16px; } .rmside .hbtn { min-height:48px; } .rmpicked { font-size:18px; font-weight:600; line-height:1.4; margin-bottom:16px; } .rmpicked.none { font-weight:400; color:var(--muted); }
+.rmside .rbpass > span { width:80px; flex:none; margin:0; } .rmside .rbp { flex:1; min-width:0; min-height:48px; padding:8px 4px; white-space:nowrap; } .rmside .rbp.on { background:var(--val); border-color:var(--val); color:var(--on, #fff); }
+@media (max-width: 900px) { main.robotmain { grid-template-columns:minmax(0,1fr); } .rmslot { container-type:normal; } .rmplan { width:100%; } .rmside { overflow:visible; } }
 /* ---------- v1.70: glas (standard). style: "glow" giver det gamle udseende, "flat" det helt enkle. ----------
    Alt er stillestående: ingen sløring (backdrop-filter), ingen animation. Baggrund (--sky) og kortenes skær (--glb) er
    små, færdigtegnede billeder fra glasArt, så en lille kiosk-pc ikke skal regne farveovergange ved hver tegning.
