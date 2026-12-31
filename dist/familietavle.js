@@ -382,7 +382,7 @@ function rmFit(cells, plan) {
 }
 
 // Ruten på kortet er 5 cm bred, og hvor robotten kører tæt eller på kryds og tværs, flyder den sammen. Her slibes den ned til midten
-// (Zhang-Suen) og samles til linjestykker [x0, y0, x1, y1], så hver tur kan ses for sig.
+// (Zhang-Suen) og samles til streger [[x, y], ...], så hver tur kan ses for sig.
 function rmThin(path, w, h) {
   const b = new Uint8Array(w * h);
   let on = [];
@@ -402,15 +402,67 @@ function rmThin(path, w, h) {
       if (off.length) { go = true; on = on.filter((i) => b[i]); }
     }
   }
-  const seg = [];
-  for (const i of on) {
-    const x = i % w, y = (i - x) / w;
-    if (!b[i - 1] && b[i + 1]) { let k = i + 1; while (b[k + 1]) k++; seg.push([x, y, x + k - i, y]); }
-    if (!b[i - w] && b[i + w]) { let k = i + w; while (b[k + w]) k += w; seg.push([x, y, x, y + (k - i) / w]); }
-    if (b[i + w + 1] && !b[i + 1] && !b[i + w]) seg.push([x, y, x + 1, y + 1]);
-    if (b[i + w - 1] && !b[i - 1] && !b[i + w]) seg.push([x, y, x - 1, y + 1]);
+  // Midterlinjen følges fra kryds til kryds, føres lige igennem krydsene og rettes ud, så streger bliver til streger og ikke til takker.
+  const near = (i) => { const o = [-w, 1, w, -1].filter((k) => b[i + k]), d = [[-w, 1], [1, w], [w, -1], [-1, -w]].filter(([p, q]) => b[i + p + q] && !b[i + p] && !b[i + q]).map(([p, q]) => p + q); return [...o, ...d].map((k) => i + k); };
+  const nb = new Map(on.map((i) => [i, near(i)])), P = (i) => [i % w, Math.floor(i / w)], far = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+  const edges = [], seen = new Set(), walk = (a, n) => {
+    const e = [a];
+    for (let p = a, c = n; ;) { e.push(c); seen.add(p + "," + c); seen.add(c + "," + p); const v = nb.get(c); if (v.length !== 2 || c === a) break; const x = v[0] === p ? v[1] : v[0]; p = c; c = x; }
+    edges.push(e);
+  };
+  for (const a of on) if (nb.get(a).length !== 2) for (const n of nb.get(a)) if (!seen.has(a + "," + n)) walk(a, n);
+  for (const a of on) if (nb.get(a).length === 2 && !seen.has(a + "," + nb.get(a)[0])) walk(a, nb.get(a)[0]); // lukkede ringe
+  // kryds, der ligger klods op ad hinanden, er ét kryds
+  const up = new Map(), top = (i) => { while (up.has(i)) i = up.get(i); return i; }, SMALL = 5;
+  const keep = edges.filter((e) => {
+    const a = e[0], z = e[e.length - 1];
+    if (e.length > SMALL) return true;
+    if (nb.get(a).length > 2 && nb.get(z).length > 2) { const p = top(a), q = top(z); if (p !== q) up.set(p, q); return false; }
+    return nb.get(a).length === 1 && nb.get(z).length === 1; // korte stumper ud fra en streg er støj
+  });
+  const ends = new Map(), lines = keep.map((e) => e.map(P));
+  keep.forEach((e, k) => [0, 1].forEach((s) => {
+    const n = top(s ? e[e.length - 1] : e[0]), l = lines[k], at = (d) => l[s ? Math.max(0, l.length - 1 - d) : Math.min(l.length - 1, d)], [p, q] = [at(2), at(11)], r = far(p, q) || 1;
+    ends.set(n, [...(ends.get(n) || []), { k, s, p, d: [(q[0] - p[0]) / r, (q[1] - p[1]) / r] }]);
+  }));
+  const mid = new Map(); // en streg, der stopper ved et kryds, føres helt ind til midten af krydset, så der ikke står et hul
+  for (const v of ends.values()) if (v.length > 1) { const q = v.map((o) => lines[o.k][o.s ? lines[o.k].length - 1 : 0]), c = [0, 1].map((i) => q.reduce((t, z) => t + z[i], 0) / q.length); for (const o of v) mid.set(o.k * 2 + o.s, c); }
+  const link = new Map(); // ende -> den ende, stregen fortsætter i
+  for (const v of ends.values()) {
+    const c = [];
+    for (let i = 0; i < v.length; i++) for (let j = i + 1; j < v.length; j++) { const t = v[i].d[0] * v[j].d[0] + v[i].d[1] * v[j].d[1]; const o = Math.abs(v[i].d[0] * (v[j].p[1] - v[i].p[1]) - v[i].d[1] * (v[j].p[0] - v[i].p[0])); if (v.length === 2 ? t < 0.5 : t < -0.8 && o < 3.5) c.push([t + o * 0.2, v[i], v[j]]); } // o: hvor meget stregen skulle springe til siden
+    for (const [, p, q] of c.sort((x, y) => x[0] - y[0])) { const a = p.k * 2 + p.s, z = q.k * 2 + q.s; if (!link.has(a) && !link.has(z)) { link.set(a, z); link.set(z, a); } }
   }
-  return { seg };
+  const simple = (l, tol) => { // Douglas-Peucker
+    const ok = new Uint8Array(l.length), st = [[0, l.length - 1]];
+    ok[0] = ok[l.length - 1] = 1;
+    while (st.length) {
+      const [a, z] = st.pop(), [ax, ay] = l[a], dx = l[z][0] - ax, dy = l[z][1] - ay, r = Math.hypot(dx, dy);
+      let m = tol, k = 0;
+      for (let i = a + 1; i < z; i++) { const d = r ? Math.abs(dy * (l[i][0] - ax) - dx * (l[i][1] - ay)) / r : far(l[i], l[a]); if (d > m) { m = d; k = i; } }
+      if (k) { ok[k] = 1; st.push([a, k], [k, z]); }
+    }
+    return l.filter((_, i) => ok[i]);
+  };
+  const out = [], used = new Set();
+  const chain = (k, s) => { // s = den ende, der begyndes i
+    const l = [];
+    if (!used.has(k) && !link.has(k * 2 + s) && mid.has(k * 2 + s)) l.push(mid.get(k * 2 + s));
+    for (let e = k * 2 + s; ;) {
+      const n = e >> 1;
+      if (used.has(n)) break;
+      used.add(n);
+      const v = e & 1 ? [...lines[n]].reverse() : lines[n], z = e ^ 1;
+      // punkterne tæt på et kryds er trukket skæve af den anden streg og springes over
+      l.push(...v.slice(link.has(e) && l.length ? 3 : 0, link.has(z) ? -3 : undefined));
+      if (!link.has(z)) { if (mid.has(z)) l.push(mid.get(z)); break; }
+      e = link.get(z);
+    }
+    if (l.length > 8) out.push(simple(l, 1.3));
+  };
+  keep.forEach((_, k) => { for (const s of [0, 1]) if (!link.has(k * 2 + s)) chain(k, s); });
+  keep.forEach((_, k) => chain(k, 0));
+  return out;
 }
 
 function rmPlanSvg(plan, big) {
@@ -6242,7 +6294,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     if (p) bot.style.transform = `translate(${p[0].toFixed(3)}px, ${p[1].toFixed(3)}px) rotate(${p[2].toFixed(1)}deg)`;
     bot.classList.toggle("run", d.busy);
     const note = this.shadowRoot.querySelector("[data-rmnote]");
-    if (note) note.textContent = other ? `Robotten bruger kortet "${other}", så ruten vises ikke.` : m.bad ? "Robottens kort kunne ikke lægges på plantegningen. Kun rummet vises." : m.map && m.map.path.seg.length ? (d.out ? "Ruten opdateres ca. hvert halve minut." : "Ruten er fra seneste tur.") : "";
+    if (note) note.textContent = other ? `Robotten bruger kortet "${other}", så ruten vises ikke.` : m.bad ? "Robottens kort kunne ikke lægges på plantegningen. Kun rummet vises." : m.map && m.map.path.length ? (d.out ? "Ruten opdateres ca. hvert halve minut." : "Ruten er fra seneste tur.") : "";
   }
 
   async _rmLoad(m, pic) {
@@ -6300,16 +6352,16 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     if (map) {
       const { path, fit: f } = map, col = dark ? "#8fc4ff" : "#1f68c4";
       const at = (px, py) => { const x = (px + 0.5) * RM_M, y = (py + 0.5) * RM_M; return [(f.c * x - f.s * y + f.tx) * K, (f.s * x + f.c * y + f.ty) * K]; };
-      // i bidder: én lang streg med 10.000 stykker er meget langsommere at tegne
       const streg = (q, width) => {
-        q.strokeStyle = col; q.lineWidth = width * K; q.lineCap = "round"; q.beginPath();
-        path.seg.forEach(([a, b, c, d], i) => {
-          if (i % 100 === 99) { q.stroke(); q.beginPath(); }
-          q.moveTo(...at(a, b)); q.lineTo(...at(c, d));
-        });
-        q.stroke();
+        q.strokeStyle = col; q.lineWidth = width * K; q.lineCap = q.lineJoin = "round";
+        for (const l of path) { q.beginPath(); for (const [x, y] of l) q.lineTo(...at(x, y)); q.stroke(); }
       };
-      const swept = layer((q) => { q.scale(0.25, 0.25); streg(q, 0.3); }, 0.25), line = layer((q) => streg(q, 0.017));
+      const swept = layer((q) => { q.scale(0.25, 0.25); streg(q, 0.3); }, 0.25), line = layer((q) => {
+        streg(q, 0.017);
+        if (!m.photo || dark) return; // på billedets mørke klinker skal stregen være lys for at kunne ses
+        q.globalCompositeOperation = "source-atop"; q.fillStyle = "#8fc4ff";
+        for (const [x0, y0, x1, y1] of m.plan.wet || []) q.fillRect(x0 * K, y0 * K, (x1 - x0) * K, (y1 - y0) * K);
+      });
       g.save();
       g.beginPath();
       for (const r of m.plan.rooms) { r.poly.forEach(([x, y], i) => (i ? g.lineTo(x * K, y * K) : g.moveTo(x * K, y * K))); g.closePath(); }
