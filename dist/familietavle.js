@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.86.0";
+const FT_VERSION = "1.87.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -2701,7 +2701,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const c = this._h3Cfg();
     if (!c || this._page !== "house3d") return [];
     const m = this._h3?.model?.meta;
-    return [...(m ? m.enheder.map((e) => e.id) : []), ...Object.values(c.people || {}), c.robot_room, ...this._h3Cars().map((x) => x.at), ...this._musicPlayers().map((p) => p.radio_entity), ...this._houseEntities()].filter(Boolean);
+    return [...(m ? m.enheder.map((e) => e.id) : []), ...Object.values(c.people || {}), c.robot_room, ...this._h3Cars().map((x) => x.at), ...(m?.lader ? [m.lader.id, ...m.lader.biler.map((x) => x?.id)] : []), ...this._musicPlayers().map((p) => p.radio_entity), ...this._houseEntities()].filter(Boolean);
   }
 
   // Bilerne i samme rækkefølge som i modellen. En bil uden egen placering kan følge en telefon: model3d.car_trackers.
@@ -2787,7 +2787,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
   _h3Tog(id) {
     const h = this._h3;
     if (!h || !this._h3CanTog(id)) return this._h3Pick(id);
-    const e = h.model.meta.enheder.find((x) => x.id === id), on = !this._h3Dev(e).on, w = { on };
+    const e = h.model.meta.enheder.find((x) => x.id === id), d = this._h3Dev(e), on = !(d.real ?? d.on), w = { on };
     h.want = { ...h.want, [id]: w };
     const undo = () => { if (h.want[id] === w) { delete h.want[id]; if (this._h3 === h) this._render(); } };
     setTimeout(undo, 6000);
@@ -2822,6 +2822,8 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     }
     if (d === "light" || d === "switch") {
       const w = this._h3?.want?.[e.id];
+      // Udendørs væglamper lyser først, når solen er gået ned, selv om deres kontakt er tændt hele dagen.
+      if (!na && e.id === this._h3?.model?.meta.vaeglamper?.id && (w ? w.on : s === "on") && this._st("sun.sun")?.state === "above_horizon") return { on: false, real: true, na, name: e.navn, text: "Tænder ved solnedgang" };
       if (w && !na && w.on !== (s === "on")) return { on: w.on, na, name: e.navn, text: w.on ? "Tændt" : "Slukket" };
       const b = s === "on" && st.attributes.brightness ? Math.max(1, Math.round((st.attributes.brightness / 255) * 100)) : null;
       return { on: s === "on", na, name: e.navn, text: na ? "Ikke tilgængelig" : s === "on" ? `Tændt${b ? ` · ${b} %` : ""}` : "Slukket" };
@@ -2857,27 +2859,61 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
 
   // Bilens position er ofte ukendt et øjeblik. Den bliver derfor stående, som den stod sidst, til den med sikkerhed er kørt.
   _h3CarStates() {
-    return this._h3Cars().map(({ c, i, id, at }) => {
-      const s = this._st(at)?.state, known = s && !["unknown", "unavailable"].includes(s), key = "ft_h3car:" + at;
+    const list = this._h3Cars().map(({ c, i, id, at }) => {
+      const s = this._h3At(at), known = s != null, key = "ft_h3car:" + at;
       let home = known ? s === "home" : null;
       try {
         if (known) localStorage.setItem(key, home ? "1" : "0");
         else home = localStorage.getItem(key) === "1";
       } catch (e) {}
       const soc = this._num(c.battery), ch = this._isCharging(c);
-      return { c, i, id, home: !!home, soc, charging: ch, name: c.name || "Bilen", text: [home ? (known ? "Hjemme" : "Hjemme, sidst set") : "Ude", soc != null ? `${soc} %` : "", ch ? "lader" : ""].filter(Boolean).join(" · ") };
+      return { c, i, id, home: !!home, soc, charging: ch, name: c.name || "Bilen", text: [home ? (known ? "Hjemme" : "Hjemme, sidst set") : s === "drive" ? "Kører" : "Ude", soc != null ? `${soc} %` : "", ch ? "lader" : ""].filter(Boolean).join(" · ") };
     });
+    const k = list.find((x) => x.i === this._h3Cable(list));
+    if (k && !k.charging) k.text += " · kabel i";
+    return list;
+  }
+
+  // Hvor er bilen? En bils egen sporing (device_tracker) er "unknown", mens den kører, for bilen melder kun sin position, når den er parkeret.
+  // null = intet svar, og så bliver bilen stående, hvor den sidst var.
+  _h3At(id) {
+    const s = this._st(id)?.state;
+    if (!s || s === "unavailable") return null;
+    return s === "unknown" ? (id.startsWith("device_tracker.") ? "drive" : null) : s;
+  }
+
+  // Hvilken bil sidder ladekablet i? Laderen siger, at der er en bil; bilernes egne data siger hvilken. -1 = ingen.
+  _h3Cable(cars) {
+    const L = this._h3?.model?.meta.lader;
+    if (!L) return -1;
+    const val = (id) => { const v = this._st(id)?.state; return !v || ["unknown", "unavailable"].includes(v) ? null : v; };
+    const box = val(L.id), home = cars.filter((k) => k.home);
+    if (box != null && !box.startsWith("connected")) return -1;
+    const has = home.find((k) => { const b = L.biler[k.i], v = b && val(b.id); return v != null && (b.til ? b.til.includes(v) : !b.fra.includes(v)); });
+    return has ? has.i : box != null && home.length === 1 ? home[0].i : -1;
+  }
+
+  // Pladserne i indkørslen: 0 = til højre ved laderen, 1 = til venstre. Bilen med kablet i holder til højre. En bil beholder sin plads, til den kører.
+  _h3Slots(cars, cable) {
+    let old = {};
+    try { old = JSON.parse(localStorage.getItem("ft_h3slots")) || {}; } catch (e) {}
+    const slot = {}, home = cars.filter((k) => k.home);
+    for (const k of home) if (old[k.i] === 0 || old[k.i] === 1) slot[k.i] = old[k.i];
+    if (cable >= 0) for (const k of home) slot[k.i] = k.i === cable ? 0 : 1;
+    for (const k of home) if (slot[k.i] == null) { const want = Math.min(k.i, 1); slot[k.i] = home.some((o) => o !== k && slot[o.i] === want) ? 1 - want : want; }
+    try { localStorage.setItem("ft_h3slots", JSON.stringify(slot)); } catch (e) {}
+    return slot;
   }
 
   // Er en bil kommet eller kørt inden for et kvarter, siden siden sidst var åben her, vises turen, når huset åbnes.
   _h3Moved() {
     const out = [];
     for (const { i, at } of this._h3Cars()) {
-      const st = this._st(at);
-      if (!st || ["unknown", "unavailable"].includes(st.state) || Date.now() - Date.parse(st.last_changed) > 15 * 60000) continue;
+      const st = this._st(at), now = this._h3At(at);
+      if (now == null || Date.now() - Date.parse(st.last_changed) > 15 * 60000) continue;
       let old = null;
       try { old = localStorage.getItem("ft_h3car:" + at); } catch (e) {}
-      if (old != null && (old === "1") !== (st.state === "home")) out[i] = old === "1";
+      if (old != null && (old === "1") !== (now === "home")) out[i] = old === "1";
     }
     return out.length ? out : null;
   }
@@ -2901,12 +2937,13 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     }
     this._h3People().filter((p) => p.home).forEach((p, i) => marks.push({ id: p.id, text: p.key, color: p.color, on: true, view: "ude", p: meta.personer, dx: i * 1.05 }));
     const biler = meta.biler || [meta.bil], cars = [];
-    for (const k of this._h3CarStates()) {
+    const states = this._h3CarStates(), cable = this._h3Cable(states), slots = this._h3Slots(states, cable);
+    for (const k of states) {
       if (!biler[k.i]) continue;
       cars[k.i] = h.before?.[k.i] ?? k.home;
-      if (k.home) marks.push({ id: k.id, type: "bil", color: "#1f8f63", on: k.charging, view: "ude", p: biler[k.i].maerke });
+      if (k.home) marks.push({ id: k.id, type: "bil", color: "#1f8f63", on: k.charging, view: "ude", p: biler[k.i].plads?.[slots[k.i]]?.maerke || biler[k.i].maerke });
     }
-    h.api.update({ el: sun.elevation ?? 30, az: sun.azimuth ?? 180, weather: this._st(this._config.weather)?.state || "", month: new Date().getMonth() + 1, on, color, level, marks, cars, robot, klipper, sel: h.sel });
+    h.api.update({ el: sun.elevation ?? 30, az: sun.azimuth ?? 180, weather: this._st(this._config.weather)?.state || "", month: new Date().getMonth() + 1, on, color, level, marks, cars, slots, cable, robot, klipper, sel: h.sel });
   }
 
   _h3Weather() {

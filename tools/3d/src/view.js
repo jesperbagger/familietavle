@@ -26,6 +26,15 @@ const coneTex = () => paint(96, 128, (g, w, h) => {
   g.putImageData(d, 0, 0);
 });
 const curtainTex = () => paint(128, 128, (g, w, h) => { for (let x = 4; x < w; x += 9) for (let y = 3 + (x % 7); y < h; y += 8) { const r = g.createRadialGradient(x, y, 0, x, y, 5); r.addColorStop(0, "rgba(255,255,255,1)"); r.addColorStop(0.3, "rgba(255,255,255,.35)"); r.addColorStop(1, "rgba(255,255,255,0)"); g.fillStyle = r; g.fillRect(x - 5, y - 5, 10, 10); } });
+// Skær fra et skjult lysbånd ned ad en flade: kraftigst øverst, blødt ud mod venstre (den frie ende).
+const washTex = () => paint(128, 128, (g, w, h) => {
+  const d = g.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const t = y / (h - 1), i = (y * w + x) * 4, f = Math.min(1, x / 24), e = f * f * (3 - 2 * f);
+    d.data[i] = d.data[i + 1] = d.data[i + 2] = 255; d.data[i + 3] = 255 * e * (0.6 * Math.exp(-8 * t) + 0.22 * Math.exp(-2 * t)) * Math.min(1, (1 - t) * 3);
+  }
+  g.putImageData(d, 0, 0);
+});
 const screenTex = () => paint(64, 36, (g, w, h) => { const r = g.createLinearGradient(0, 0, w, h); r.addColorStop(0, "#9fd0ff"); r.addColorStop(0.5, "#5d8fe0"); r.addColorStop(1, "#c59be8"); g.fillStyle = r; g.fillRect(0, 0, w, h); });
 
 /* ---- mærker ---- */
@@ -62,6 +71,7 @@ function quad([c, x, y], mat) {
   g.setAttribute("position", new THREE.Float32BufferAttribute(p, 3)); g.setAttribute("uv", new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2)); g.setIndex([0, 1, 2, 0, 2, 3]);
   const m = new THREE.Mesh(g, mat); m.renderOrder = 2; return m;
 }
+const WHITE = new THREE.Color("#ffffff");
 const adds = (map, color = "#ffd9a0") => new THREE.MeshBasicMaterial({ map, color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 
 export const parseHouse = readModel;
@@ -83,8 +93,8 @@ export function openHouse(box, opt) {
   cam.layers.enable(1); // lag 1: regn, sne og mærker
   const ctl = new OrbitControls(cam, canvas);
   ctl.maxPolarAngle = 1.47; ctl.screenSpacePanning = false; ctl.rotateSpeed = 0.8;
-  const tex = { glow: glowTex(), cone: coneTex(), curtain: curtainTex(), screen: screenTex() }, pins = {}, groups = {}, extra = {}, disp = [];
-  let S = { klipper: "", el: 30, az: 180, weather: "", month: 6, on: {}, color: {}, marks: [], cars: [], robot: null, sel: null };
+  const tex = { glow: glowTex(), cone: coneTex(), curtain: curtainTex(), wash: washTex(), screen: screenTex() }, pins = {}, groups = {}, extra = {}, disp = [];
+  let S = { klipper: "", slots: {}, cable: -1, el: 30, az: 180, weather: "", month: 6, on: {}, color: {}, marks: [], cars: [], robot: null, sel: null };
   let view = null, dead = false, dirty = true, raf = 0, prev = 0, clock = 0, sky = null, wx = null, near = [], wxView = "", robotAt = null, shadowKey = "", token = 0, W = 1, H = 1;
 
   /* ---- visninger ---- */
@@ -101,6 +111,10 @@ export function openHouse(box, opt) {
     for (const l of meta.lamper.filter((l) => l.view === v)) {
       if (l.p) { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glow, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false })); s.position.set(...l.p); s.scale.setScalar(l.r); put(s, l.id, { tint: 1, k: 1 }); }
       if (l.baand) put(quad(l.baand, adds(tex.curtain)), l.id, { tint: 1, k: 1 });
+      const wall = (q, m, k) => { const o = put(quad(q, m), l.id, { farve: l.farve, ...k }); if (l.gruppe && groups[l.gruppe]) groups[l.gruppe].add(o); }; // skjules sammen med væggen, det sidder på
+      for (const q of l.vask || []) wall(q, adds(tex.wash), { tint: 1, k: 1 });
+      for (const q of l.streg || []) wall(q, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, fog: false }), { tint: 1, k: 1, hvid: 0.7 });
+      for (const [c, x, z, k] of l.puljer || []) put(quad([c, [x, 0, 0], [0, 0, z]], adds(tex.glow)), l.id, { tint: 1, k, dark: 0.6, farve: l.farve });
       if (l.gulv) put(quad([[l.gulv[0], 0.03, l.gulv[1]], [l.gulv[2], 0, 0], [0, 0, l.gulv[2]]], adds(tex.glow)), l.id, { tint: 1, k: 0.45, dark: 1 });
     }
     if (v !== "ude") return;
@@ -141,7 +155,7 @@ export function openHouse(box, opt) {
     }
     const l = c.l || 4.5, b = blob(l * 1.22, 2.7, cut); b.visible = false; g.add(b);
     const lys = [-0.66, 0.66].map((z) => { const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex.glow, color: "#fff3d6", blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false })); s.position.set(-l / 2 - 0.06, 0.68, z); s.scale.setScalar(1.1); s.layers.set(1); s.userData.lys = 1; s.visible = false; g.add(s); return s; });
-    drives[i] = { c, g, b, lys, l, s: 0, to: 0, t: 1, from: 0 }; pose(drives[i]);
+    c = { ...c }; drives[i] = { c, g, b, lys, l, s: 0, to: 0, t: 1, from: 0 }; pose(drives[i]);
   }
   const high2 = (x) => { let i = 0; while (i < KX.length - 2 && x > KX[i + 1][0]) i++; const [a, b] = KX[i], [c, d] = KX[i + 1]; return b + (d - b) * clamp((x - a) / (c - a), 0, 1); };
   function pose(D) { // s = meter kørt væk fra pladsen
@@ -153,6 +167,12 @@ export function openHouse(box, opt) {
     for (const w of c.hjul || []) groups[w.gruppe].rotation.z = s / w.r;
   }
   function park(D, home) { Object.assign(D, { s: 0, to: home ? 0 : 1, t: 1 }); pose(D); D.g.visible = home; D.b.visible = false; for (const l of D.lys) l.visible = false; lane(D.g, 0, true); D.b.layers.set(1); shade(); }
+  function cable() { // kablet sidder i bilen, når den holder stille på pladsen; ellers hænger det på væggen
+    const L = meta.lader; if (!L || !groups.ude) return; let used = false;
+    const show = (n, on) => { const g = groups[n]; if (g && g.visible !== on) { g.visible = on; shade(); } };
+    L.biler.forEach((b, i) => { const D = drives[i], on = S.cable === i && !!D && D.t >= 1 && D.g.visible; used ||= on; if (b?.gruppe) show(b.gruppe, on); });
+    show(L.gruppe, !used);
+  }
   const gone = (D) => D.c.p[0] + D.l / 2 - EDGE + FADE; // så langt skal den køre for at være helt ude over kanten
   function drive(D, home) {
     const L = gone(D); if (D.t >= 1) D.s = home ? L : 0;
@@ -165,7 +185,7 @@ export function openHouse(box, opt) {
       if (D.t >= 1) continue;
       D.t = Math.min(1, D.t + dt / D.sec); const t = D.t;
       D.s = D.from + (D.to - D.from) * (D.to ? t * t * (1.6 - 0.6 * t) : 1 - (1 - t) ** 2 * (1 + 0.6 * t)); // ud: tager fart på. Ind: bremser blødt op
-      pose(D); on = true; if (D.t >= 1) park(D, !D.to);
+      pose(D); on = true; if (D.t >= 1) { park(D, !D.to); cable(); }
     }
     return on;
   }
@@ -266,13 +286,15 @@ export function openHouse(box, opt) {
     for (const x of extra[view] || []) {
       const on = !!S.on[x.id]; x.o.visible = on; if (!on) continue;
       if (x.k) { const f = x.k * (x.dark ? 1 - x.dark * 0.9 * sky.day : 1); x.o.material.opacity = f * (x.tint ? 0.55 + 0.45 * (S.level?.[x.id] ?? 1) : 1); x.o.material.transparent = true; }
-      if (x.tint) x.o.material.color.set(S.color[x.id] || "#ffd9a0");
+      if (x.tint) x.o.material.color.set(S.color[x.id] || x.farve || "#ffd9a0"); if (x.hvid) x.o.material.color.lerp(WHITE, x.hvid);
     }
     if (groups.ude) drives.forEach((D, i) => {
+      const spot = S.slots?.[i], P = spot != null && D.c.plads?.[spot]; // bilen med kablet i holder ved laderen
+      if (P && D.spot !== spot) { D.spot = spot; Object.assign(D.c, P); pose(D); shade(); }
       const home = !!S.cars[i], was = D.t < 1 ? !D.to : D.g.visible; if (!force && home === was) return;
       if (force || view !== "ude" || canvas.style.visibility) park(D, home); else drive(D, home);
     });
-    mower(force); robot(force); marks(); weather(inside); dirty = true;
+    cable(); mower(force); robot(force); marks(); weather(inside); dirty = true;
   }
   const shade = () => { renderer.shadowMap.needsUpdate = true; dirty = true; };
 
