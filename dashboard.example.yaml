@@ -46,6 +46,7 @@ views:
           map: Stueetage
           room: sensor.stovsuger_nuvaerende_rum
           battery: sensor.stovsuger_batteri
+          # picture: media-source://media_source/local/plantegning.webp   # valgfri: etagen set oppefra, se README
           plan:               # meter
             size: [6, 4]
             floor: [0.1, 0.1, 5.9, 3.9]

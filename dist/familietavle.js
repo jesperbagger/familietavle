@@ -305,7 +305,7 @@ const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
    rute og robot kan læses ud igen: 1 kortfelt = 5 cm = 4 billedpunkter. Kortets hjørne flytter sig, når robotten opdager
    nyt gulv, og derfor findes placeringen på ny for hvert billede ved at lægge rummene oven på plantegningens rum. */
 const RM_ROOM = "f0b27a 85c1e9 d98880 3498db cd6155 f39c12 58d68d f5b041 fcd451 48c9b0 5499c7 85c1e9 f5b041 52be80 48c9b0 a569bd f0b27a 85c1e9 d98880 3498db cd6155 f39c12 58d68d f5b041 fcd451 48c9b0 5499c7 85c1e9 f5b041 52be80 48c9b0".split(" ").map((x) => parseInt(x, 16));
-const RM_PATH = 0x93c2ee, RM_PX = 4, RM_M = 0.05 / RM_PX;
+const RM_PATH = 0x93c2ee, RM_PX = 4, RM_M = 0.05 / RM_PX, RM_K = 150; // RM_K = billedpunkter pr. meter på tavlens lærred
 
 function rmInside(poly, x, y) {
   let c = false;
@@ -333,7 +333,7 @@ function rmRead(d, w, h, rooms) {
     for (let y = Math.max(0, Math.round(robot.y) - 20); y < Math.min(h, robot.y + 20); y++) for (let x = Math.max(0, Math.round(robot.x) - 20); x < Math.min(w, robot.x + 20); x++) if (at(x, y) === 0x7f7f7f) { sx += x + 0.5; sy += y + 0.5; n++; }
     if (n > 4) robot.a = Math.atan2(sy / n - robot.y, sx / n - robot.x);
   }
-  return { cells, path, robot };
+  return { cells, path: rmThin(path, w, h), robot };
 }
 
 // Finder drejning og flytning, så robottens rum rammer plantegningens. Giver [cos, sin, tx, ty, andel der passer].
@@ -381,6 +381,38 @@ function rmFit(cells, plan) {
   return { a, c, s, tx: tx - c * cx + s * cy, ty: ty - s * cx - c * cy, q };
 }
 
+// Ruten på kortet er 5 cm bred, og hvor robotten kører tæt eller på kryds og tværs, flyder den sammen. Her slibes den ned til midten
+// (Zhang-Suen) og samles til linjestykker [x0, y0, x1, y1], så hver tur kan ses for sig.
+function rmThin(path, w, h) {
+  const b = new Uint8Array(w * h);
+  let on = [];
+  for (let i = 0; i < path.length; i += 2) { const x = path[i], y = path[i + 1]; if (x > 0 && y > 0 && x < w - 1 && y < h - 1) { b[y * w + x] = 1; on.push(y * w + x); } }
+  const N = [-w, -w + 1, 1, w + 1, w, w - 1, -1, -w - 1];
+  for (let go = true, k = 0; go && k < 12; k++) {
+    go = false;
+    for (const s of [0, 1]) {
+      const off = on.filter((i) => {
+        let n = 0, t = 0;
+        for (let j = 0; j < 8; j++) { const v = b[i + N[j]]; n += v; if (!v && b[i + N[(j + 1) & 7]]) t++; }
+        if (t !== 1 || n < 2 || n > 6) return false;
+        const u = b[i - w], e = b[i + 1], d = b[i + w], l = b[i - 1];
+        return s ? !(u && e && l) && !(u && d && l) : !(u && e && d) && !(e && d && l);
+      });
+      for (const i of off) b[i] = 0;
+      if (off.length) { go = true; on = on.filter((i) => b[i]); }
+    }
+  }
+  const seg = [];
+  for (const i of on) {
+    const x = i % w, y = (i - x) / w;
+    if (!b[i - 1] && b[i + 1]) { let k = i + 1; while (b[k + 1]) k++; seg.push([x, y, x + k - i, y]); }
+    if (!b[i - w] && b[i + w]) { let k = i + w; while (b[k + w]) k += w; seg.push([x, y, x, y + (k - i) / w]); }
+    if (b[i + w + 1] && !b[i + 1] && !b[i + w]) seg.push([x, y, x + 1, y + 1]);
+    if (b[i + w - 1] && !b[i - 1] && !b[i + w]) seg.push([x, y, x - 1, y + 1]);
+  }
+  return { seg };
+}
+
 function rmPlanSvg(plan, big) {
   const [W, L] = plan.size, n = (v) => +(+v).toFixed(3), P = (p) => p.map((q) => q.map(n).join(",")).join(" "), rad = (a) => (a * Math.PI) / 180;
   const rect = (cls, [x0, y0, x1, y1]) => `<rect class="${cls}" x="${n(x0)}" y="${n(y0)}" width="${n(x1 - x0)}" height="${n(y1 - y0)}"/>`;
@@ -388,9 +420,9 @@ function rmPlanSvg(plan, big) {
   const door = ([x, y, r, a, b]) => { const p = (d) => `${n(x + r * Math.cos(rad(d)))} ${n(y + r * Math.sin(rad(d)))}`; return `<path class="rmdoor" d="M${n(x)} ${n(y)}L${p(b)}A${r} ${r} 0 0 ${b > a ? 0 : 1} ${p(a)}"/>`; };
   return `<div class="rmin" style="--b:${n((W / L) * 100)}%;--h:${n((L / W) * 100)}%"><svg class="rmbase" viewBox="0 0 ${W} ${L}" aria-hidden="true">
     ${plan.floor ? rect("rmfloor", plan.floor) : ""}${plan.rooms.map((r) => `<polygon class="rmfloor" points="${P(r.poly)}"/>`).join("")}${(plan.wet || []).map((r) => rect("rmwet", r)).join("")}
-    ${(plan.items || []).map(item).join("")}
-    ${(plan.doors || []).map(door).join("")}${(plan.walls || []).map((r) => rect("rmwall", r)).join("")}${(plan.windows || []).map((r) => rect("rmwin", r)).join("")}</svg>
-    <canvas class="rmroute" width="${Math.round(W * 100)}" height="${Math.round(L * 100)}" aria-hidden="true"></canvas>
+    ${(plan.items || []).map(item).join("")}</svg>
+    <canvas class="rmroute" width="${Math.round(W * RM_K)}" height="${Math.round(L * RM_K)}" aria-hidden="true"></canvas>
+    <svg class="rmbase" viewBox="0 0 ${W} ${L}" aria-hidden="true">${(plan.doors || []).map(door).join("")}<path class="rmwall" d="${(plan.walls || []).map(([x0, y0, x1, y1]) => `M${n(x0)} ${n(y0)}H${n(x1)}V${n(y1)}H${n(x0)}Z`).join("")}"/>${(plan.windows || []).map((r) => rect("rmwin", r)).join("")}</svg>
     <svg class="rmtop" viewBox="0 0 ${W} ${L}" role="group" aria-label="Plantegning">
     ${plan.rooms.map((r, i) => `<polygon class="rmroom" data-rmroom="${i}" points="${P(r.poly)}" tabindex="0" role="button" aria-pressed="false" aria-label="${esc(r.label || r.name)}"/>`).join("")}
     ${plan.rooms.map((r, i) => `<text class="rmname" data-rmname="${i}" x="${n(r.at[0])}" y="${n(r.at[1])}" font-size="${big ? 0.33 : 0.25}">${esc(r.label || r.name)}</text>`).join("")}
@@ -6197,7 +6229,9 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     const img = this._st(c.image), pic = img && img.state !== "unavailable" && img.attributes.entity_picture, key = pic ? img.state + "|" + pic : "";
     if (key && key !== m.key) { m.key = key; this._rmLoad(m, pic); }
     const dark = this._dark();
-    if (m.map && !other) { if (m.drawn !== m.map || m.dark !== dark || m.out !== !!d.out) this._rmDraw(m, dark, !!d.out); } else if (m.drawn) this._rmWipe(m);
+    if (c.picture && m.file !== c.picture) this._rmPhoto(m, c.picture);
+    const map = other ? null : m.map, out = !!d.out;
+    if (m.drawn !== map || m.dark !== dark || m.out !== out || m.shown !== m.photo) this._rmDraw(m, map, dark, out);
     // robotten: fra kortet, når det kan læses, ellers midt i det rum, den melder
     const bot = m.el.querySelector(".rmbot"), f = m.map && m.map.fit;
     let p = null;
@@ -6208,7 +6242,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     if (p) bot.style.transform = `translate(${p[0].toFixed(3)}px, ${p[1].toFixed(3)}px) rotate(${p[2].toFixed(1)}deg)`;
     bot.classList.toggle("run", d.busy);
     const note = this.shadowRoot.querySelector("[data-rmnote]");
-    if (note) note.textContent = other ? `Robotten bruger kortet "${other}", så ruten vises ikke.` : m.bad ? "Robottens kort kunne ikke lægges på plantegningen. Kun rummet vises." : m.map && m.map.path.length ? (d.out ? "Ruten opdateres ca. hvert halve minut." : "Ruten er fra seneste tur.") : "";
+    if (note) note.textContent = other ? `Robotten bruger kortet "${other}", så ruten vises ikke.` : m.bad ? "Robottens kort kunne ikke lægges på plantegningen. Kun rummet vises." : m.map && m.map.path.seg.length ? (d.out ? "Ruten opdateres ca. hvert halve minut." : "Ruten er fra seneste tur.") : "";
   }
 
   async _rmLoad(m, pic) {
@@ -6235,44 +6269,60 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     if (this._page === "robot" && m.el.isConnected) this._rmSync();
   }
 
-  _rmWipe(m) {
-    const cv = m.el.querySelector("canvas");
-    cv.getContext("2d").clearRect(0, 0, cv.width, cv.height);
-    m.drawn = null;
+  // Valgfrit billede af etagen set lige oppefra, lagt i Medier. Øverste halvdel er hele etagen, nederste halvdel kun møblerne.
+  async _rmPhoto(m, file) {
+    m.file = file;
+    try {
+      const url = file.startsWith("media-source:") ? (await this._hass.callWS({ type: "media_source/resolve_media", media_content_id: file })).url : file, im = new Image();
+      im.src = this._hass.hassUrl ? this._hass.hassUrl(url) : url;
+      await im.decode();
+      if (this._rm !== m || m.file !== file) return;
+      m.photo = im;
+      m.el.classList.add("photo");
+    } catch (e) {
+      console.warn("Familietavle: billedet af plantegningen", e); // den tegnede plantegning bliver stående
+    }
+    if (this._page === "robot" && m.el.isConnected) this._rmSync();
   }
 
-  // Ruten tegnes to gange: bredt og svagt, hvor robotten har gjort rent (ca. 30 cm), og smalt, hvor den har kørt.
-  _rmDraw(m, dark, out) {
-    this._rmWipe(m);
-    const cv = m.el.querySelector("canvas"), g = cv.getContext("2d"), { path, fit: f } = m.map, K = 100;
-    const layer = (r) => {
-      const l = document.createElement("canvas");
-      l.width = cv.width; l.height = cv.height;
-      const q = l.getContext("2d");
-      q.fillStyle = dark ? "#8fc4ff" : "#1f68c4";
-      q.beginPath();
-      for (let i = 0; i < path.length; i += 2) {
-        if (r > 3 && (path[i] + path[i + 1]) % 3) continue;
-        const x = (path[i] + 0.5) * RM_M, y = (path[i + 1] + 0.5) * RM_M, X = (f.c * x - f.s * y + f.tx) * K, Y = (f.s * x + f.c * y + f.ty) * K;
-        q.moveTo(X + r, Y);
-        q.arc(X, Y, r, 0, 6.3);
-      }
-      q.fill();
-      return l;
-    };
-    g.save();
-    g.beginPath();
-    for (const r of m.plan.rooms) { r.poly.forEach(([x, y], i) => (i ? g.lineTo(x * K, y * K) : g.moveTo(x * K, y * K))); g.closePath(); }
-    for (const [x, y, rr, a] of m.plan.doors || []) { const e = (a * Math.PI) / 180, X = x + rr * Math.cos(e), Y = y + rr * Math.sin(e); g.rect(Math.min(x, X) * K - 12, Math.min(y, Y) * K - 12, Math.abs(X - x) * K + 24, Math.abs(Y - y) * K + 24); }
-    g.clip();
-    g.globalAlpha = dark ? 0.2 : 0.16;
-    g.drawImage(layer(15), 0, 0);
-    g.globalAlpha = (dark ? 0.75 : 0.6) * (out ? 1 : 0.55); // seneste tur er svagere end den, der er i gang
-    g.drawImage(layer(1.2), 0, 0);
-    g.restore();
-    m.drawn = m.map;
-    m.dark = dark;
-    m.out = out;
+  // Lagene nedefra: gulvet, det rengjorte (ca. 30 cm bredt), ruten og til sidst møblerne, så robotten kører under bord og sofa.
+  _rmDraw(m, map, dark, out) {
+    const cv = m.el.querySelector("canvas"), g = cv.getContext("2d"), K = RM_K, w = cv.width, h = cv.height;
+    const layer = (fn, z = 1) => { const l = document.createElement("canvas"); l.width = Math.ceil(w * z); l.height = Math.ceil(h * z); fn(l.getContext("2d")); return l; };
+    const photo = (top) => layer((q) => {
+      const im = m.photo, H = im.naturalHeight / 2;
+      q.drawImage(im, 0, top ? 0 : H, im.naturalWidth, H, 0, 0, w, h);
+      if (dark) { q.globalCompositeOperation = "source-atop"; q.fillStyle = "rgba(13,20,34,.56)"; q.fillRect(0, 0, w, h); }
+    });
+    g.clearRect(0, 0, w, h);
+    if (m.photo && (!m.base || m.base.photo !== m.photo || m.base.dark !== dark)) m.base = { photo: m.photo, dark, all: photo(true), top: photo(false) }; // pakkes kun ud én gang
+    if (m.photo) g.drawImage(m.base.all, 0, 0);
+    if (map) {
+      const { path, fit: f } = map, col = dark ? "#8fc4ff" : "#1f68c4";
+      const at = (px, py) => { const x = (px + 0.5) * RM_M, y = (py + 0.5) * RM_M; return [(f.c * x - f.s * y + f.tx) * K, (f.s * x + f.c * y + f.ty) * K]; };
+      // i bidder: én lang streg med 10.000 stykker er meget langsommere at tegne
+      const streg = (q, width) => {
+        q.strokeStyle = col; q.lineWidth = width * K; q.lineCap = "round"; q.beginPath();
+        path.seg.forEach(([a, b, c, d], i) => {
+          if (i % 100 === 99) { q.stroke(); q.beginPath(); }
+          q.moveTo(...at(a, b)); q.lineTo(...at(c, d));
+        });
+        q.stroke();
+      };
+      const swept = layer((q) => { q.scale(0.25, 0.25); streg(q, 0.3); }, 0.25), line = layer((q) => streg(q, 0.017));
+      g.save();
+      g.beginPath();
+      for (const r of m.plan.rooms) { r.poly.forEach(([x, y], i) => (i ? g.lineTo(x * K, y * K) : g.moveTo(x * K, y * K))); g.closePath(); }
+      for (const [x, y, rr, a] of m.plan.doors || []) { const e = (a * Math.PI) / 180, X = x + rr * Math.cos(e), Y = y + rr * Math.sin(e), t = 0.12 * K; g.rect(Math.min(x, X) * K - t, Math.min(y, Y) * K - t, Math.abs(X - x) * K + 2 * t, Math.abs(Y - y) * K + 2 * t); }
+      g.clip();
+      g.globalAlpha = dark ? 0.2 : 0.18;
+      g.drawImage(swept, 0, 0, swept.width * 4, swept.height * 4); // kun flade, så en kvart opløsning er nok
+      g.globalAlpha = (dark ? 0.8 : 0.75) * (out ? 1 : 0.7); // seneste tur er svagere end den, der er i gang
+      g.drawImage(line, 0, 0);
+      g.restore();
+    }
+    if (m.photo) g.drawImage(m.base.top, 0, 0);
+    Object.assign(m, { drawn: map, shown: m.photo, dark, out });
   }
 
   // v1.49: robotstøvsugerens felter står side om side; plæneklipperen (lawn_mower) placeres til sidst, dvs. til højre.
@@ -8925,7 +8975,7 @@ main.robotmain { display:grid; grid-template-columns:minmax(0,1fr) minmax(320px,
 .wrap.dark .rmplan { --rf:#2a3037; --rw:#27343c; --wl:#aeb8c2; --mo:#39414a; --mk:#56606b; --md:#12161a; }
 .rmin { position:absolute; inset:0; } .turn .rmin { inset:auto; left:50%; top:50%; width:var(--b); height:var(--h); transform:translate(-50%,-50%) rotate(-90deg); }
 .rmin > * { position:absolute; inset:0; width:100%; height:100%; display:block; }
-.rmbase, .rmroute { pointer-events:none; }
+.rmbase, .rmroute { pointer-events:none; } .rmplan.photo .rmbase:first-child { visibility:hidden; } .rmplan.photo .rmroom.on { fill-opacity:.16; } .rmplan.photo .rmdoor { stroke:var(--wl); stroke-opacity:.45; }
 .rmfloor { fill:var(--rf); } .rmwet { fill:var(--rw); } .rmwall { fill:var(--wl); } .rmwin { fill:var(--card, #fff); stroke:var(--wl); stroke-width:.035; }
 .rmdoor { fill:none; stroke:var(--mk); stroke-width:.03; }
 .rmbase [class^="m-"] { fill:var(--mo); stroke:var(--mk); stroke-width:.025; }
