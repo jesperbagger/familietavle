@@ -3,6 +3,9 @@
 kiosk_mode:               # kræver kiosk-mode (NemesisRE), kan udelades
   hide_header: true
   hide_sidebar: true
+  mobile_settings:        # telefon: lad menuen være, så knappen på siden Mere kan åbne den
+    hide_header: true
+    hide_sidebar: false
 views:
   - title: Forside
     path: forside
