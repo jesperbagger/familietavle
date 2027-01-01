@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.87.0";
+const FT_VERSION = "1.88.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -551,7 +551,9 @@ class Familietavle extends HTMLElement {
   }
 
   disconnectedCallback() {
-    this._h3Close();
+    clearTimeout(this._h3Tm);
+    this._h3Sig = null;
+    this._h3Close(true);
     this._kbHide();
     this._mWatchOff();
     clearTimeout(this._lyT);
@@ -2710,47 +2712,165 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     return this._cars().map((c, i) => ({ c, i, id: i ? "car" + i : "car", at: at[i] || c.tracker })).filter((x) => x.at);
   }
 
-  async _h3Start(slot) {
+  // Huset lægges klar på forhånd, så siden kan vises med det samme: på vægskærmen kort efter start, på telefonen når Hjemmet
+  // eller "Mere" åbnes (her ligger knappen). Når siden lukkes, bliver huset stående; på telefonen højst fem minutter.
+  _h3Soon() {
+    if (!this._h3Cfg()) return;
+    const fon = this._fon(), near = this._page === "house" || (fon && !!this._fmOpen), sig = (this._page || "") + near;
+    if (sig === this._h3Sig) return;
+    this._h3Sig = sig;
+    clearTimeout(this._h3Tm);
+    if (this._h3 || this._h3Park || this._page === "house3d" || (fon && !near) || navigator.connection?.saveData) return;
+    this._h3Tm = setTimeout(() => (window.requestIdleCallback || setTimeout)(() => {
+      if (this.isConnected && !document.hidden && !this._h3 && !this._h3Park) this._h3Keep(this._h3New());
+    }), near ? 400 : 15000);
+  }
+
+  _h3Keep(h) {
+    this._h3Park = h;
+    clearTimeout(this._h3Kt);
+    if (this._fon()) this._h3Kt = setTimeout(() => this._h3Drop(), 300000);
+  }
+
+  _h3Drop() {
+    clearTimeout(this._h3Kt);
+    const h = this._h3Park;
+    this._h3Park = null;
+    if (h) this._h3Kill(h);
+  }
+
+  _h3Kill(h) {
+    h.dead = true;
+    if (h.api) h.api.destroy();
+    h.el.remove();
+  }
+
+  // Viser og husmodel. Modellen gemmes i browseren, så den kun hentes, når filen er ny.
+  _h3Load() {
+    const file = this._h3Cfg().file;
+    if (this._h3Src?.file === file) return this._h3Src.p;
+    const src = (this._h3Src = { file });
+    const lib = import(`./familietavle-3d.js?v=${FT_VERSION}`), old = this._h3Db("get", file);
+    lib.catch(() => {});
+    src.p = (async () => {
+      const kept = await old;
+      if (kept?.buf) {
+        const m = await lib;
+        const model = await m.parseHouse(kept.buf).catch(() => null);
+        if (model) {
+          this._h3Fresh(src, m, kept).catch((e) => console.warn("Familietavle 3D:", e));
+          return { m, model };
+        }
+      }
+      const r = await this._h3Get(file), tag = this._h3Tag(r), [m, buf] = await Promise.all([lib, r.arrayBuffer()]);
+      const model = await m.parseHouse(buf);
+      if (tag) this._h3Db("put", file, { buf, tag });
+      return { m, model };
+    })();
+    src.p.catch(() => { if (this._h3Src === src) this._h3Src = null; });
+    return src.p;
+  }
+
+  async _h3Get(file) {
+    let url;
+    try {
+      url = (await this._hass.callWS({ type: "media_source/resolve_media", media_content_id: file })).url;
+    } catch (e) {
+      throw new Error(`Home Assistant kender ikke filen: ${e && e.message ? e.message : e}`);
+    }
+    const r = await fetch(url);
+    if (!r.ok) throw Object.assign(new Error(r.status === 404 ? "Filen med husmodellen findes ikke i Medier." : `Filen med husmodellen kunne ikke hentes (${r.status}).`), { status: r.status });
+    return r;
+  }
+
+  _h3Tag(r) {
+    const h = r.headers, d = h.get("etag") || h.get("last-modified");
+    return d ? d + "|" + h.get("content-length") : "";
+  }
+
+  // Den gemte model vises straks. Er der lagt en ny fil i Medier, hentes den bagefter og skiftes ind.
+  async _h3Fresh(src, m, kept) {
+    let r;
+    try { r = await this._h3Get(src.file); } catch (e) { if (e.status === 404) this._h3Db("delete", src.file); throw e; }
+    const tag = this._h3Tag(r);
+    if (tag && tag === kept.tag) return void r.body?.cancel().catch(() => {});
+    const buf = await r.arrayBuffer(), model = await m.parseHouse(buf);
+    await (tag ? this._h3Db("put", src.file, { buf, tag }) : this._h3Db("delete", src.file));
+    if (this._h3Src !== src) return;
+    this._h3Src = { file: src.file, p: Promise.resolve({ m, model }) };
+    this._h3Drop();
+    if (!this._h3) { this._h3Sig = null; this._h3Soon(); } else if (!this._mDrag) { this._h3Close(true); this._render(); }
+  }
+
+  // Lille lager i browseren. Findes det ikke (privat vindue, fyldt disk), hentes filen bare hver gang.
+  _h3Db(op, key, val) {
+    return new Promise((done) => {
+      try {
+        const q = indexedDB.open("familietavle-3d", 1);
+        q.onupgradeneeded = () => q.result.createObjectStore("model");
+        q.onerror = q.onblocked = () => done(null);
+        q.onsuccess = () => {
+          const db = q.result;
+          try {
+            const t = db.transaction("model", op === "get" ? "readonly" : "readwrite"), o = t.objectStore("model");
+            if (op === "put") o.clear(); // kun én model ad gangen
+            const a = op === "put" ? o.put(val, key) : o[op](key);
+            t.oncomplete = () => { db.close(); done(op === "get" ? a.result : true); };
+            t.onerror = t.onabort = () => { db.close(); done(null); };
+          } catch (e) { db.close(); done(null); }
+        };
+      } catch (e) { done(null); }
+    });
+  }
+
+  _h3New() {
     const el = document.createElement("div");
     el.style.cssText = "position:absolute;inset:0;overflow:hidden;border-radius:inherit";
-    const h = (this._h3 = { el, view: "ude", sel: null, api: null, model: null, err: "", busy: true });
-    slot.appendChild(el);
+    const h = { el, view: "ude", sel: null, api: null, model: null, err: "", busy: true };
+    this._h3Build(h);
+    return h;
+  }
+
+  async _h3Build(h) {
     try {
-      const m = await import(`./familietavle-3d.js?v=${FT_VERSION}`);
-      if (this._h3 !== h) return;
-      const file = this._h3Cfg().file;
-      if (!this._h3Model || this._h3Model.file !== file) {
-        let url;
-        try {
-          url = (await this._hass.callWS({ type: "media_source/resolve_media", media_content_id: file })).url;
-        } catch (e) {
-          throw new Error(`Home Assistant kender ikke filen: ${e && e.message ? e.message : e}`);
-        }
-        const r = await fetch(url);
-        if (!r.ok) throw new Error(r.status === 404 ? "Filen med husmodellen findes ikke i Medier." : `Filen med husmodellen kunne ikke hentes (${r.status}).`);
-        this._h3Model = { file, model: await m.parseHouse(await r.arrayBuffer()) };
-      }
-      if (this._h3 !== h) return;
-      h.model = this._h3Model.model;
-      h.before = this._h3Mv;
-      h.api = m.openHouse(el, {
-        model: h.model,
+      const { m, model } = await this._h3Load();
+      if (h.dead) return;
+      h.model = model;
+      h.api = m.openHouse(h.el, {
+        model,
         quality: this._h3Cfg().quality || (navigator.hardwareConcurrency > 4 ? "hoej" : "mellem"),
         paused: () => !!this._svEl,
         onDrag: (on) => { this._mDrag = on; if (on) this._armReturn(); },
         onPick: (id) => (this._h3CanTog(id) ? this._h3Tog(id) : this._h3Pick(id)),
-        onFail: (t) => { if (this._h3 === h) this._h3Fail(t); },
+        onFail: (t) => { if (this._h3 === h) this._h3Fail(t); else if (this._h3Park === h) this._h3Drop(); },
       });
-      this._h3Sync();
+      if (this._h3 === h) this._h3Sync();
       await h.api.setView(h.view);
-      if (this._h3 !== h) return;
+      if (h.dead) return;
       h.busy = false;
+      if (this._h3 !== h) return h.api.warm();
       this._render();
-      setTimeout(() => { if (this._h3 === h && h.before) { h.before = null; this._h3Sync(); } }, 1200);
+      this._h3Shown(h);
     } catch (e) {
       console.warn("Familietavle 3D:", e);
       if (this._h3 === h) this._h3Fail(e && e.message ? e.message : String(e));
+      else if (this._h3Park === h) this._h3Drop();
     }
+  }
+
+  // Tag det hus, der står klar, eller begynd på et nyt.
+  _h3Take() {
+    clearTimeout(this._h3Tm);
+    clearTimeout(this._h3Kt);
+    const before = this._h3Moved(), h = this._h3Park || this._h3New(); // læses, før bilernes nye tilstand gemmes
+    this._h3Park = null;
+    this._h3 = h;
+    Object.assign(h, { view: "ude", sel: null, want: {}, before, back: true });
+    if (!h.busy) this._h3Shown(h);
+  }
+
+  _h3Shown(h) {
+    setTimeout(() => { if (this._h3 === h && h.before) { h.before = null; this._h3Sync(); } }, 1200);
   }
 
   _h3Fail(text) {
@@ -2761,12 +2881,17 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     if (this._page === "house3d") this._render();
   }
 
-  _h3Close() {
+  _h3Close(all) {
     const h = this._h3;
+    if (all) this._h3Drop();
     if (!h) return;
     this._h3 = null;
-    if (h.api) { h.api.destroy(); this._mDrag = false; }
+    if (h.api) this._mDrag = false;
+    if (all || h.err) return this._h3Kill(h);
     h.el.remove();
+    h.view = "ude";
+    if (h.api) { h.api.rest(); h.api.setView("ude"); }
+    this._h3Keep(h);
   }
 
   _h3Pick(id) {
@@ -2982,11 +3107,11 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
 
   _render3d() {
     this._hActions = [];
-    if (!this._h3) this._h3Mv = this._h3Moved(); // skal læses, før bilernes nye tilstand gemmes
+    if (!this._h3) this._h3Take();
     const h = this._h3, names = h?.model?.meta.navne || { ude: "Udefra", f0: "Stueetage", f1: "1. sal" };
     const view = h ? h.view : "ude", ready = h && h.api && h.model;
     const seg = `<div class="h3seg" role="group" aria-label="Visning">${Object.entries(names).map(([k, n]) => `<button data-h3view="${k}" aria-pressed="${k === view}" class="${k === view ? "on" : ""}">${esc(n)}</button>`).join("")}</div>`;
-    const over = h && h.err ? `<div class="h3msg"><b>Huset kan ikke vises</b><span>${esc(h.err)}</span><button class="hbtn go" data-h3retry>Prøv igen</button></div>` : !h || h.busy ? `<div class="h3msg"><span>Henter huset …</span></div>` : "";
+    const over = h && h.err ? `<div class="h3msg"><b>Huset kan ikke vises</b><span>${esc(h.err)}</span><button class="hbtn go" data-h3retry>Prøv igen</button></div>` : !h || h.busy ? `<div class="h3msg h3wait"><span>Henter huset …</span></div>` : "";
     const ICON = { lyd: "mdi:speaker", tv: "mdi:television", lys: "mdi:lightbulb-outline", maskine: "mdi:washing-machine", robot: "mdi:robot-vacuum", klipper: "mdi:robot-mower" };
     const row = (id, icon, name, text, on, extra = "") => `<button class="h3row ${on ? "on" : ""}" data-h3sel="${esc(id)}">${icon}<span class="h3n"><b>${esc(name)}</b><small>${esc(text)}</small></span>${extra}<ha-icon class="h3go" icon="mdi:chevron-right"></ha-icon></button>`;
     const people = this._h3People(), cars = this._h3CarStates();
@@ -3007,13 +3132,14 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
 
   _bind3d() {
     const root = this.shadowRoot, slot = root.querySelector("[data-h3slot]");
-    if (!this._h3) this._h3Start(slot);
-    else { slot.appendChild(this._h3.el); this._h3Sync(); }
+    const h3 = this._h3;
+    slot.appendChild(h3.el);
+    if (h3.back) { h3.back = false; if (h3.api) h3.api.fit(); this._h3Sync(); if (h3.api) h3.api.setView(h3.view); } else this._h3Sync();
     root.querySelectorAll("[data-h3view]").forEach((b) => b.addEventListener("click", () => { const v = b.getAttribute("data-h3view"); if (this._h3?.api && v === this._h3.view && !this._h3.sel) this._h3.api.home(); else this._h3View(v); }));
     root.querySelectorAll("[data-h3sel]").forEach((b) => b.addEventListener("click", () => this._h3Pick(b.getAttribute("data-h3sel"))));
     root.querySelectorAll("[data-h3tog]").forEach((b) => b.addEventListener("click", () => this._h3Tog(b.getAttribute("data-h3tog"))));
     const again = root.querySelector("[data-h3retry]");
-    if (again) again.addEventListener("click", () => { this._h3Close(); this._render(); });
+    if (again) again.addEventListener("click", () => { this._h3Close(true); this._render(); });
     root.querySelectorAll("[data-h3vol]").forEach((r) => {
       const num = r.parentElement.querySelector(".volnum"), id = r.getAttribute("data-h3vol");
       r.addEventListener("pointerdown", () => (this._mDrag = true));
@@ -7399,6 +7525,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     this.shadowRoot.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => this._openPage(b.getAttribute("data-page"))));
     if (is3d) this._bind3d();
     else if (this._h3) this._h3Close();
+    this._h3Soon();
     if (isRobot) this._rmBind();
     else if (this._rb && this._rb.page) this._rb = null;
     if (isHouse || isEnergy || is3d || isRobot || (fon && !this._page)) this._bindHouse(); // v1.60: Energi bruger samme knapper (Monta start/stop)
@@ -9036,7 +9163,7 @@ main.h3main { grid-template-columns:minmax(0,1fr) 340px; }
 .h3seg { position:absolute; left:14px; top:14px; display:flex; gap:4px; padding:4px; border-radius:18px; background:rgba(16,28,42,.78); }
 .h3seg button { min-height:44px; padding:0 18px; border:0; border-radius:14px; background:none; color:#fff; font:600 16px var(--bfont); cursor:pointer; }
 .h3seg button.on { background:#fff; color:#14263a; } .h3seg button:focus-visible, .h3tog:focus-visible, .h3row:focus-visible, .h3all:focus-visible { outline:3px solid var(--val, #2f7fe0); outline-offset:2px; }
-.h3msg { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); display:flex; flex-direction:column; gap:10px; align-items:center; text-align:center; width:max-content; max-width:min(420px, calc(100% - 32px)); padding:18px 22px; border-radius:18px; background:rgba(16,28,42,.86); color:#fff; font-size:16px; } .h3msg b { font-size:20px; } .h3msg .hbtn { background:#fff; color:#14263a; min-height:48px; padding:0 22px; }
+.h3msg { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); display:flex; flex-direction:column; gap:10px; align-items:center; text-align:center; width:max-content; max-width:min(420px, calc(100% - 32px)); padding:18px 22px; border-radius:18px; background:rgba(16,28,42,.86); color:#fff; font-size:16px; } .h3msg b { font-size:20px; } .h3wait { animation:h3wait .2s .35s both; } @keyframes h3wait { from { opacity:0; } } .h3msg .hbtn { background:#fff; color:#14263a; min-height:48px; padding:0 22px; }
 .h3side { min-height:0; display:flex; flex-direction:column; } .h3card { flex:1; overflow-y:auto; scrollbar-width:thin; padding:14px; }
 .h3card .chead { margin:0 4px 6px; } .h3card .chead.h3h2 { margin-top:14px; } .h3card h2 { font-size:20px; }
 .h3list { display:flex; flex-direction:column; }
