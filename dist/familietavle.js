@@ -6938,7 +6938,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     rows.push(row("data-openweather", "mdi:weather-partly-cloudy", "Vejret"));
     if (this._h3Cfg()) rows.push(row(`data-page="house3d"`, "mdi:cube-outline", "Huset i 3D"));
     if (this._st(this._config.message)) rows.push(row("data-msgedit", "mdi:pencil-outline", this._msgText() ? "Ret beskeden til alle" : "Skriv en besked til alle"));
-    return `<header class="fhead"><div><h1>Mere</h1></div></header><main class="fmain">
+    return `<header class="fhead"><div><h1>Mere</h1></div><button class="fham" data-hamenu><ha-icon icon="mdi:menu"></ha-icon>Home Assistant</button></header><main class="fmain">
       <div class="fpeople">${this._config.people.map((p) => `<button class="card" data-person="${esc(p.key)}" style="--pc:${p.color}"><span class="badge">${esc(p.key)}</span><b>${esc(p.name)}</b></button>`).join("")}</div>
       <div class="card flist">${rows.join("")}</div></main>`;
   }
@@ -7034,6 +7034,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       if (k === "cal") this._calFilter = "all";
       this._openPage(to);
     }));
+    all("[data-hamenu]", (b) => b.addEventListener("click", () => this.dispatchEvent(new CustomEvent("hass-toggle-menu", { bubbles: true, composed: true }))));
     all("[data-fmopen]", (b) => b.addEventListener("click", () => {
       if (this._page === "music") return window.scrollTo({ top: 0, behavior: "smooth" });
       this._fmOpen = true;
@@ -9525,6 +9526,7 @@ const FON_STYLE = `
 .fn small { color:var(--muted); font-size:14px; margin-left:8px; }
 .fw { display:flex; gap:4px; flex:none; }
 .fmore { color:var(--muted); }
+.fham { min-height:48px; display:inline-flex; align-items:center; gap:8px; padding:0 16px; border:1px solid var(--hair); border-radius:12px; background:var(--card); color:var(--text); font-size:16px; --mdc-icon-size:22px; }
 .fdim, .fgo { color:var(--muted); }
 .ftask { cursor:default; } .ftask.busy { opacity:.5; }
 .ftask .chbox { width:44px; height:44px; flex:0 0 44px; margin:0 12px 0 -8px; border:0; background:none !important; position:relative; --mdc-icon-size:16px; }
