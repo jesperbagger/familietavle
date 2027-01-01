@@ -448,6 +448,16 @@ export function openHouse(box, opt) {
   const api = {
     frames: 0, setView, update, home, spots, get view() { return view; }, get size() { return [W, H]; }, get sharp() { return crisp ? ss : 1; }, get moving() { return drives.some((D) => D.t < 1) || mowing(); }, get mower() { return { ...mow }; }, get target() { return ctl.target.toArray(); }, info: () => renderer.info.render,
     look: (p, t) => { cam.position.set(...p); ctl.target.set(...t); ctl.update(); dirty = true; },
+    fit: size,
+    // Alt lægges klar på grafikchippen, før siden åbnes: et billede tegnes, uden at det kan ses.
+    warm() {
+      if (dead || !view) return;
+      const all = []; groups[view].traverse((o) => { if (o.isMesh && o.frustumCulled) { o.frustumCulled = false; all.push(o); } });
+      cull(); renderer.render(scene, cam); if (ss > 1) still(true);
+      for (const o of all) o.frustumCulled = true;
+      dirty = true; crisp = false;
+    },
+    rest() { fingers.clear(); blur(); crisp = false; dirty = true; }, // siden er lukket: det store billede fylder mest og laves igen på et øjeblik
     destroy() {
       if (dead) return;
       dead = true; cancelAnimationFrame(raf); disp.forEach((f) => f()); ctl.dispose(); drop(); blur();
