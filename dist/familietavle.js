@@ -6,7 +6,7 @@
  * Kort-type:  custom:familie-tavle
  */
 
-const FT_VERSION = "1.90.0";
+const FT_VERSION = "1.91.0";
 
 const FT_DEFAULTS = {
   title: "Familien",
@@ -2061,7 +2061,8 @@ class Familietavle extends HTMLElement {
     if (focus) { t.focus(); t.setSelectionRange(focus[0], focus[1]); }
   }
 
-  _openPage(key, auto) {
+  // at = vælger til det sted på siden, der skal ses med det samme (telefonens bilfelt går til bilens kort).
+  _openPage(key, auto, at) {
     if (auto) this._homePage = key;
     const changed = this._page !== key;
     this._page = key;
@@ -2076,6 +2077,7 @@ class Familietavle extends HTMLElement {
           this.scrollIntoView({ block: "start" });
         } catch (e) {}
         window.scrollTo(0, 0);
+        if (at) this.shadowRoot.querySelector(at)?.scrollIntoView({ block: "start" });
       }
     };
     if (changed && !auto && !this._svEl) this._soft(draw);
@@ -3494,7 +3496,28 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       <div><b>${soc ?? "–"} %</b><span>${esc(c.name || "Bil")}${range != null ? ` · ${Math.round(range)} km` : ""}${charging ? " · lader" : ""}</span></div></button>`;
   }
 
-  _renderCar(c) {
+  // v1.91: varme i bilen. Bilens egen måltemperatur bruges, og knappen skifter til Stop, mens varmen kører.
+  _carHeat(c) {
+    const st = this._st(c.climate)?.state;
+    if (!st) return "";
+    if (st === "unavailable" || st === "unknown") return `<button class="hbtn carheat" disabled>Bilen svarer ikke</button>`;
+    const on = st !== "off";
+    return this._act(on ? "Stop varme" : "Start varme", () => this._carHeatSvc(c, on), null, `carheat ${on ? "" : "go"}`);
+  }
+
+  _carHeatSvc(c, on) {
+    if (this._chBusy) return; // hvert tryk er et kald til bilen, og producenten har et loft pr. time
+    this._chBusy = true;
+    return this._hass
+      .callService("climate", on ? "turn_off" : "turn_on", { entity_id: c.climate })
+      .catch((e) => {
+        console.warn("Familietavle: bilvarme", e);
+        this._toast(`Varmen kunne ikke ${on ? "stoppes" : "startes"}. Bilen svarede: ${(e && e.message) || e}`);
+      })
+      .finally(() => { this._chBusy = false; });
+  }
+
+  _renderCar(c, n) {
     if (!c) return "";
     const s = (id) => this._st(id)?.state;
     const soc = this._num(c.battery);
@@ -3526,7 +3549,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       <div class="chead"><h2>${esc(c.name || "Bil")}</h2><span class="sub">Venter på data</span></div>
       <div class="empty">Bilen er forbundet. De første data kommer, når producentens dataportal leverer dem (kan tage op til 1–3 døgn).</div>
     </div>`;
-    return `<div class="card">
+    return `<div class="card car${n}">
       <div class="chead"><h2>${esc(c.name || "Bil")}${c.plate ? ` <span class="plate">${esc(String(c.plate).toUpperCase().replace(/^([A-ZÆØÅ]{2})\s?(\d{2})\s?(\d{3})$/, "$1 $2 $3"))}</span>` : ""}</h2>${c.tracker ? `<span class="pos ${tr === "home" ? "home" : ""}"><ha-icon icon="mdi:map-marker"></ha-icon>${esc(where)}</span>` : ""}</div>
       <div class="carbat">
         <div><span class="eyebrow">Batteri</span><div class="bigv">${soc ?? "–"}<small>%</small></div></div>
@@ -3540,6 +3563,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
         ${!(c.doors || c.windows || c.trunk || c.hood) ? "" : fact("mdi:car-door", "Døre og vinduer", open.length ? "Åben: " + open.join(", ") : "Alt lukket", open.length)}
         ${!c.climate ? "" : fact("mdi:air-conditioner", "Klima", clim && clim !== "off" && clim !== "unavailable" ? `Tændt${target ? ` · ${target} °C` : ""}` : "Slukket")}
         ${fact("mdi:counter", "Kilometerstand", odo != null ? Math.round(odo).toLocaleString("da-DK") + " km" : "–")}
+        ${this._carHeat(c)}
       </div>
     </div>`;
   }
@@ -3848,7 +3872,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     // v1.65: højre side er to under-kolonner (biler | lader + fjernvarme) på brede skærme, så alt ses uden at rulle.
     // Under 1400 px er under-kolonnerne "display:contents", og siden opfører sig som før.
     return `<section class="col">${this._renderPrice()}<div class="uwrow ${this._config.energy?.water ? "two" : ""}">${this._renderUsage()}${this._renderWater()}</div></section>
-      <section class="col eright"><div class="ecol">${this._cars().map((c) => this._renderCar(c)).join("")}</div><div class="ecol">${this._renderCharger()}${this._renderHeat()}</div></section>`;
+      <section class="col eright"><div class="ecol">${this._cars().map((c, i) => this._renderCar(c, i)).join("")}</div><div class="ecol">${this._renderCharger()}${this._renderHeat()}</div></section>`;
   }
 
   /* ---------- Tjek ind ---------- */
@@ -6805,7 +6829,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
   }
 
   _fonTile(o) {
-    const at = o.act != null ? `data-hact="${o.act}"` : o.page ? `data-page="${o.page}"` : o.attr || "";
+    const at = o.act != null ? `data-hact="${o.act}"` : o.page ? `data-page="${o.page}"${o.at ? ` data-at="${o.at}"` : ""}` : o.attr || "";
     const tag = at ? "button" : "div";
     return `<${tag} class="card ftile ${o.cls || ""}" ${at}>${o.img || `<ha-icon icon="${o.icon}"${o.color ? ` style="color:${o.color}"` : ""}></ha-icon>`}<span><b>${o.big}</b><small>${o.small}</small></span></${tag}>`;
   }
@@ -6836,7 +6860,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
       const me = this._me();
       const car = (me && (cars.find((x) => x.owner === me.key) || cars[this._config.people.indexOf(me)])) || cars[0];
       const soc = this._num(car.battery), km = this._num(car.range), ch = this._isCharging(car);
-      out.push(this._fonTile({ icon: ch ? "mdi:car-electric" : "mdi:car-side", page: "energy", cls: ch ? "on" : "", big: soc == null ? "–" : `${Math.round(soc)} %`, small: `${esc(car.name || "Bil")}${soc == null ? ", ingen data" : ch ? ", lader" : km != null ? `, ${Math.round(km)} km` : ""}` }));
+      out.push(this._fonTile({ icon: ch ? "mdi:car-electric" : "mdi:car-side", page: "energy", at: `.car${cars.indexOf(car)}`, cls: ch ? "on" : "", big: soc == null ? "–" : `${Math.round(soc)} %`, small: `${esc(car.name || "Bil")}${soc == null ? ", ingen data" : ch ? ", lader" : km != null ? `, ${Math.round(km)} km` : ""}` }));
     }
     const nd = this._config.waste ? Number(this._config.waste.days_before ?? 2) : -1;
     let w = null;
@@ -7523,7 +7547,7 @@ html.ft-soft::view-transition-new(root) { animation:ft-soft-in .3s ease both; mi
     this._wasFon = fon;
     this._fitHome();
     requestAnimationFrame(() => { this._fitTop(); this._fitHome(); });
-    this.shadowRoot.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => this._openPage(b.getAttribute("data-page"))));
+    this.shadowRoot.querySelectorAll("[data-page]").forEach((b) => b.addEventListener("click", () => this._openPage(b.getAttribute("data-page"), false, b.getAttribute("data-at"))));
     if (is3d) this._bind3d();
     else if (this._h3) this._h3Close();
     this._h3Soon();
@@ -9368,6 +9392,7 @@ main.robotmain { display:grid; grid-template-columns:minmax(0,1fr) minmax(320px,
 .wrap.vid main.energymain .ecol .fact { background:none; border:0; border-top:1px solid var(--hair); border-radius:0; padding:6px 0; gap:12px; } .wrap.vid main.energymain .ecol .fact:nth-child(-n+2) { border-top:0; }
 .wrap.vid .ecol .fact > div { line-height:1.2; } .wrap.vid .ecol .fact b { white-space:nowrap; }
 .wrap.vid main.energymain .ecol > .card { padding:16px 24px; }
+.carheat { align-self:center; white-space:nowrap; } .carheat:disabled { opacity:.5; cursor:default; } .wrap.vid main.energymain .hbtn.carheat { padding:8px; margin-top:6px; }
 .wrap.vid main.energymain .hacts { display:grid; grid-template-columns:1.5fr 1fr; } .wrap.vid main.energymain .hbtn { white-space:nowrap; padding:12px 8px; }
 `;
 
@@ -9614,6 +9639,7 @@ const FON_STYLE = `
 /* ---------- undersiderne: ingen kasser i kasser, kun hårstreger ---------- */
 .wrap.glas.fon :is(.mini, .soft, .hbtn, .ydone, .mtbtn, .mctl, .umore) { background:none; border:1px solid var(--hair); box-shadow:none; color:var(--text); }
 .wrap.glas.fon .hbtn { min-height:44px; border-radius:var(--ri); font-size:16px; padding:8px 12px; }
+.wrap.fon [class*="card car"] { scroll-margin-top:16px; }
 .wrap.glas.fon .hbtn.go { background:var(--val); border-color:var(--val); color:var(--on); }
 .wrap.glas.fon :is(.mini, .soft, .ydone, .mtbtn) { border-radius:var(--ri); min-height:44px; font-size:14px; }
 .wrap.glas.fon .mini { padding:0 12px; }
